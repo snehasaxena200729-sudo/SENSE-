@@ -50,7 +50,7 @@ class Result:
 # ----------------------------------------------------------------------
 # Spelling normalisation
 # ----------------------------------------------------------------------
-_DEVANAGARI = re.compile(r"[ऀ-ॿ]")
+_DEVANAGARI = re.compile("[\u0900-\u0963\u0966-\u097f]")   # letters, not the full stops '।' '॥'
 _PUNCT = re.compile(r"[\s?!.,;:\"“”‘’'()\[\]।॥\-–—]+")   # । = '।'
 
 
@@ -147,7 +147,7 @@ SEE = _keys("dikh", "dikhta", "dikhai", "dikhayi", "dekh", "dekho", "dekhte", "�
 AROUND = _keys("aaspaas", "aas", "paas", "aaspas", "आसपास", "आस", "पास")
 STOP = _keys("ruko", "roko", "band", "bas", "रुको", "रोको", "बंद", "बस")
 QUIET = _keys("chup", "चुप")
-READ = _keys("padho", "padh", "padhna", "padhne", "padhiye", "padhke", "पढ़ो", "पढ़", "पढ़िए", "पढ़ना", "पढ़ने")
+READ = _keys("read", "padho", "padh", "padhna", "padhne", "padhiye", "padhke", "पढ़ो", "पढ़", "पढ़िए", "पढ़ना", "पढ़ने")
 SLOW = _keys("dheere", "dhire", "धीरे")
 FAST = _keys("tez", "tej", "jaldi", "तेज़", "तेज", "जल्दी")
 WHO = _keys("kaun", "कौन")
@@ -173,7 +173,7 @@ FILLER = _keys("hai", "hain", "he", "h", "ka", "ki", "ke", "ko", "se", "me", "me
 # Roman words that only appear in Hindi/Hinglish speech. One is enough to treat
 # a Roman transcript as Hinglish. Kept free of English words ("me", "to",
 # "the", "is", "ho"...) so English sentences can never trigger the rewrite.
-HINGLISH_MARKERS = (_keys("kahan", "kahaan", "kidhar", "hai", "hain", "mera", "meri", "mere", "mujhe", "kya",
+HINGLISH_MARKERS = (_keys("kahan", "kahaan", "kaha", "kidhar", "hai", "hain", "mera", "meri", "mere", "mujhe", "kya",
                           "kyaa", "dhundo", "dhoondo", "dhundho", "batao", "bataiye", "madad", "chahiye",
                           "karo", "kitne", "kitni", "badla", "yaad", "kaisa", "kaisi", "dikh", "bolo",
                           "ruko", "bachao", "yeh", "apna", "apni", "kaun", "hoon", "padho", "dheere", "khojo",
