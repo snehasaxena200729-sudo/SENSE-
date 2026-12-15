@@ -22,6 +22,27 @@ about 5 seconds to start and 5 seconds to speak. The terminal prints how long ea
 The first run needs internet once, to download the Whisper `tiny` model, the door/stairs model, the two face
 models (YuNet 0.2 MB + SFace 37 MB, checksum-verified, into `models/`) (and `lap` if it's missing). After that SENSE works fully offline.
 
+## Private data (read before `git pull`)
+
+Everything SENSE learns about a home is private and stays on the computer it runs on:
+
+| Private, never in git | App resources, tracked |
+| --- | --- |
+| `sense_memory.db` (+ `-wal`, `-shm`): faces, people, rooms, objects, history, settings | `yolov8n.pt`, `yolov8s.pt` (model weights) |
+| `private_data/`: photos of unknown people, SOS snapshots, live-view frame, guardian alert config | Code, docs, tests |
+| `portal/snapshots/` (older review photos), voice recordings, backups | `mapping/tests/fixture_db.py` builds a fake household for tests |
+
+`.gitignore` covers all of these, and `tests/test_private_data.py` fails if any of them is ever tracked.
+
+**Upgrading from a version that still tracked `sense_memory.db`:** git deletes a file from your
+folder when a pulled commit stops tracking it. Back it up first and put it back afterwards:
+
+```bash
+cp sense_memory.db ~/sense_memory_backup.db
+git pull
+cp ~/sense_memory_backup.db sense_memory.db
+```
+
 ## What you can say
 
 | Say | What SENSE does |
