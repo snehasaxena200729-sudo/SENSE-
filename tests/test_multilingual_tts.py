@@ -289,6 +289,37 @@ class LanguageConfig(unittest.TestCase):
         self.assertEqual(list(r.whisper_model), ["small"])
         self.assertEqual(lc.release_other_models(object(), "small"), [])   # newer SpeechRecognition
 
+    def test_whisper_cache_loads_once_and_keeps_one_model(self):
+        loads = []
+
+        class FakeModel:
+            def __init__(self, name):
+                self.name = name
+
+            def transcribe(self, samples, **kw):
+                self.kw = kw
+                return {"text": f" {self.name} heard {len(samples)} samples "}
+
+        class FakeAudio:
+            def get_raw_data(self, convert_rate=None, convert_width=None):
+                assert (convert_rate, convert_width) == (16000, 2)
+                return b"\x00\x01" * 1600
+
+        cache = lc.WhisperCache(loader=lambda n: loads.append(n) or FakeModel(n))
+        for _ in range(3):
+            self.assertEqual(cache.transcribe(FakeAudio(), "small", "hindi", "फोन."), "small heard 1600 samples")
+        self.assertEqual(loads, ["small"])                      # loaded once, reused
+        self.assertEqual(cache.model.kw, {"language": "hindi", "initial_prompt": "फोन.", "fp16": False})
+        cache.transcribe(FakeAudio(), "base", "hindi")
+        self.assertEqual((loads, cache.name), (["small", "base"], "base"))   # swapped, not added
+        cache.clear()
+        self.assertIsNone(cache.model)
+
+    def test_english_path_clears_the_hindi_model(self):
+        body = _function("listen_in_background")
+        english = body.split('if "language" not in opts:', 1)[1].split("else:", 1)[0]
+        self.assertIn("hindi_whisper.clear()", english)
+
     def test_switch_replies_are_translatable(self):
         self.assertIsNotNone(tts.translate(lc.switch_reply(lc.HINDI), tts.HINDI))
         self.assertIsNotNone(tts.translate(lc.switch_reply(lc.HINGLISH), tts.HINGLISH))

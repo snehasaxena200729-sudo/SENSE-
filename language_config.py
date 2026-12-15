@@ -97,6 +97,49 @@ def release_other_models(recognizer, keep):
     return gone
 
 
+class WhisperCache:
+    """Keeps ONE Whisper model loaded for Hindi questions.
+
+    SpeechRecognition 3.11+ (3.18 on the SENSE Mac) loads the model from disk on
+    every recognize_whisper() call: ~0.5 s for tiny, ~2 s for small, per question.
+    For Hindi the model is loaded once here and reused; the English path keeps
+    using recognize_whisper() exactly as before, and clear() drops this model
+    first so two models are never in memory together. Used only on the listener
+    thread (one question at a time), so it needs no lock."""
+
+    def __init__(self, loader=None):
+        self._loader = loader
+        self.name = None
+        self.model = None
+
+    def clear(self):
+        if self.model is not None:
+            self.name = self.model = None
+            import gc
+            gc.collect()
+
+    def get(self, name):
+        if self.name != name:
+            self.clear()
+            loader = self._loader
+            if loader is None:
+                import whisper
+                loader = whisper.load_model
+            self.model = loader(name)
+            self.name = name
+        return self.model
+
+    def transcribe(self, audio_data, name, language, prompt=""):
+        """audio_data: a speech_recognition.AudioData. Same audio handling as
+        recognize_whisper (16 kHz mono float32)."""
+        import numpy as np
+        raw = audio_data.get_raw_data(convert_rate=16000, convert_width=2)
+        samples = np.frombuffer(raw, np.int16).astype(np.float32) / 32768.0
+        result = self.get(name).transcribe(samples, language=language, initial_prompt=prompt or None,
+                                           fp16=False)
+        return result["text"].strip()
+
+
 def switch_reply(lang):
     """What SENSE says after a mode switch (multilingual_tts speaks it in the new language)."""
     if lang == HINDI:

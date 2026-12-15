@@ -117,11 +117,13 @@ Adding more is one line in `multilingual_tts.FIXED` or one pattern in `PATTERNS`
 So `small` is roughly 2–3 times slower than `tiny`. The README figures are GPU numbers, and a laptop CPU
 can differ, which is why the benchmark below matters.
 
-**Not measured yet:** this was built and tested on Linux without a microphone, Whisper or `say`. The latency
-on your Mac is unknown. Also, with SpeechRecognition 3.11 or newer, `recognize_whisper` loads the model from
-disk on **every** question. That is already true for `tiny` today, but for `small` it adds roughly
-1–3 seconds per question. Run `tools/whisper_benchmark.py`. If a 5-second Hindi question takes more than about
-3 seconds to transcribe, use `base`:
+**Measured on the SENSE MacBook Air (15 Dec 2026):** `small` loads in 2.0 s and transcribes a 5-second
+question in about 1.7 s, using about 1.1 GB more memory than `tiny`. SpeechRecognition 3.18 (installed
+there) reloads the model on every `recognize_whisper` call, so Hindi mode loads its model **once** and
+reuses it (`language_config.WhisperCache`). Only the first Hindi question pays the 2 s load. English mode
+still uses `recognize_whisper` exactly as before. Run `tools/whisper_benchmark.py` to check on another Mac.
+It also prints the recording's sound level and saves `benchmark_recording.wav`, so a silent or blocked
+microphone is easy to spot. If a question takes more than about 3 seconds to transcribe, use `base`:
 
 ```bash
 python -c "import memory_db; memory_db.set_setting('whisper_model_hindi', 'base')"
