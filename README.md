@@ -14,6 +14,7 @@ brew install portaudio            # macOS, needed by PyAudio
 pip install -r requirements.txt
 python sense_master.py            # webcam 0
 python sense_master.py --source clip.mp4   # replay a recorded video (repeatable tests)
+python portal/server.py           # guardian dashboard, http://localhost:8000 (sign-in required)
 ```
 
 Press **space** to talk and **q** to quit. SENSE beeps; start speaking after the beep. You have
@@ -60,6 +61,7 @@ cp ~/sense_memory_backup.db sense_memory.db
 | "This is my water bottle" | Teaches a personal item |
 | "This is Sneha" | Learns Sneha's **face** (look at the camera for about 2 seconds). Everyone else stays "a person" |
 | "Rename my bottle to my medicine" / "Change my bottle to medicine" | Renames a taught item or person; it keeps its look, place and history |
+| "Help me" / "Emergency" / "SOS" | Records an alert, keeps one snapshot and sends it to the guardian by **Telegram or SMS** (set up in the dashboard). Says honestly whether it was sent. See `docs/GUARDIAN_DASHBOARD.md` |
 | "Forget my bottle" / "Forget Sneha" | Deletes the profile, memory and history (privacy) |
 | "Be quiet" / "Normal mode" / "Talk more" | Changes the alert level (saved between runs) |
 | "Speak slower" / "Speak faster" | Changes the speech rate (saved between runs) |
@@ -96,6 +98,9 @@ SENSE also speaks **on its own**:
 | `distance.py` | **Monocular distance with error ranges.** Focal length from resolution (or calibration), cut-off box detection, coarse spoken bands |
 | `face_id.py` | **Face identity.** OpenCV YuNet finds the face, SFace turns it into 128 numbers; a name needs cosine similarity >= 0.363, a margin over everyone else, and a good frontal face. Enrolment collects 5 samples without blocking |
 | `people.py` | **Person naming gate.** Detection (YOLO) and tracking (ByteTrack) never say who someone is; a name is spoken only after a verified identity check agrees 3 of the last 5 times |
+| `guardian/` | **Guardian-assisted identification.** One private record and photo per clear unfamiliar face (never from clothing), guardian naming into `face_profiles`, live reload of faces, status heartbeat. Main thread only |
+| `sos/` | **Real SOS alerts.** Alert records, de-duplication, Telegram and Twilio SMS, sent from a separate short-lived process |
+| `portal/` | **Guardian dashboard.** Sign-in (scrypt, sessions, CSRF), secured API, offline front end: overview, live environment, people & identity, environmental memory, SOS, settings. See `docs/GUARDIAN_DASHBOARD.md` |
 | `memory_db.py` | SQLite tables: `environmental_memory` (latest state), `events` (history), `entities`, people and personal-item profiles, `settings` |
 | `tests/` | Unit tests: `python -m unittest discover -s tests -v` |
 | `tools/run_checks.py` | **All automated checks in one command**: unit + regression tests, and full-app scenarios on clips made by `tools/make_test_videos.py` (walk towards objects, stand still, turn the head, walk to a door, introduce someone / leave / come back / strangers) |
@@ -112,7 +117,8 @@ Note that `voice_sense.py` and `test_mic.py` use Google's *online* speech API.
 | Main thread | Camera loop, all memory, database writes, answers and alerts |
 | Voice listener | Started by the space key; records and transcribes only, then hands the text over through a `queue.Queue` |
 
-Speech output is a separate `say` *process*, not a thread. Threads that libraries create
+Speech output is a separate `say` *process*, not a thread. SOS alerts are sent by a separate
+short-lived `python -m sos.dispatch` *process*, and the guardian dashboard is its own process. Threads that libraries create
 internally (PyTorch, OpenCV, PortAudio) are not managed by the app.
 
 ## Known limitations
