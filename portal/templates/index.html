@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SENSE 3D Spatial Caregiver HUD</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .perspective-container {
+      perspective: 1200px;
+      perspective-origin: center center;
+    }
+    .hud-card {
+      transition: all 1.1s cubic-bezier(0.16, 1, 0.3, 1);
+      transform-style: preserve-3d;
+      will-change: transform, opacity;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+    }
+    /* 3D Scattered / Zero-Gravity State */
+    .scattered #card-radar {
+      transform: translate3d(-60px, -40px, 120px) rotateX(18deg) rotateY(-22deg) rotateZ(-4deg);
+      box-shadow: 0 25px 50px -12px rgba(0, 242, 254, 0.25);
+    }
+    .scattered #card-inbox {
+      transform: translate3d(70px, -60px, 80px) rotateX(24deg) rotateY(20deg) rotateZ(6deg);
+      box-shadow: 0 25px 50px -12px rgba(245, 158, 11, 0.25);
+    }
+    .scattered #card-inventory {
+      transform: translate3d(-80px, 50px, 60px) rotateX(-15deg) rotateY(-18deg) rotateZ(5deg);
+      box-shadow: 0 25px 50px -12px rgba(16, 185, 129, 0.25);
+    }
+    .scattered #card-profiles {
+      transform: translate3d(60px, 40px, 140px) rotateX(-20deg) rotateY(25deg) rotateZ(-6deg);
+      box-shadow: 0 25px 50px -12px rgba(168, 85, 247, 0.25);
+    }
+
+    /* Assembled State (Magnetic Lock) */
+    .assembled .hud-card {
+      transform: translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg) rotateZ(0deg) !important;
+      box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.6);
+    }
+
+    /* Radar sweep animation */
+    @keyframes radar-sweep {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    .radar-beam {
+      animation: radar-sweep 4s linear infinite;
+      transform-origin: center center;
+    }
+
+    /* SOS emergency badge pulse */
+    @keyframes sos-pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(1.06); }
+    }
+    .sos-active-badge {
+      animation: sos-pulse 0.8s ease-in-out infinite;
+    }
+
+    .bg-grid-pattern {
+      background-image: radial-gradient(rgba(0, 242, 254, 0.12) 1px, transparent 1px);
+      background-size: 28px 28px;
+    }
+  </style>
+</head>
+<body class="bg-[#06070a] text-gray-100 min-h-screen p-4 sm:p-6 antialiased selection:bg-cyan-500 selection:text-black">
+
+  <div class="max-w-6xl mx-auto space-y-4">
+
+    <!-- SOS EMERGENCY BANNER (Hidden until SOS is active) -->
+    <div id="sos-alert-banner" class="hidden p-4 rounded-2xl bg-gradient-to-r from-red-950/95 via-red-900/90 to-red-950/95 border-2 border-red-500 shadow-2xl shadow-red-500/40 backdrop-blur-xl animate-bounce">
+      <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <span class="w-4 h-4 rounded-full bg-red-500 sos-active-badge shrink-0"></span>
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="font-mono text-xs font-black uppercase tracking-widest text-red-200 bg-red-600 px-2 py-0.5 rounded">🚨 SOS EMERGENCY ACTIVE</span>
+              <span id="sos-time-label" class="font-mono text-xs text-red-300">Just Now</span>
+            </div>
+            <p class="text-xs text-red-100 mt-0.5">
+              <strong>User Alert:</strong> <span id="sos-detail-label">Emergency called from device</span>.
+            </p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 w-full sm:w-auto">
+          <button onclick="dismissSOS()" class="w-full sm:w-auto px-4 py-1.5 rounded-xl font-mono text-xs font-bold bg-white text-red-900 hover:bg-gray-100 shadow transition-colors">
+            Acknowledge & Dismiss
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top Telemetry & Control Bar -->
+    <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 rounded-2xl bg-[#0c0e14]/90 border border-cyan-500/20 backdrop-blur-md">
+      <div class="flex items-center gap-3">
+        <div class="relative flex h-4 w-4">
+          <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
+          <span class="relative inline-flex rounded-full h-4 w-4 bg-cyan-500"></span>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold tracking-wider text-cyan-400 uppercase font-mono">SENSE // Spatial Caregiver HUD</h1>
+          <p class="text-xs text-gray-400 font-mono">Status: <span id="status-label" class="text-yellow-400">3D Exploded / Scattered</span></p>
+        </div>
+      </div>
+
+      <!-- Live SOS Indicator & Telemetry Badges -->
+      <div class="flex flex-wrap items-center gap-2.5">
+        
+        <!-- Active Room Location Badge -->
+        <div id="room-pill" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-mono text-xs font-bold border transition-all duration-300 bg-cyan-950/60 border-cyan-500/40 text-cyan-300">
+          <span>📍</span>
+          <span id="active-room-text">ROOM: UNASSIGNED</span>
+        </div>
+
+        <!-- Dedicated SOS Status Badge -->
+        <div id="sos-pill" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-mono text-xs font-bold border transition-all duration-300 bg-emerald-950/60 border-emerald-500/40 text-emerald-300">
+          <span id="sos-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+          <span id="sos-text">SOS: SECURE</span>
+        </div>
+
+        <!-- Trigger SOS button for testing -->
+        <button onclick="triggerSOS()" class="px-3 py-1.5 rounded-xl font-mono text-xs font-bold bg-red-950/60 hover:bg-red-900 border border-red-500/40 text-red-300 transition-colors flex items-center gap-1.5">
+          <span>🚨</span> Test SOS
+        </button>
+
+        <!-- 3D Snap / Explode Toggle Button -->
+        <button id="toggle-btn" onclick="toggleState()" class="px-4 py-1.5 rounded-xl font-mono text-xs uppercase tracking-wider font-semibold transition-all duration-300 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-black shadow-lg shadow-cyan-500/25 active:scale-95 flex items-center justify-center gap-2">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+          <span id="btn-text">Snap & Assemble HUD</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 3D Perspective Stage -->
+    <div id="stage" class="perspective-container scattered relative p-4 sm:p-8 rounded-3xl bg-[#090b10]/80 border border-white/5 bg-grid-pattern overflow-hidden min-h-[640px] transition-all">
+
+      <!-- Ambient glow orbs -->
+      <div class="absolute -top-32 -left-32 w-80 h-80 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none"></div>
+      <div class="absolute -bottom-32 -right-32 w-80 h-80 bg-purple-500/10 rounded-full blur-3xl pointer-events-none"></div>
+
+      <!-- HUD Cards Grid -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6 relative z-10">
+
+        <!-- CARD 1: 360° Circular Spatial Radar -->
+        <div id="card-radar" class="hud-card p-5 rounded-2xl bg-[#0e111a]/85 border border-cyan-500/30 hover:border-cyan-400/70 transition-colors">
+          <div class="flex items-center justify-between pb-3 border-b border-white/10 mb-4">
+            <div class="flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full bg-cyan-400"></span>
+              <h2 class="font-mono text-xs uppercase tracking-wider text-cyan-300 font-bold">360° Spatial Radar</h2>
+            </div>
+            <span id="radar-heading-badge" class="font-mono text-[11px] text-cyan-400/80 bg-cyan-950/60 px-2 py-0.5 rounded border border-cyan-800">HEADING: 0° (FRONT)</span>
+          </div>
+
+          <!-- Radar Visualizer -->
+          <div class="relative w-48 h-48 mx-auto my-2 flex items-center justify-center">
+            <div class="absolute inset-0 rounded-full border border-cyan-500/20"></div>
+            <div class="absolute inset-6 rounded-full border border-cyan-500/30"></div>
+            <div class="absolute inset-14 rounded-full border border-dashed border-cyan-500/40"></div>
+            <div class="absolute w-full h-[1px] bg-cyan-500/20"></div>
+            <div class="absolute h-full w-[1px] bg-cyan-500/20"></div>
+            
+            <div class="absolute inset-0 rounded-full radar-beam bg-[conic-gradient(from_0deg,transparent_0_300deg,rgba(0,242,254,0.3)_360deg)] pointer-events-none"></div>
+
+            <!-- Dynamic Targets Container -->
+            <div id="radar-targets">
+              <!-- Target 1: Sneha (In Front) -->
+              <div class="absolute top-5 left-1/2 -translate-x-1/2 flex flex-col items-center cursor-pointer">
+                <span class="w-3.5 h-3.5 rounded-full bg-emerald-400 ring-4 ring-emerald-500/30 animate-pulse"></span>
+                <span class="font-mono text-[10px] text-emerald-300 mt-1 bg-black/80 px-1.5 py-0.5 rounded border border-emerald-500/30">Sneha</span>
+              </div>
+
+              <!-- Target 2: Water Bottle (Left) -->
+              <div class="absolute left-4 top-1/2 -translate-y-1/2 flex flex-col items-center cursor-pointer">
+                <span class="w-3 h-3 rounded-full bg-cyan-400 ring-2 ring-cyan-500/30"></span>
+                <span class="font-mono text-[10px] text-cyan-300 mt-1 bg-black/80 px-1 rounded">Bottle</span>
+              </div>
+
+              <!-- Target 3: Phone (Right) -->
+              <div class="absolute right-5 bottom-8 flex flex-col items-center cursor-pointer">
+                <span class="w-3 h-3 rounded-full bg-yellow-400 ring-2 ring-yellow-500/30"></span>
+                <span class="font-mono text-[10px] text-yellow-300 mt-1 bg-black/80 px-1 rounded">Phone</span>
+              </div>
+            </div>
+
+            <!-- Center User Icon -->
+            <div class="w-5 h-5 rounded-full bg-white flex items-center justify-center shadow-lg shadow-white/40 z-10">
+              <div class="w-2 h-2 rounded-full bg-cyan-600"></div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 text-center font-mono text-[11px] pt-3 border-t border-white/5 text-gray-400">
+            <div>LEFT<br><span id="radar-count-left" class="text-cyan-400 font-bold">1 Item</span></div>
+            <div>FRONT<br><span id="radar-count-front" class="text-emerald-400 font-bold">Sneha</span></div>
+            <div>RIGHT<br><span id="radar-count-right" class="text-yellow-400 font-bold">1 Item</span></div>
+          </div>
+        </div>
+
+        <!-- CARD 2: Caregiver Verification Inbox -->
+        <div id="card-inbox" class="hud-card p-5 rounded-2xl bg-[#0e111a]/85 border border-amber-500/30 hover:border-amber-400/70 transition-colors flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between pb-3 border-b border-white/10 mb-4">
+              <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+                <h2 class="font-mono text-xs uppercase tracking-wider text-amber-300 font-bold">Caregiver Review Queue</h2>
+              </div>
+              <span id="inbox-badge" class="font-mono text-[11px] text-amber-400/90 bg-amber-950/60 px-2 py-0.5 rounded border border-amber-800">1 PENDING</span>
+            </div>
+
+            <div id="review-queue-body" class="p-3.5 rounded-xl bg-black/40 border border-amber-500/20 flex gap-4 items-center">
+              <div id="review-thumb" class="w-16 h-16 rounded-lg bg-gradient-to-br from-amber-500/20 to-orange-500/20 border border-amber-500/40 flex items-center justify-center shrink-0 text-amber-300 font-mono text-2xl overflow-hidden">
+                👤
+              </div>
+              <div class="space-y-1.5 flex-1 min-w-0">
+                <div class="flex items-center justify-between">
+                  <span id="review-title" class="text-xs font-semibold text-gray-200">No pending reviews</span>
+                  <span id="review-room" class="font-mono text-[10px] text-gray-500">—</span>
+                </div>
+                <p id="review-subtitle" class="text-[11px] text-gray-400">New unfamiliar faces or items will appear here</p>
+                <div class="flex gap-1.5 pt-1">
+                  <select id="review-type-select" class="bg-black/60 border border-white/20 text-[11px] px-2 py-1 rounded-lg text-amber-300 font-mono focus:border-amber-400 focus:outline-none">
+                    <option value="person">Person</option>
+                    <option value="object">Object</option>
+                  </select>
+                  <input id="new-name-input" type="text" placeholder="Name (e.g. Papa)" class="bg-black/60 border border-white/20 text-xs px-2.5 py-1 rounded-lg text-white placeholder-gray-500 flex-1 min-w-0 focus:border-amber-400 focus:outline-none font-mono">
+                  <button onclick="saveReviewName()" class="bg-amber-400 hover:bg-amber-300 text-black text-xs font-mono font-bold px-3 py-1 rounded-lg transition-colors">Save</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="mt-4 pt-3 border-t border-white/5 flex items-center justify-between text-[11px] text-gray-400 font-mono">
+            <span id="saved-names-summary">People in DB: Sneha, Mummy</span>
+            <span class="text-amber-400 cursor-pointer hover:underline">Sync Active &rarr;</span>
+          </div>
+        </div>
+
+        <!-- CARD 3: Environmental Memory Inventory -->
+        <div id="card-inventory" class="hud-card p-5 rounded-2xl bg-[#0e111a]/85 border border-emerald-500/30 hover:border-emerald-400/70 transition-colors">
+          <div class="flex items-center justify-between pb-3 border-b border-white/10 mb-4">
+            <div class="flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+              <h2 class="font-mono text-xs uppercase tracking-wider text-emerald-300 font-bold">Environmental Inventory</h2>
+            </div>
+            <span id="inventory-count-badge" class="font-mono text-[11px] text-emerald-400/80 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800">SYNCING...</span>
+          </div>
+
+          <div id="inventory-list" class="space-y-2.5 max-h-48 overflow-y-auto pr-1">
+            <div class="text-xs text-gray-500 font-mono text-center py-4">Loading SQLite memory...</div>
+          </div>
+        </div>
+
+        <!-- CARD 4: Speech Mode & Caregiver Activity Log -->
+        <div id="card-profiles" class="hud-card p-5 rounded-2xl bg-[#0e111a]/85 border border-purple-500/30 hover:border-purple-400/70 transition-colors flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between pb-3 border-b border-white/10 mb-4">
+              <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-purple-400"></span>
+                <h2 class="font-mono text-xs uppercase tracking-wider text-purple-300 font-bold">Speech & Activity Feed</h2>
+              </div>
+              <span class="font-mono text-[11px] text-emerald-400/90 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800">DEVICE ONLINE</span>
+            </div>
+
+            <!-- Inbuilt Speech Speed Mode (Slow / Normal / Fast) -->
+            <div class="mb-4">
+              <label class="block font-mono text-[11px] text-gray-400 mb-2">SENSE Inbuilt Speech Mode</label>
+              <div class="grid grid-cols-3 gap-2 font-mono text-xs">
+                <button id="btn-mode-slow" onclick="setSpeechMode('slow')" class="mode-btn py-1.5 rounded-lg border border-white/10 bg-black/40 text-gray-300 hover:border-cyan-400 transition-colors">Slow</button>
+                <button id="btn-mode-normal" onclick="setSpeechMode('normal')" class="mode-btn py-1.5 rounded-lg border border-cyan-400 bg-cyan-950/60 text-cyan-300 font-bold transition-colors">Normal</button>
+                <button id="btn-mode-fast" onclick="setSpeechMode('fast')" class="mode-btn py-1.5 rounded-lg border border-white/10 bg-black/40 text-gray-300 hover:border-cyan-400 transition-colors">Fast</button>
+              </div>
+            </div>
+
+            <!-- Recent Interaction Feed -->
+            <div class="p-3 rounded-xl bg-black/50 border border-white/5 space-y-1.5 font-mono text-xs mb-3">
+              <div class="flex items-center justify-between text-gray-400 text-[10px]">
+                <span>LATEST VOICE QUERY</span>
+                <span id="voice-query-time" class="text-cyan-400">Waiting...</span>
+              </div>
+              <p class="text-gray-200 truncate">🗣️ User: <span id="voice-query-text" class="italic text-gray-400">"No voice query yet"</span></p>
+              <p class="text-emerald-400 text-[11px] line-clamp-2">🔊 SENSE: <span id="voice-reply-text" class="text-gray-300">"Ready"</span></p>
+            </div>
+
+            <!-- Live Events Feed -->
+            <div id="events-feed" class="space-y-1.5 max-h-24 overflow-y-auto pr-1 font-mono text-[11px]">
+              <div class="text-gray-500 text-center py-1">No recent events</div>
+            </div>
+          </div>
+
+          <div class="mt-4 pt-3 border-t border-white/5 flex items-center justify-between font-mono text-[11px]">
+            <button onclick="pingDevice()" class="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 flex items-center gap-1.5 transition-colors">
+              <span>🔔</span> Ping SENSE Device
+            </button>
+            <span class="text-emerald-400 flex items-center gap-1">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span> Local Wi-Fi Synced
+            </span>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Instruction banner -->
+    <div class="text-center font-mono text-xs text-gray-500 py-2">
+      Click <span class="text-cyan-400 font-bold">"Snap & Assemble HUD"</span> for 3D physics, or <span class="text-red-400 font-bold">"Test SOS"</span> to test the emergency system!
+    </div>
+
+  </div>
+
+  <script>
+    let isScattered = true;
+    let audioCtx = null;
+
+    function getAudioContext() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      return audioCtx;
+    }
+
+    function toggleState() {
+      const stage = document.getElementById('stage');
+      const statusLabel = document.getElementById('status-label');
+      const btnText = document.getElementById('btn-text');
+
+      playSnapSound();
+
+      if (isScattered) {
+        stage.classList.remove('scattered');
+        stage.classList.add('assembled');
+        statusLabel.innerText = "Assembled / Active Console";
+        statusLabel.className = "text-emerald-400";
+        btnText.innerText = "Explode / Scramble Cards (3D)";
+        isScattered = false;
+      } else {
+        stage.classList.remove('assembled');
+        stage.classList.add('scattered');
+        statusLabel.innerText = "3D Exploded / Scattered";
+        statusLabel.className = "text-yellow-400";
+        btnText.innerText = "Snap & Assemble HUD";
+        isScattered = true;
+      }
+    }
+
+    let wasSosActive = false;
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    // --- API & LIVE DATA SYNC ---
+    async function fetchPortalData() {
+      try {
+        const res = await fetch('/api/data');
+        if (!res.ok) return;
+        const data = await res.json();
+
+        // 1. Update SOS State
+        const sosActive = Boolean(data.settings && data.settings.sos_active);
+        if (sosActive) {
+          showSOSUI(data.settings.sos_detail || "Emergency alert triggered");
+          if (!wasSosActive) playSiren();
+        } else {
+          hideSOSUI();
+        }
+        wasSosActive = sosActive;
+
+        // 2. Update Speech Mode Pills
+        if (data.settings && data.settings.speech_mode) {
+          updateSpeechModeUI(data.settings.speech_mode);
+        }
+
+        // 3. Update Environmental Inventory
+        const invContainer = document.getElementById('inventory-list');
+        if (data.inventory && data.inventory.length > 0) {
+          document.getElementById('inventory-count-badge').innerText = `${data.inventory.length} TRACKED`;
+          invContainer.innerHTML = data.inventory.slice(0, 5).map(item => {
+            const safeName = escapeHtml(item.name);
+            const safeZone = escapeHtml(item.zone || 'unknown');
+            const safeStatus = escapeHtml(item.status || 'VISIBLE');
+            const isVisible = item.status === 'VISIBLE';
+            const statusClass = isVisible 
+              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' 
+              : 'bg-gray-800 text-gray-400 border-white/10';
+            const lower = (item.name || '').toLowerCase();
+            const icon = lower.includes('bottle') ? '🧴' 
+                       : lower.includes('phone') ? '📱' 
+                       : lower.includes('cup') ? '☕' : '📦';
+            const dist = item.dist_feet ? `(${escapeHtml(item.dist_feet)} ft)` : '';
+            const roomBadge = (item.room && item.room !== 'Unassigned')
+              ? `<span class="text-[9px] px-1.5 py-0.5 rounded bg-cyan-950/90 text-cyan-300 border border-cyan-800 ml-1.5 font-mono font-normal">📍 ${escapeHtml(item.room)}</span>`
+              : '';
+            return `
+              <div class="flex items-center justify-between p-2.5 rounded-xl bg-black/40 border border-white/5 font-mono text-xs">
+                <div class="flex items-center gap-2.5">
+                  <span>${icon}</span>
+                  <div>
+                    <div class="text-gray-200 font-bold flex items-center">${safeName} ${roomBadge}</div>
+                    <div class="text-[10px] text-gray-400">${safeZone} ${dist}</div>
+                  </div>
+                </div>
+                <span class="text-[10px] px-2 py-0.5 rounded border ${statusClass}">${safeStatus}</span>
+              </div>
+            `;
+          }).join('');
+        } else {
+          document.getElementById('inventory-count-badge').innerText = '0 TRACKED';
+          invContainer.innerHTML = '<div class="text-xs text-gray-500 font-mono text-center py-4">No objects tracked yet</div>';
+        }
+
+        // 4. Update People
+        if (data.people && data.people.length > 0) {
+          const names = data.people.map(p => p.name).join(', ');
+          document.getElementById('saved-names-summary').innerText = `People in DB: ${names}`;
+        } else {
+          document.getElementById('saved-names-summary').innerText = 'People in DB: None yet';
+        }
+
+        // 5. Update Active Room Location
+        if (data.current_room) {
+          const roomEl = document.getElementById('active-room-text');
+          const isAssigned = data.current_room !== 'Unassigned';
+          roomEl.innerText = isAssigned ? `ROOM: ${data.current_room.toUpperCase()}` : 'ROOM: UNASSIGNED';
+          const roomPill = document.getElementById('room-pill');
+          if (isAssigned) {
+            roomPill.className = "flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-mono text-xs font-bold border transition-all duration-300 bg-cyan-950/80 border-cyan-400 text-cyan-200 shadow-lg shadow-cyan-500/20";
+          } else {
+            roomPill.className = "flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-mono text-xs font-bold border transition-all duration-300 bg-gray-900/60 border-gray-700 text-gray-400";
+          }
+        }
+
+        // 6. Update Live 360° Spatial Radar
+        updateRadar(data.inventory || []);
+
+        // 7. Update Live Voice Q&A & Events Feed
+        updateActivityFeed(data.settings || {}, data.events || [], data.server_time || Date.now() / 1000);
+
+        // 8. Update Caregiver Review Queue
+        updateReviewQueue(data.pending_reviews || []);
+
+      } catch (err) {
+        console.warn('API sync poll:', err);
+      }
+    }
+
+    function updateRadar(inventory) {
+      const container = document.getElementById('radar-targets');
+      if (!container) return;
+
+      const items = inventory.slice(0, 8);
+      if (items.length === 0) {
+        container.innerHTML = '';
+        document.getElementById('radar-count-left').innerText = '0 Items';
+        document.getElementById('radar-count-front').innerText = 'Clear';
+        document.getElementById('radar-count-right').innerText = '0 Items';
+        return;
+      }
+
+      let leftCount = 0, frontNames = [], rightCount = 0;
+      container.innerHTML = items.map((item, idx) => {
+        const z = (item.zone || '').toLowerCase();
+        if (z.includes('left')) leftCount++;
+        else if (z.includes('right')) rightCount++;
+        else frontNames.push(item.name);
+
+        let angleDeg = typeof item.world_angle === 'number' ? item.world_angle : 0;
+        if (angleDeg === 0) {
+          if (z.includes('left')) angleDeg = -60 - (idx % 3) * 12;
+          else if (z.includes('right')) angleDeg = 60 + (idx % 3) * 12;
+          else angleDeg = (idx % 2 === 0 ? 1 : -1) * (idx * 6);
+        }
+        const rad = (angleDeg - 90) * (Math.PI / 180);
+        const dist = item.dist_feet ? Math.min(Math.max(item.dist_feet, 1.5), 10) : (3 + (idx % 4) * 1.5);
+        const radiusPct = 20 + ((dist - 1.5) / 8.5) * 23;
+        const leftPct = 50 + radiusPct * Math.cos(rad);
+        const topPct = 50 + radiusPct * Math.sin(rad);
+
+        const isVisible = item.status === 'VISIBLE';
+        const dotColor = isVisible
+          ? 'bg-emerald-400 ring-4 ring-emerald-500/30 animate-pulse'
+          : (item.status === 'MOVED' ? 'bg-yellow-400 ring-2 ring-yellow-500/30' : 'bg-gray-400 ring-2 ring-gray-500/30');
+        const labelColor = isVisible ? 'text-emerald-300 border-emerald-500/30' : 'text-gray-300 border-white/10';
+        const shortName = escapeHtml(item.name.split(' ').slice(-1)[0]);
+
+        return `
+          <div style="left:${leftPct.toFixed(1)}%; top:${topPct.toFixed(1)}%;" class="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center pointer-events-none">
+            <span class="w-3 h-3 rounded-full ${dotColor}"></span>
+            <span class="font-mono text-[9px] ${labelColor} mt-0.5 bg-black/80 px-1 rounded border whitespace-nowrap">${shortName}</span>
+          </div>
+        `;
+      }).join('');
+
+      document.getElementById('radar-count-left').innerText = `${leftCount} Item${leftCount === 1 ? '' : 's'}`;
+      document.getElementById('radar-count-front').innerText = frontNames.length ? escapeHtml(frontNames[0]) : 'Clear';
+      document.getElementById('radar-count-right').innerText = `${rightCount} Item${rightCount === 1 ? '' : 's'}`;
+    }
+
+    function updateActivityFeed(settings, events, serverTime) {
+      const qEl = document.getElementById('voice-query-text');
+      const rEl = document.getElementById('voice-reply-text');
+      const tEl = document.getElementById('voice-query-time');
+      if (qEl && settings.last_voice_query) {
+        qEl.innerText = `"${settings.last_voice_query}"`;
+      }
+      if (rEl && settings.last_voice_reply) {
+        rEl.innerText = `"${settings.last_voice_reply}"`;
+      }
+      if (tEl && settings.last_voice_ts > 0) {
+        const ago = Math.max(0, Math.round(serverTime - settings.last_voice_ts));
+        tEl.innerText = ago < 5 ? 'Just Now' : (ago < 60 ? `${ago}s ago` : `${Math.round(ago / 60)}m ago`);
+      }
+
+      const feed = document.getElementById('events-feed');
+      if (!feed) return;
+      if (!events || events.length === 0) {
+        feed.innerHTML = '<div class="text-gray-500 text-center py-1">No recent events</div>';
+        return;
+      }
+      const icons = { APPEARED: '🆕', MOVED: '🚚', GONE: '📤', RETURNED: '👋' };
+      feed.innerHTML = events.map(ev => {
+        const icon = icons[ev.event] || '•';
+        return `
+          <div class="flex items-center justify-between px-2.5 py-1 rounded-lg bg-black/40 border border-white/5 text-gray-300">
+            <span class="truncate">${icon} <strong class="text-white">${escapeHtml(ev.name)}</strong> ${escapeHtml(ev.event.toLowerCase())}</span>
+            <span class="text-[10px] text-gray-500 ml-2 shrink-0">${escapeHtml(ev.zone || '')}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // Auto-poll every 2.5 seconds
+    setInterval(fetchPortalData, 2500);
+    fetchPortalData();
+
+    // --- SOS SYSTEM ---
+    async function triggerSOS() {
+      showSOSUI("Caregiver Test Alert");
+      playSiren();
+      try {
+        await fetch('/api/sos/trigger', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({detail: "Caregiver triggered SOS test"})
+        });
+      } catch(e) {}
+    }
+
+    async function dismissSOS() {
+      hideSOSUI();
+      try {
+        await fetch('/api/sos/dismiss', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({})
+        });
+      } catch(e) {}
+    }
+
+    function showSOSUI(detail) {
+      document.getElementById('sos-alert-banner').classList.remove('hidden');
+      document.getElementById('sos-detail-label').innerText = detail;
+      const pill = document.getElementById('sos-pill');
+      const dot = document.getElementById('sos-dot');
+      const text = document.getElementById('sos-text');
+
+      pill.className = "flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-mono text-xs font-bold border transition-all duration-300 bg-red-950/90 border-red-500 text-red-200 animate-pulse";
+      dot.className = "w-2 h-2 rounded-full bg-red-500 sos-active-badge";
+      text.innerText = "SOS: EMERGENCY ACTIVE";
+    }
+
+    function hideSOSUI() {
+      document.getElementById('sos-alert-banner').classList.add('hidden');
+      const pill = document.getElementById('sos-pill');
+      const dot = document.getElementById('sos-dot');
+      const text = document.getElementById('sos-text');
+
+      pill.className = "flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-mono text-xs font-bold border transition-all duration-300 bg-emerald-950/60 border-emerald-500/40 text-emerald-300";
+      dot.className = "w-2 h-2 rounded-full bg-emerald-400";
+      text.innerText = "SOS: SECURE";
+    }
+
+    // --- SPEECH MODE ---
+    async function setSpeechMode(mode) {
+      updateSpeechModeUI(mode);
+      try {
+        await fetch('/api/settings/speed', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({mode: mode})
+        });
+      } catch(e) {}
+    }
+
+    function updateSpeechModeUI(mode) {
+      ['slow', 'normal', 'fast'].forEach(m => {
+        const btn = document.getElementById(`btn-mode-${m}`);
+        if (!btn) return;
+        if (m === mode) {
+          btn.className = "mode-btn py-1.5 rounded-lg border border-cyan-400 bg-cyan-950/60 text-cyan-300 font-bold transition-colors";
+        } else {
+          btn.className = "mode-btn py-1.5 rounded-lg border border-white/10 bg-black/40 text-gray-300 hover:border-cyan-400 transition-colors";
+        }
+      });
+    }
+
+    let activeReviewId = null;
+    let activeReviewCategory = 'bottle';
+
+    function updateReviewQueue(reviews) {
+      const badge = document.getElementById('inbox-badge');
+      const thumb = document.getElementById('review-thumb');
+      const title = document.getElementById('review-title');
+      const room = document.getElementById('review-room');
+      const sub = document.getElementById('review-subtitle');
+      const sel = document.getElementById('review-type-select');
+
+      if (!reviews || reviews.length === 0) {
+        activeReviewId = null;
+        if (badge) badge.innerText = '0 PENDING';
+        if (thumb) thumb.innerHTML = '✅';
+        if (title) title.innerText = 'All caught up';
+        if (room) room.innerText = '—';
+        if (sub) sub.innerText = 'You can still add a name manually below';
+        return;
+      }
+
+      const item = reviews[0];
+      activeReviewId = item.id;
+      activeReviewCategory = item.category || 'bottle';
+      if (badge) badge.innerText = `${reviews.length} PENDING`;
+      if (thumb) {
+        thumb.innerHTML = item.snapshot_url
+          ? `<img src="${escapeHtml(item.snapshot_url)}" alt="Snapshot" class="w-full h-full object-cover">`
+          : (item.type === 'person' ? '👤' : '📦');
+      }
+      if (title) title.innerText = item.type === 'person' ? 'Unfamiliar Person' : `Unfamiliar ${escapeHtml(item.category)}`;
+      if (room) room.innerText = escapeHtml(item.room || 'Unknown');
+      if (sub) sub.innerText = 'Captured in front of camera';
+      if (sel && (item.type === 'person' || item.type === 'object')) {
+        sel.value = item.type;
+      }
+    }
+
+    // --- CAREGIVER REVIEW QUEUE ---
+    async function saveReviewName() {
+      const input = document.getElementById('new-name-input');
+      const sel = document.getElementById('review-type-select');
+      const name = input.value.trim();
+      if (!name) return;
+
+      const itemType = sel ? sel.value : 'person';
+      try {
+        await fetch('/api/review/name', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            name: name,
+            type: itemType,
+            category: activeReviewCategory,
+            review_id: activeReviewId
+          })
+        });
+        input.value = '';
+        input.placeholder = `Saved: ${name}!`;
+        activeReviewId = null;
+        fetchPortalData();
+      } catch(e) {}
+    }
+
+    // --- AUDIO EFFECTS ---
+    async function pingDevice() {
+      try {
+        await fetch('/api/ping', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({})
+        });
+      } catch(e) {}
+      const ctx = getAudioContext();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      osc.frequency.setValueAtTime(1200, ctx.currentTime + 0.1);
+      gain.gain.setValueAtTime(0.1, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.3);
+    }
+
+    function playSiren() {
+      try {
+        const ctx = getAudioContext();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(600, ctx.currentTime);
+        osc.frequency.linearRampToValueAtTime(900, ctx.currentTime + 0.2);
+        osc.frequency.linearRampToValueAtTime(600, ctx.currentTime + 0.4);
+        gain.gain.setValueAtTime(0.15, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.6);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.6);
+      } catch(e) {}
+    }
+
+    function playSnapSound() {
+      try {
+        const ctx = getAudioContext();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = isScattered ? 'sine' : 'sawtooth';
+        osc.frequency.setValueAtTime(isScattered ? 520 : 320, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(isScattered ? 880 : 180, ctx.currentTime + 0.15);
+        gain.gain.setValueAtTime(0.12, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.15);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.15);
+      } catch(e) {}
+    }
+  </script>
+</body>
+</html>

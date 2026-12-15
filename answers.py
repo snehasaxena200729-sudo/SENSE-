@@ -21,6 +21,7 @@ answers.py - Understanding questions and answering honestly (Roadmap E5, E6)
 
 import difflib
 import math
+import re
 
 # ----------------------------------------------------------------------
 # Intents (checked in this order: first match wins)
@@ -268,3 +269,79 @@ def summarise_changes(events, max_items=4):
     head = "One thing changed" if count == 1 else f"{count} things changed"
     extra = f", and {count - max_items} more" if count > max_items else ""
     return f"{head}: " + "; ".join(parts) + extra + "."
+
+
+# ----------------------------------------------------------------------
+# SOS, Speech Mode & Room-Aware Memory Helpers
+# ----------------------------------------------------------------------
+_SOS_RE = re.compile(
+    r"\b(?:sos|emergency|i need help|danger)\b"
+    r"|\bhelp me\b(?!\s+(?:get|go|find|look|search|locate|read)\b)"
+)
+_SOS_FALSE_CONTEXT_RE = re.compile(r"\b(?:what does|read(?: this| that)?|does that say)\b")
+SPEECH_MODE_RATES = {"slow": "150", "normal": "190", "fast": "235"}
+
+
+def is_sos_command(text):
+    """True for spoken emergency/SOS triggers, avoiding navigation or OCR phrases."""
+    t = (text or "").lower().strip()
+    if not t or _SOS_FALSE_CONTEXT_RE.search(t):
+        return False
+    return bool(_SOS_RE.search(t))
+
+
+def speech_rate_for_mode(mode, fallback_rate=190):
+    """Map Caregiver Portal speech_mode ('slow'/'normal'/'fast') to macOS `say` WPM."""
+    return SPEECH_MODE_RATES.get((mode or "").strip().lower(), str(fallback_rate))
+
+
+def spoken_room(name):
+    """'kitchen' -> 'the kitchen', 'my room' -> 'your room', \"sneha's room\" -> \"Sneha's room\"."""
+    n = (name or "").strip().lower()
+    if not n:
+        return "that room"
+    if n.startswith("my "):
+        return "your " + n[3:]
+    if "'s " in n or n.endswith("'s"):
+        return n[0].upper() + n[1:]
+    return "the " + n
+
+
+def describe_memory_with_room(name, age_s, status, where, last_zone, same_session,
+                              turn_hint=None, relation=None, item_room=None, cur_room=None,
+                              anchored_fn=None, stale_note="", since_sentence=""):
+    """Build a room-aware memory answer, suppressing stale turn hints across rooms.
+
+    Returns (final_sentence, level, score).
+    """
+    different_room = bool(item_room and cur_room and cur_room.lower() != item_room.lower())
+    same_room = bool(item_room and cur_room and cur_room.lower() == item_room.lower())
+
+    eff_where = (last_zone or "in that room") if different_room else where
+    eff_turn = None if different_room else turn_hint
+    eff_relation = None if different_room else relation
+
+    anchored = anchored_fn(None if different_room else eff_where, eff_turn) if anchored_fn else None
+    if anchored is not None:
+        sentence, level, score = anchored
+    else:
+        sentence, level, score = describe_memory(
+            name, age_s, status, eff_where, same_session, eff_turn, eff_relation)
+        if different_room and level == "confirmed":
+            sentence = f"I saw {name} {eff_where} just now."
+        sentence += stale_note
+
+    if not different_room:
+        sentence = (since_sentence if same_session else "") + sentence
+
+    if item_room:
+        room_phrase = spoken_room(item_room)
+        if same_room:
+            sentence = f"Here in {room_phrase}, " + sentence[0].lower() + sentence[1:]
+        elif different_room:
+            sentence = (f"In {room_phrase}, " + sentence[0].lower() + sentence[1:]
+                        + f" You are currently in {spoken_room(cur_room)}.")
+        else:
+            sentence = f"In {room_phrase}, " + sentence[0].lower() + sentence[1:]
+
+    return sentence[0].upper() + sentence[1:], level, score

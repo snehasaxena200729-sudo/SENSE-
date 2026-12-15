@@ -216,8 +216,11 @@ def load_all_people_visual_profiles():
     cursor.execute("SELECT name, face_hist, cloth_hist FROM people_profiles")
     rows = cursor.fetchall()
 
+    expected_bytes = 16 * 20 * 4
     people_dict = {}
     for name, f_bytes, c_bytes in rows:
+        if not f_bytes or not c_bytes or len(f_bytes) != expected_bytes or len(c_bytes) != expected_bytes:
+            continue
         face_hist = np.frombuffer(f_bytes, dtype=np.float32).reshape((16, 20))
         cloth_hist = np.frombuffer(c_bytes, dtype=np.float32).reshape((16, 20))
         people_dict[name] = (face_hist, cloth_hist)
@@ -248,8 +251,11 @@ def load_all_custom_object_profiles():
     cursor.execute("SELECT name, base_category, signature FROM custom_object_profiles")
     rows = cursor.fetchall()
 
+    expected_bytes = 16 * 20 * 4
     objects_dict = {}
     for name, cat, s_bytes in rows:
+        if not s_bytes or len(s_bytes) != expected_bytes:
+            continue
         sig = np.frombuffer(s_bytes, dtype=np.float32).reshape((16, 20))
         objects_dict[name] = {"category": cat, "sig": sig}
     return objects_dict
