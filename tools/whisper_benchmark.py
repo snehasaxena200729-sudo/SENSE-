@@ -102,10 +102,8 @@ def main():
                     help="test without the mic: Lekha speaks the question into a file")
     ap.add_argument("--seconds", type=float, default=5.0)
     ap.add_argument("--models", nargs="+", default=["tiny", "small"])
-    ap.add_argument("--language", default="hindi")
+    ap.add_argument("--language", default="auto", help="auto (as SENSE: English or Hindi), hindi or english")
     a = ap.parse_args()
-
-    import whisper
 
     import language_config
     import multilingual_commands
@@ -121,14 +119,15 @@ def main():
     print()
     print(f"{'model':8} {'load s':>7} {'transcribe s':>13} {'peak RSS MB':>12}  heard -> SENSE command")
     for name in a.models:
+        cache = language_config.WhisperCache()      # the exact code SENSE uses in Hindi mode
         t0 = time.time()
-        model = whisper.load_model(name)
+        cache.get(name)
         t1 = time.time()
-        text = model.transcribe(audio, language=a.language, **language_config.TRANSCRIBE_OPTIONS)["text"].strip()
+        text = cache.transcribe_samples(audio, name, a.language) or "(dropped as a hallucination)"
         t2 = time.time()
+        cache.clear()
         cmd = multilingual_commands.normalise(text)
         print(f"{name:8} {t1 - t0:7.1f} {t2 - t1:13.1f} {rss_mb():12.0f}  {text!r} -> {cmd.text!r} ({cmd.status})")
-        del model
         gc.collect()
     print("\nPeak RSS only grows, so the number for each later model includes the earlier ones.")
 

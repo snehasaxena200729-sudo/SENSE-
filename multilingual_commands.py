@@ -190,9 +190,20 @@ HINDI_JUNK = {_key(w) for w in ("धन्यवाद", "शुक्रिय�
 
 
 def is_junk(text):
-    """True for a Hindi transcript that is only a silence hallucination."""
+    """True for a transcript that is only a hallucination: Hindi 'thank you' on
+    silence, or one word repeated over and over ('यह पर पर पर पर ...')."""
     toks = [_key(t) for t in tokens(text)]
-    return bool(toks) and all(t in HINDI_JUNK for t in toks)
+    if not toks:
+        return False
+    if all(t in HINDI_JUNK for t in toks):
+        return True
+    run, longest, word = 1, 1, toks[0]
+    for a, b in zip(toks, toks[1:]):
+        run = run + 1 if a == b else 1
+        if run > longest:
+            longest, word = run, b
+    # "help help help help" / "bachao bachao ..." is a real emergency, never junk
+    return longest >= 4 and word not in HELP | SOS_ALWAYS
 
 
 # ----------------------------------------------------------------------

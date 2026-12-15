@@ -300,7 +300,7 @@ class LanguageConfig(unittest.TestCase):
         self.assertEqual(lc.whisper_options(lc.ENGLISH), {"model": "tiny"})
 
     def test_whisper_hindi(self):
-        self.assertEqual(lc.whisper_options(lc.HINDI), {"model": lc.DEFAULT_HINDI_MODEL, "language": "hindi"})
+        self.assertEqual(lc.whisper_options(lc.HINDI), {"model": lc.DEFAULT_HINDI_MODEL, "language": "auto"})
         self.assertEqual(lc.whisper_options(lc.HINGLISH, lambda k, d: "base")["model"], "base")
         self.assertEqual(lc.whisper_options(lc.HINDI, lambda k, d: "../../evil")["model"], lc.DEFAULT_HINDI_MODEL)
 
@@ -312,16 +312,63 @@ class LanguageConfig(unittest.TestCase):
         self.assertEqual(list(r.whisper_model), ["small"])
         self.assertEqual(lc.release_other_models(object(), "small"), [])   # newer SpeechRecognition
 
-    def test_whisper_cache_loads_once_and_keeps_one_model(self):
-        loads = []
+    def _fake_whisper(self, probs, result):
+        """Fake `whisper` and `torch` modules: records what WhisperCache asks for."""
+        import types
+        calls = {"threads": []}
+        torch = types.ModuleType("torch")
+        state = {"n": 8}
+        torch.get_num_threads = lambda: state["n"]
 
-        class FakeModel:
-            def __init__(self, name):
-                self.name = name
+        def set_threads(n):
+            state["n"] = n
+            calls["threads"].append(n)
+        torch.set_num_threads = set_threads
 
-            def transcribe(self, samples, **kw):
-                self.kw = kw
-                return {"text": f" {self.name} heard {len(samples)} samples "}
+        class NoGrad:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        torch.no_grad = NoGrad
+
+        class Mel:
+            def to(self, device):
+                return self
+
+            def unsqueeze(self, i):
+                return "mel-batch"
+
+        whisper = types.ModuleType("whisper")
+        whisper.pad_or_trim = lambda x: x
+        whisper.log_mel_spectrogram = lambda x, n: Mel()
+
+        class Options:
+            def __init__(self, **kw):
+                calls["options"] = kw
+        whisper.DecodingOptions = Options
+        whisper.decode = lambda model, feats, opts: calls.__setitem__("decoded", feats) or [result]
+
+        class Model:
+            device = "cpu"
+
+            class dims:
+                n_mels = 80
+
+            def encoder(self, mel):
+                calls["encoded"] = calls.get("encoded", 0) + 1
+                return "features"
+
+            def detect_language(self, feats):
+                calls["detected_on"] = feats
+                return None, [probs]
+        return torch, whisper, Model, calls
+
+    def _run_cache(self, probs, result, language=lc.AUTO, loads=None):
+        import sys
+        import types
+        torch, whisper, Model, calls = self._fake_whisper(probs, result)
 
         class FakeAudio:
             sample_rate, sample_width = 16000, 2
@@ -329,16 +376,75 @@ class LanguageConfig(unittest.TestCase):
             def get_raw_data(self):
                 return b"\x00\x01" * 1600
 
-        cache = lc.WhisperCache(loader=lambda n: loads.append(n) or FakeModel(n))
+        loads = [] if loads is None else loads
+        cache = lc.WhisperCache(loader=lambda n: loads.append(n) or Model())
+        saved = {k: sys.modules.get(k) for k in ("torch", "whisper")}
+        sys.modules["torch"], sys.modules["whisper"] = torch, whisper
+        try:
+            text = cache.transcribe(FakeAudio(), "small", language, "फोन.", english_prompt="Sneha.")
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = v
+        return text, calls, cache
+
+    @staticmethod
+    def _result(text, ratio=1.2, no_speech=0.01, avg=-0.3):
+        import types
+        return types.SimpleNamespace(text=text, compression_ratio=ratio, no_speech_prob=no_speech,
+                                     avg_logprob=avg)
+
+    def test_auto_language_english_speech_in_hindi_mode(self):
+        # Mac test, 15 Dec: "Hindi mode" said in English came out as "आदी मूद"
+        text, calls, _ = self._run_cache({"en": 0.8, "hi": 0.15}, self._result(" English mode. "))
+        self.assertEqual(text, "English mode.")
+        self.assertEqual(calls["options"]["language"], "en")
+        self.assertEqual(calls["options"]["prompt"], "Sneha.")        # no Hindi hint words for English
+        self.assertEqual(calls["encoded"], 1)                         # one encoder pass for both steps
+        self.assertEqual(calls["detected_on"], "features")
+
+    def test_auto_language_hindi_and_urdu(self):
+        text, calls, _ = self._run_cache({"en": 0.3, "hi": 0.25, "ur": 0.2}, self._result("मेरा फोन कहाँ है?"))
+        self.assertEqual(calls["options"]["language"], "hi")          # Urdu counts as Hindi
+        self.assertEqual(calls["options"]["prompt"], "फोन.")
+        self.assertEqual(text, "मेरा फोन कहाँ है?")
+
+    def test_decoding_is_bounded(self):
+        _, calls, _ = self._run_cache({"hi": 0.9}, self._result("x"))
+        self.assertEqual(calls["options"]["temperature"], 0.0)
+        self.assertEqual(calls["options"]["sample_len"], 96)
+        self.assertTrue(calls["options"]["without_timestamps"])
+
+    def test_hallucinations_are_dropped(self):
+        loop = "यह " + "पर " * 80
+        self.assertEqual(self._run_cache({"hi": 0.9}, self._result(loop, ratio=9.0))[0], "")
+        self.assertEqual(self._run_cache({"hi": 0.9}, self._result("धन्यवाद", no_speech=0.9, avg=-1.5))[0], "")
+        self.assertEqual(self._run_cache({"hi": 0.9}, self._result("मेरा फोन", no_speech=0.9, avg=-0.2))[0],
+                         "मेरा फोन")                                 # confident text is kept
+
+    def test_whisper_uses_half_the_cores_then_restores(self):
+        _, calls, _ = self._run_cache({"hi": 0.9}, self._result("x"))
+        self.assertEqual(calls["threads"], [4, 8])
+
+    def test_whisper_cache_loads_once(self):
+        loads = []
         for _ in range(3):
-            self.assertEqual(cache.transcribe(FakeAudio(), "small", "hindi", "फोन."), "small heard 1600 samples")
-        self.assertEqual(loads, ["small"])                      # loaded once, reused
-        self.assertEqual(cache.model.kw, {"language": "hindi", "initial_prompt": "फोन.", "fp16": False,
-                                          "temperature": 0.0, "condition_on_previous_text": False})
-        cache.transcribe(FakeAudio(), "base", "hindi")
-        self.assertEqual((loads, cache.name), (["small", "base"], "base"))   # swapped, not added
+            self._run_cache({"hi": 0.9}, self._result("x"), loads=loads)
+        cache = lc.WhisperCache(loader=lambda n: loads.append(n) or object())
+        cache.get("small")
+        cache.get("small")
+        cache.get("base")
+        self.assertEqual(loads[-2:], ["small", "base"])
+        self.assertEqual(cache.name, "base")
         cache.clear()
         self.assertIsNone(cache.model)
+
+    def test_pick_language(self):
+        self.assertEqual(lc.pick_language({"en": 0.6, "hi": 0.3}), "english")
+        self.assertEqual(lc.pick_language({"en": 0.4, "hi": 0.3, "ur": 0.2}), "hindi")
+        self.assertEqual(lc.pick_language({"fr": 0.9, "en": 0.05, "hi": 0.01}), "english")
 
     def test_resampling_keeps_pitch_and_length(self):
         import numpy as np

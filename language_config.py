@@ -22,8 +22,9 @@ guardian) chooses Hindi, so replies never change language unpredictably.
 
 Listening (Whisper)
   english          -> exactly as before: model "tiny", language auto-detected.
-  hindi, hinglish  -> a multilingual model told to expect Hindi ("small" by
-                      default; set whisper_model_hindi to tiny/base/small/medium/turbo).
+  hindi, hinglish  -> a multilingual model ("small" by default; set
+                      whisper_model_hindi to tiny/base/small/medium/turbo) that picks
+                      English or Hindi for each question.
 Only one Whisper model is kept in memory: see release_other_models().
 """
 
@@ -40,6 +41,8 @@ ENGLISH_MODEL = "tiny"           # unchanged from before this feature
 DEFAULT_HINDI_MODEL = os.environ.get("SENSE_WHISPER_MODEL_HINDI", "small")
 ALLOWED_MODELS = ("tiny", "base", "small", "medium", "turbo")
 WHISPER_LANGUAGE = "hindi"       # Whisper writes Devanagari; the normaliser reads both scripts
+# In Hindi/Hinglish mode Whisper picks English or Hindi per question ("auto"), so
+# English commands ("English mode", "where is Sneha") keep working in Hindi mode.
 
 _ALIASES = {"en": ENGLISH, "eng": ENGLISH, "english": ENGLISH, "angrezi": ENGLISH,
             "hi": HINDI, "hindi": HINDI, "हिंदी": HINDI, "हिन्दी": HINDI,
@@ -91,7 +94,7 @@ def whisper_options(lang, get_setting=None):
             pass
     if model not in ALLOWED_MODELS:
         model = DEFAULT_HINDI_MODEL if DEFAULT_HINDI_MODEL in ALLOWED_MODELS else "small"
-    return {"model": model, "language": WHISPER_LANGUAGE}
+    return {"model": model, "language": AUTO}
 
 
 def release_other_models(recognizer, keep):
@@ -146,18 +149,74 @@ class WhisperCache:
             self.name = name
         return self.model
 
-    def transcribe(self, audio_data, name, language, prompt=""):
-        """audio_data: a speech_recognition.AudioData. Same audio handling as
-        recognize_whisper (16 kHz mono float32)."""
+    def transcribe(self, audio_data, name, language, prompt="", english_prompt=""):
+        """audio_data: a speech_recognition.AudioData. Returns the text, or "" when
+        the result is a hallucination (repeated words, silence).
+
+        language "auto": Whisper decides between English and Hindi for each question
+        (Mac test, 15 Dec: forcing Hindi turned English commands like "Hindi mode"
+        into Devanagari nonsense). One encoder pass is shared by the language check
+        and the transcription, so auto-detection costs almost nothing extra."""
         samples = to_16k_float(audio_data.get_raw_data(), audio_data.sample_rate, audio_data.sample_width)
-        result = self.get(name).transcribe(samples, language=language, initial_prompt=prompt or None,
-                                           **TRANSCRIBE_OPTIONS)
-        return result["text"].strip()
+        return self.transcribe_samples(samples, name, language, prompt, english_prompt)
+
+    def transcribe_samples(self, samples, name, language, prompt="", english_prompt=""):
+        """Same as transcribe(), from 16 kHz float32 samples (tools/whisper_benchmark.py)."""
+        import torch
+        import whisper
+        model = self.get(name)
+        before = torch.get_num_threads()
+        try:
+            # Whisper and the camera's YOLO share one PyTorch thread pool; using all
+            # cores here made the camera stutter. Half the cores while transcribing.
+            torch.set_num_threads(max(1, before // 2))
+            with torch.no_grad():
+                mel = whisper.log_mel_spectrogram(whisper.pad_or_trim(samples), model.dims.n_mels).to(model.device)
+                features = model.encoder(mel.unsqueeze(0))
+                if language == AUTO:
+                    _, probs = model.detect_language(features)
+                    language = pick_language(probs[0])
+                options = whisper.DecodingOptions(
+                    language=WHISPER_CODES.get(language, language), without_timestamps=True,
+                    prompt=(prompt if language == WHISPER_LANGUAGE else english_prompt) or None,
+                    **DECODE_OPTIONS)
+                result = whisper.decode(model, features, options)[0]
+        finally:
+            torch.set_num_threads(before)
+        return result.text.strip() if accept(result) else ""
 
 
-# temperature 0 and no carried-over context: one decoding pass, so noise cannot
-# send Whisper into its slow "retry at higher temperature" loop (seen on the Mac:
-# 28 s for 6 s of audio) or make it repeat itself.
+AUTO = "auto"
+WHISPER_CODES = {"hindi": "hi", "english": "en"}
+# One pass at temperature 0, at most 96 tokens (a 5-second question needs far
+# fewer): noise can no longer send Whisper into a long "पर पर पर ..." loop.
+DECODE_OPTIONS = {"fp16": False, "temperature": 0.0, "sample_len": 96}
+# Whisper's own hallucination signals (the same limits whisper.transcribe uses)
+MAX_COMPRESSION_RATIO = 2.4
+NO_SPEECH_PROB = 0.6
+
+
+def pick_language(probs):
+    """English or Hindi only: Urdu counts as Hindi (spoken alike, but Urdu script
+    would not be understood); every other language is ignored."""
+    hindi = probs.get("hi", 0.0) + probs.get("ur", 0.0)
+    return WHISPER_LANGUAGE if hindi > probs.get("en", 0.0) else "english"
+
+
+def accept(result):
+    """False for Whisper output that is a hallucination, not speech."""
+    import math
+    ratio = getattr(result, "compression_ratio", float("nan"))
+    if not math.isnan(ratio) and ratio > MAX_COMPRESSION_RATIO:
+        return False                   # "पर पर पर पर ..." compresses extremely well
+    no_speech = getattr(result, "no_speech_prob", float("nan"))
+    avg = getattr(result, "avg_logprob", float("nan"))
+    if not math.isnan(no_speech) and no_speech > NO_SPEECH_PROB and (math.isnan(avg) or avg < -1.0):
+        return False                   # silence (the same rule whisper.transcribe uses)
+    return True
+
+
+# For tools/whisper_benchmark.py (model.transcribe): one pass, no carried-over context.
 TRANSCRIBE_OPTIONS = {"fp16": False, "temperature": 0.0, "condition_on_previous_text": False}
 
 
