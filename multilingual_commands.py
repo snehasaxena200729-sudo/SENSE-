@@ -129,7 +129,7 @@ for _en, _variants in OBJECTS.items():
         OBJECT_KEYS[_key(_v)] = _en
 
 MY = _keys("mera", "meri", "mere", "apna", "apni", "apne", "my", "मेरा", "मेरी", "मेरे", "अपना", "अपनी", "अपने")
-WHERE = _keys("kahan", "kaha", "kahaan", "kidhar", "kaha", "where", "कहाँ", "कहां", "किधर")
+WHERE = _keys("kahan", "kaha", "kahaan", "kidhar", "kaha", "where", "कहाँ", "कहां", "कहा", "किधर")
 FIND = _keys("dhundo", "dhoondo", "dhundho", "dhoondho", "dhundh", "dhundna", "dhoondhna", "dhundhna",
              "dhundiye", "dhundne", "dhoondhne", "dhundhne", "dhoondne", "khojo", "khoj", "talaash", "talash", "find",
              "ढूंढो", "ढूँढो", "ढूंढ", "ढूंढिए", "ढूंढना", "ढूंढने", "खोजो", "खोज", "तलाश")
@@ -241,21 +241,90 @@ def _object(toks):
     return None, has_my
 
 
-def _unknown_roman_word(raw_tokens):
-    """A single word SENSE has no Hindi meaning for (likely a name: 'Sneha'), else None."""
+# ----------------------------------------------------------------------
+# Names written in Devanagari ("शनेहा कहा है?" -> Sneha)
+# ----------------------------------------------------------------------
+_CONSONANTS = dict(zip("कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसह",
+                       ["k", "kh", "g", "gh", "n", "ch", "chh", "j", "jh", "n", "t", "th", "d", "dh", "n",
+                        "t", "th", "d", "dh", "n", "p", "ph", "b", "bh", "m", "y", "r", "l", "v", "sh", "sh",
+                        "s", "h"]))
+_VOWELS = dict(zip("अआइईउऊऋएऐओऔ", ["a", "aa", "i", "ee", "u", "oo", "ri", "e", "ai", "o", "au"]))
+_MATRAS = dict(zip("ािीुूृेैोौ", ["aa", "i", "ee", "u", "oo", "ri", "e", "ai", "o", "au"]))
+
+
+def transliterate(word):
+    """Rough Devanagari -> Roman spelling, only for matching names ('शनेहा' -> 'shaneha')."""
+    w = unicodedata.normalize("NFC", unicodedata.normalize("NFD", word).replace("\u093c", ""))
+    out = []
+    for i, ch in enumerate(w):
+        nxt = w[i + 1] if i + 1 < len(w) else ""
+        if ch in _CONSONANTS:
+            out.append(_CONSONANTS[ch])
+            if nxt not in _MATRAS and nxt != "\u094d" and nxt:   # inherent 'a', not at the end
+                out.append("a")
+        elif ch in _VOWELS:
+            out.append(_VOWELS[ch])
+        elif ch in _MATRAS:
+            out.append(_MATRAS[ch])
+        elif ch in "\u0902\u0901":
+            out.append("n")
+        elif ch.isascii() and ch.isalpha():
+            out.append(ch.lower())
+    return "".join(out)
+
+
+def _sound_key(roman):
+    """Spelling key for comparing a transliteration with a name: 'shaneha' ~ 'sneha'."""
+    k = _key(roman).replace("sh", "s").replace("v", "w")
+    return k
+
+
+def match_name(word, known_names):
+    """A Devanagari (or misspelt Roman) word -> the known name it sounds like, or None.
+
+    Only names SENSE already knows can match, so a guess can never create a new name."""
+    import difflib
+    roman = transliterate(word) if has_devanagari(word) else word.lower()
+    if not roman or not known_names:
+        return None
+    target = _sound_key(roman)
+    variants = {target, target.replace("a", "", 1) if len(target) > 4 else target}
+    best, best_score = None, 0.0
+    for name in known_names:
+        for part in str(name).lower().split():
+            if part in ("my", "the"):
+                continue
+            pk = _sound_key(part)
+            score = max(difflib.SequenceMatcher(None, v, pk).ratio() for v in variants)
+            if score > best_score:
+                best, best_score = str(name).lower(), score
+    return best if best_score >= 0.75 else None
+
+
+def _unknown_word(raw_tokens, known_names=None):
+    """A single word SENSE has no Hindi meaning for (likely a name: 'Sneha'), else None.
+
+    Roman words are returned as heard (the English matcher fuzzy-matches them, as
+    for English). Devanagari words are returned only when they sound like a name
+    SENSE already knows: 'शनेहा' -> 'sneha'."""
     left = [t for t in raw_tokens if _key(t) not in _ALL_KNOWN]
-    if len(left) == 1 and left[0].isascii() and left[0].isalpha() and len(left[0]) >= 2:
-        return left[0].lower()
+    if len(left) != 1 or len(left[0]) < 2:
+        return None
+    word = left[0]
+    if has_devanagari(word):
+        return match_name(word, known_names)
+    if word.isascii() and word.isalpha():
+        return word.lower()
     return None
 
 
-def _rewrite(raw_tokens):
+def _rewrite(raw_tokens, known_names=None):
     """Hindi/Hinglish tokens -> English command, or None when unsure."""
     toks = [_key(t) for t in raw_tokens]
     has = lambda words: any(t in words for t in toks)   # noqa: E731
     obj, has_my = _object(toks)
     the = "my" if has_my else "the"
-    name = _unknown_roman_word(raw_tokens)
+    name = _unknown_word(raw_tokens, known_names)
 
     # 1. Emergency first: safety words never wait behind anything else.
     if has(SOS_ALWAYS):
@@ -337,8 +406,11 @@ def _rewrite(raw_tokens):
     return None
 
 
-def normalise(text):
-    """Main entry point. Never raises; on any error the text passes through unchanged."""
+def normalise(text, known_names=None):
+    """Main entry point. Never raises; on any error the text passes through unchanged.
+
+    known_names: people and items SENSE knows (lower case), used only to read names
+    written in Devanagari."""
     original = text if isinstance(text, str) else ""
     try:
         mode = detect_mode_switch(original)
@@ -347,7 +419,7 @@ def normalise(text):
         language = detect_language(original)
         if language == LANG_EN:
             return Result(original, PASSTHROUGH, LANG_EN)
-        english = _rewrite(tokens(original))
+        english = _rewrite(tokens(original), known_names)
         if english is None:
             return Result(original, AMBIGUOUS, language)
         return Result(english, TRANSLATED, language)

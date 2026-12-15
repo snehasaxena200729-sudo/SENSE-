@@ -160,14 +160,30 @@ class SayCommand(unittest.TestCase):
         self.assertEqual(argv, ["say", "-r", "175", "Stairs ahead"])
         self.assertEqual(used, tts.ENGLISH)
 
-    def test_hinglish_voice_optional(self):
-        argv, _, used = tts.say_command("Stairs ahead", 190, tts.HINGLISH, WITH_LEKHA)
-        self.assertEqual(argv, ["say", "-v", "Rishi", "-r", "190", "Aage seedhiyan hain."])
-        argv, _, _ = tts.say_command("Stairs ahead", 190, tts.HINGLISH, NO_LEKHA)
-        self.assertEqual(argv, ["say", "-r", "190", "Aage seedhiyan hain."])
-        # no Indian English voice: Lekha, never the (often British) default voice
-        argv, _, _ = tts.say_command("Stairs ahead", 190, tts.HINGLISH, FakeVoices({"Lekha", "Daniel"}))
-        self.assertEqual(argv, ["say", "-v", "Lekha", "-r", "190", "Aage seedhiyan hain."])
+    def test_hinglish_is_spoken_by_lekha_from_devanagari(self):
+        # Mac test, 15 Dec: Roman Hinglish read aloud was not understandable
+        argv, spoken, used = tts.say_command("Stairs ahead", 190, tts.HINGLISH, WITH_LEKHA)
+        self.assertEqual(argv, ["say", "-v", "Lekha", "-r", "190", "आगे सीढ़ियाँ हैं।"])
+        self.assertEqual(used, tts.HINGLISH)
+        _, spoken, _ = tts.say_command("Your guardian has been alerted.", 190, tts.HINGLISH, WITH_LEKHA)
+        self.assertIn("गार्डियन", spoken)                 # everyday word, not अभिभावक
+        _, spoken, _ = tts.say_command("Your guardian has been alerted.", 190, tts.HINDI, WITH_LEKHA)
+        self.assertIn("अभिभावक", spoken)
+        argv, _, used = tts.say_command("Stairs ahead", 190, tts.HINGLISH, NO_LEKHA)
+        self.assertEqual((argv, used), (["say", "-r", "190", "Stairs ahead"], tts.ENGLISH))
+
+    def test_fixed_english_voice(self):
+        voices = FakeVoices({"Samantha", "Lekha"})
+        argv, _, _ = tts.say_command("Stairs ahead", 190, tts.ENGLISH, voices, english_voice="Samantha")
+        self.assertEqual(argv, ["say", "-v", "Samantha", "-r", "190", "Stairs ahead"])
+        # a Hindi sentence with no translation falls back to that same English voice
+        argv, _, _ = tts.say_command("Sense Master Online.", 190, tts.HINDI, voices, english_voice="Samantha")
+        self.assertEqual(argv, ["say", "-v", "Samantha", "-r", "190", "Sense Master Online."])
+        # not installed: the System voice, as before
+        argv, _, _ = tts.say_command("Stairs ahead", 190, tts.ENGLISH, voices, english_voice="Nobody")
+        self.assertEqual(argv, ["say", "-r", "190", "Stairs ahead"])
+        self.assertIsNone(lc.english_voice(lambda k, d: ""))
+        self.assertEqual(lc.english_voice(lambda k, d: " Samantha "), "Samantha")
 
     def test_never_raises(self):
         class Broken:
@@ -186,6 +202,10 @@ class Catalog(unittest.TestCase):
     def test_enhanced_voice_name(self):
         c = tts.VoiceCatalog()
         c.voices = tts.parse_voice_list("Lekha (Enhanced)    hi_IN    # नमस्ते\n")
+        self.assertEqual(c.find("Lekha"), "Lekha (Enhanced)")
+        c.voices = {"Lekha": "hi_IN", "Lekha (Enhanced)": "hi_IN", "Lekha (Premium)": "hi_IN"}
+        self.assertEqual(c.find("Lekha"), "Lekha (Premium)")       # the clearest one wins
+        c.voices = {"Lekha": "hi_IN", "Lekha (Enhanced)": "hi_IN"}
         self.assertEqual(c.find("Lekha"), "Lekha (Enhanced)")
 
     def test_lookup_never_waits(self):
@@ -369,9 +389,9 @@ class SenseMasterHooks(unittest.TestCase):
 
     def test_normalising_runs_before_sos_and_everything_else(self):
         body = _function("answer_voice_query")
-        self.assertLess(body.index("multilingual_commands.normalise(user_text)"),
+        self.assertLess(body.index("multilingual_commands.normalise("),
                         body.index("answers.is_sos_command(user_text)"))
-        self.assertLess(body.index("multilingual_commands.normalise(user_text)"),
+        self.assertLess(body.index("multilingual_commands.normalise("),
                         body.index("ocr.handle_command(user_text"))
 
     def _run_speak(self, lang, popen_fails_for=None, voices=WITH_LEKHA):
@@ -404,8 +424,8 @@ class SenseMasterHooks(unittest.TestCase):
             english_command = staticmethod(tts.english_command)
 
             @staticmethod
-            def say_command(text, rate, lang):
-                return tts.say_command(text, rate, lang, voices)
+            def say_command(text, rate, lang, english_voice=None):
+                return tts.say_command(text, rate, lang, voices, english_voice=english_voice)
 
         import answers
         ns = {"memory_db": FakeDB, "answers": answers, "subprocess": FakeSub, "multilingual_tts": FakeTTS,

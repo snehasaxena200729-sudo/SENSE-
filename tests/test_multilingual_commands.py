@@ -22,6 +22,10 @@ def norm(text):
     return mc.normalise(text)
 
 
+def norm_known(text, known):
+    return mc.normalise(text, known_names=known)
+
+
 class SpecPhrases(unittest.TestCase):
     """The exact phrases from the feature request (section 7)."""
 
@@ -127,6 +131,20 @@ class ObjectsAndSpelling(unittest.TestCase):
     def test_names(self):
         self.assertEqual(norm("Sneha kahan hai").text, "where is sneha")
         self.assertEqual(norm("ye Sneha hai").text, "this is sneha")
+
+    def test_names_in_devanagari(self):
+        # Mac test, 15 Dec: Whisper wrote "Sneha" as "शनेहा" and "kahan" as "कहा"
+        known = {"sneha", "krish", "rahul", "my bottle"}
+        cases = {"शनेहा कहा है?": "where is sneha", "स्नेहा कहाँ है": "where is sneha",
+                 "राहुल कहाँ है": "where is rahul", "कृष कहाँ है": "where is krish",
+                 "स्नेहा को ढूंढो": "find sneha", "यह स्नेहा है": "this is sneha"}
+        for text, english in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(norm_known(text, known).text, english)
+        # a name SENSE does not know is never invented: ask again
+        self.assertEqual(norm_known("मोहन कहाँ है", known).status, mc.AMBIGUOUS)
+        self.assertEqual(norm("शनेहा कहा है?").status, mc.AMBIGUOUS)        # no known names given
+        self.assertEqual(mc.transliterate("स्नेहा"), "snehaa")
 
     def test_help_with_an_object_is_find_not_sos(self):
         r = norm("phone dhundne mein madad karo")

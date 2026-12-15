@@ -10,6 +10,11 @@ It can be changed three ways, and all three write the same key:
   * on the dashboard: Settings -> Speech -> Language
   * by command line: python -m language_config set hindi
 
+English voice: by default SENSE uses the Mac's System voice, exactly as before.
+`python -m language_config english-voice Samantha` fixes it (any name from
+`say -v '?'`), so changing the System voice in macOS settings does not change
+SENSE; `python -m language_config english-voice` (no name) goes back to default.
+
 SENSE reads the key each time it speaks, the same way it already reads the
 dashboard's speech speed, so a dashboard change is used from the next sentence.
 Nothing switches language on its own: Hindi answers only after the user (or
@@ -39,6 +44,18 @@ WHISPER_LANGUAGE = "hindi"       # Whisper writes Devanagari; the normaliser rea
 _ALIASES = {"en": ENGLISH, "eng": ENGLISH, "english": ENGLISH, "angrezi": ENGLISH,
             "hi": HINDI, "hindi": HINDI, "हिंदी": HINDI, "हिन्दी": HINDI,
             "hinglish": HINGLISH, "roman": HINGLISH}
+
+
+ENGLISH_VOICE_KEY = "english_voice"   # optional: fix the English voice ('Samantha'); empty = System voice
+
+
+def english_voice(get_setting):
+    """The fixed English voice, or None to use the Mac's System voice (the default)."""
+    try:
+        v = str(get_setting(ENGLISH_VOICE_KEY, "") or "").strip()
+        return v or None
+    except Exception:   # noqa: BLE001
+        return None
 
 
 def normalise_choice(value):
@@ -177,12 +194,18 @@ def _main(argv):
     if len(argv) == 2 and argv[0] == "set":
         print("voice_language =", choose(memory_db.set_setting, argv[1]))
         return 0
+    if len(argv) >= 1 and argv[0] == "english-voice":
+        name = " ".join(argv[1:]).strip()
+        memory_db.set_setting(ENGLISH_VOICE_KEY, name)
+        print("english_voice =", name or "(System voice)")
+        return 0
     if argv == ["show"] or not argv:
         lang = current(memory_db.get_setting)
         print("voice_language =", lang)
         print("whisper =", whisper_options(lang, memory_db.get_setting))
+        print("english_voice =", english_voice(memory_db.get_setting) or "(System voice)")
         return 0
-    print("usage: python -m language_config [show | set english|hindi|hinglish]")
+    print("usage: python -m language_config [show | set english|hindi|hinglish | english-voice [<name>]]")
     return 2
 
 

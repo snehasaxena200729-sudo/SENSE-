@@ -14,11 +14,27 @@ in Hindi with the macOS voice **Lekha**. English works exactly as before, and En
 The choice is saved in the `voice_language` setting and kept between runs. SENSE never
 switches language on its own.
 
+**Voices.** Hindi and Hinglish are both spoken by Lekha from Devanagari text. (Roman Hinglish read
+aloud, by Lekha or an English voice, was hard to understand in the first Mac test.) If you
+download **Lekha (Enhanced)** or **Lekha (Premium)**, SENSE uses it automatically; it sounds much
+clearer. English uses the Mac's **System voice**, as it always has. To keep SENSE's English voice fixed even when
+the System voice is changed:
+
+```bash
+python -m language_config english-voice Samantha   # any name from: say -v '?'
+python -m language_config english-voice            # back to the System voice
+```
+
+**Names in Hindi script.** Whisper writes names in Devanagari in Hindi mode ("शनेहा कहा है?").
+SENSE matches them against the people and items it already knows ("शनेहा" sounds like "Sneha"), so
+"where is Sneha" works. A name it doesn't know is never invented: SENSE asks you to repeat. To
+introduce a **new** person, say "This is <name>" in English mode.
+
 | Mode | Listening (Whisper) | Answers |
 | --- | --- | --- |
 | English | `tiny`, as before | English, default voice, as before |
 | Hindi | `small`, told to expect Hindi | Hindi (Devanagari) with Lekha |
-| Hinglish | `small`, told to expect Hindi | Roman Hindi ("Aapka phone table par hai") with an Indian English voice (Rishi/Veena) if installed, else the default voice |
+| Hinglish | `small`, told to expect Hindi | Hindi with everyday English words ("गार्डियन", "इमरजेंसी", "मेमोरी"), spoken by Lekha |
 
 **Questions in Hindi or Hinglish work in every mode.** If the transcript contains Devanagari or a Hindi word,
 it is understood. The mode only changes the Whisper model and the answer language.

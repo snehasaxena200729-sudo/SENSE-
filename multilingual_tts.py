@@ -8,7 +8,7 @@ be said in the user's language:
 
     english  -> exactly the old command:  say -r <rate> <English text>
     hindi    -> say -v Lekha -r <rate> <Devanagari text>   (when Lekha is installed)
-    hinglish -> say [-v <Indian English voice>] -r <rate> <Roman Hindi text>
+    hinglish -> say -v Lekha -r <rate> <Devanagari text, everyday English words kept>
 
 Safety rules (the most important part of this file)
   * Translation is a table lookup plus a few regular expressions: pure Python,
@@ -34,11 +34,7 @@ import tempfile
 HINDI, HINGLISH, ENGLISH = "hindi", "hinglish", "english"
 
 HINDI_VOICE = os.environ.get("SENSE_HINDI_VOICE", "Lekha")
-# Roman Hinglish needs an Indian voice: the Mac's default (often British) voice made
-# it hard to understand (Mac test, 15 Dec). Indian English voices first, then Lekha
-# (Hindi, reads Roman text with Indian pronunciation); the default voice only if none.
-HINGLISH_VOICES = [v for v in (os.environ.get("SENSE_HINGLISH_VOICE"), "Rishi", "Veena", "Isha", "Sangeeta",
-                               HINDI_VOICE) if v]
+
 
 
 # ----------------------------------------------------------------------
@@ -104,12 +100,14 @@ class VoiceCatalog:
         Returns None while the list is still being read."""
         if not wanted or not self.ready():
             return None
-        names = sorted(self.voices, key=len)
-        for n in names:
-            if n.lower() == wanted.lower():
-                return n
-        for n in names:
-            if n.lower().startswith(wanted.lower() + " ("):
+        w = wanted.lower()
+        # the better-sounding downloads first: 'Lekha (Premium)', 'Lekha (Enhanced)', then 'Lekha'
+        for suffix in (" (premium)", " (enhanced)", ""):
+            for n in self.voices:
+                if n.lower() == w + suffix:
+                    return n
+        for n in sorted(self.voices, key=len):
+            if n.lower().startswith(w + " ("):
                 return n
         return None
 
@@ -595,26 +593,43 @@ def english_command(text, rate):
     return ["say", "-r", str(rate), text]
 
 
-def say_command(text, rate, lang, voices=None):
+# Hinglish is SPOKEN with Lekha from Devanagari text: Roman Hinglish read by any
+# voice (Lekha or an English one) was hard to understand on the Mac (15 Dec test).
+# Spoken Hinglish is Hindi with everyday English words, so a few formal Hindi
+# words are swapped for the English ones people actually say.
+HINGLISH_SPOKEN = {"अभिभावक": "गार्डियन", "आपातकालीन": "इमरजेंसी", "याददाश्त": "मेमोरी", "बाधा": "रुकावट",
+                   "संदेश": "मैसेज", "संपर्क": "कॉन्टैक्ट", "इंटरनेट कनेक्शन जाँचिए": "इंटरनेट कनेक्शन चेक कीजिए"}
+
+
+def hinglish_spoken(hindi):
+    for formal, everyday in HINGLISH_SPOKEN.items():
+        hindi = hindi.replace(formal, everyday)
+    return hindi
+
+
+def say_command(text, rate, lang, voices=None, english_voice=None):
     """(argv, spoken_text, used_language). Never raises: on any problem the
-    English command is returned, so speech (and every safety warning) goes on."""
+    English command is returned, so speech (and every safety warning) goes on.
+
+    english_voice: optional fixed voice for English ('Samantha'); when it is not
+    set or not installed, English uses the Mac's System voice, as before."""
     try:
-        if lang not in (HINDI, HINGLISH):
-            return english_command(text, rate), text, ENGLISH
         voices = voices or catalog
-        if lang == HINDI:
-            voice = voices.find(HINDI_VOICE)
-            if voice is None:       # Lekha missing (or list not read yet): English
-                return english_command(text, rate), text, ENGLISH
-            spoken = translate(text, HINDI)
-            if spoken is None:
-                return english_command(text, rate), text, ENGLISH
-            return ["say", "-v", voice, "-r", str(rate), spoken], spoken, HINDI
-        spoken = translate(text, HINGLISH)
-        if spoken is None:
-            return english_command(text, rate), text, ENGLISH
-        voice = next((v for v in (voices.find(n) for n in HINGLISH_VOICES) if v), None)
-        argv = ["say"] + (["-v", voice] if voice else []) + ["-r", str(rate), spoken]
-        return argv, spoken, HINGLISH
+
+        def english():
+            voice = voices.find(english_voice) if english_voice else None
+            return ["say"] + (["-v", voice] if voice else []) + ["-r", str(rate), text], text, ENGLISH
+
+        if lang not in (HINDI, HINGLISH):
+            return english()
+        voice = voices.find(HINDI_VOICE)
+        if voice is None:           # Lekha missing (or list not read yet): English
+            return english()
+        spoken = translate(text, HINDI)
+        if spoken is None:          # a part SENSE cannot translate: the English sentence
+            return english()
+        if lang == HINGLISH:
+            spoken = hinglish_spoken(spoken)
+        return ["say", "-v", voice, "-r", str(rate), spoken], spoken, lang
     except Exception:   # noqa: BLE001
         return english_command(text, rate), text, ENGLISH
