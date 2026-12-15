@@ -32,6 +32,7 @@ class GuardianHooks:
         self.status = live_status.StatusWriter(conn, private_base)
         self.watcher = SettingsWatcher(conn, (store.PROFILES_VERSION_KEY, live_status.LIVE_KEY) + tuple(extra_keys))
         self.status.set_live_enabled(self.watcher.get(live_status.LIVE_KEY) == "1")
+        self._room, self._room_at = None, -1e9
         self.listeners = {}      # settings key -> callable(new_value), for other features (SOS)
 
     @classmethod
@@ -47,6 +48,10 @@ class GuardianHooks:
 
     # ------------------------------------------------------------------
     def room_name(self, now):
+        """Current room name (cached for a second: asked on every face check)."""
+        if now - self._room_at < 1.0:
+            return self._room
+        self._room_at, self._room = now, None
         hm = self.home_map
         if hm is None or not getattr(hm, "enabled", False) or not hasattr(hm, "current_room"):
             return None
@@ -54,7 +59,8 @@ class GuardianHooks:
             room = hm.current_room(now)
         except Exception:  # noqa: BLE001
             return None
-        return room["name"].title() if room and room.get("name") else None
+        self._room = room["name"].title() if room and room.get("name") else None
+        return self._room
 
     def on_face_check(self, tid, result, embedding, eye_px, frame, box, now):
         try:
