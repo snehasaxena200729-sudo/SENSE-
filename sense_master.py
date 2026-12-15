@@ -270,43 +270,6 @@ def speak(message):
     print(f"\n🔊 SENSE: '{message}'")
     speech_process = subprocess.Popen(["say", "-r", effective_rate, message])
 
-_last_review_queued = {}
-_SNAPSHOTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "portal", "snapshots")
-
-
-def queue_pending_review(item_type, category, crop_img, current_time):
-    """Save a snapshot of an unfamiliar person/object to portal/snapshots and SQLite (cooldown 30s)."""
-    key = (item_type, category)
-    if current_time - _last_review_queued.get(key, 0.0) < 30.0:
-        return
-    if crop_img is None or crop_img.size == 0 or crop_img.shape[0] < 40 or crop_img.shape[1] < 40:
-        return
-    _last_review_queued[key] = current_time
-    try:
-        os.makedirs(_SNAPSHOTS_DIR, exist_ok=True)
-        fname = f"{item_type}_{category}_{int(current_time)}.jpg"
-        fpath = os.path.join(_SNAPSHOTS_DIR, fname)
-        cv2.imwrite(fpath, crop_img)
-        cur_room = home_map.current_room(current_time) if home_map is not None else None
-        room_name = cur_room["name"].title() if cur_room and cur_room.get("name") else "Unknown"
-        conn = memory_db._get_conn()
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS pending_reviews (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                type TEXT, category TEXT, snapshot_path TEXT,
-                timestamp REAL, room TEXT, status TEXT DEFAULT 'PENDING'
-            )
-        """)
-        conn.execute(
-            "INSERT INTO pending_reviews (type, category, snapshot_path, timestamp, room, status) "
-            "VALUES (?, ?, ?, ?, ?, 'PENDING')",
-            (item_type, category, fname, current_time, room_name),
-        )
-        conn.commit()
-    except Exception:
-        pass
-
-
 def is_speaking():
     """True while the last `say` process is still talking (non-blocking check)."""
     return speech_process is not None and speech_process.poll() is None
@@ -347,6 +310,31 @@ try:  # optional home map (mapping/ package): rooms you name by voice. SENSE run
 except Exception as e:
     home_map = None
     print(f"🏠 Home map off ({e})")
+
+# Guardian dashboard link (guardian/ package): unknown people for the guardian to
+# name, face reloads after dashboard changes, and a small status heartbeat. All
+# main thread; SENSE runs exactly as before if it can't start.
+from guardian.main_loop import GuardianHooks
+guardian_hooks = GuardianHooks.create(memory_db._get_conn(), SESSION_ID, face_ident, person_gate,
+                                      refresh_people, known_people, home_map)
+
+
+def guardian_status():
+    """What the dashboard shows as 'live' (called every 2 s by guardian_hooks)."""
+    now = time.time()
+    names = sorted({v["current_label"] for v in active_people_crops.values() if v["current_label"] != "Person"})
+    return {
+        "camera": "on",
+        "source": "video file" if not str(args.source).isdigit() else f"camera {args.source}",
+        "room": guardian_hooks.room_name(now) if guardian_hooks is not None else None,
+        "people_in_view": len(active_people_crops),
+        "named_in_view": names,
+        "unknown_in_view": guardian_hooks.unknown_in_view(now) if guardian_hooks is not None else 0,
+        "objects_in_view": sorted({v["category"] for v in active_object_crops.values()}),
+        "face_recognition": face_ident is not None,
+        "alert_level": notifier.level if hasattr(notifier, "level") else None,
+    }
+
 
 def get_spatial_zone_from_x(x_coordinate, frame_width=640):
     third = frame_width / 3.0
@@ -1613,9 +1601,10 @@ while True:
                         enrol_candidates.append((eye_px or 0.0, tid, emb))
                     if eye_px:
                         face_eye_px[tid] = (current_time, eye_px)
+                    if not enrolling and guardian_hooks is not None:   # unfamiliar faces -> guardian review
+                        guardian_hooks.on_face_check(tid, result, emb, eye_px, raw_frame,
+                                                     (x1, y1, x2, y2), current_time)
                 verified = person_gate.label(tid)
-                if verified is None and not enrolling and camera_is_stable:
-                    queue_pending_review("person", "person", raw_frame[max(0, y1):y2, max(0, x1):x2], current_time)
 
                 # Audit fix 2: geometry with cut-off detection and an error range;
                 # the eye distance of a visible face is the most reliable cue
@@ -1867,6 +1856,8 @@ while True:
             cv2.putText(frame, label, (int(bx1), int(by1) + 22), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 0, 200), 2)
     if ocr is not None:   # text boxes, only for a few seconds after "read this" / R
         ocr.draw(frame, current_time)
+    if guardian_hooks is not None:   # dashboard sync + heartbeat (throttled inside)
+        guardian_hooks.per_frame(current_time, raw_frame, guardian_status)
     cv2.imshow("SENSE Master Assistive System", frame)
 
     key = cv2.waitKey(1) & 0xFF
