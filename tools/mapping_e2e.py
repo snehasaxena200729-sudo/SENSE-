@@ -124,7 +124,13 @@ def main():
     db = os.path.join(work, "rooms.db")
     if os.path.exists(db):
         os.remove(db)
-    shutil.copy(os.path.join(ROOT, "sense_memory.db"), db)      # a copy of the real memory
+    real_db = os.path.join(ROOT, "sense_memory.db")
+    if os.path.exists(real_db):
+        shutil.copy(real_db, db)                                # a copy of the real memory
+    else:                                                       # fresh clone: no personal data
+        sys.path.insert(0, ROOT)
+        from mapping.tests import fixture_db
+        fixture_db.build(db)
     print("== run 1: teach the kitchen and the bedroom by turning round")
     r1 = smoke(c1, n1, q1, db, db + ".r1.json")
     print("== run 2: restart, ask where am I in each place")
