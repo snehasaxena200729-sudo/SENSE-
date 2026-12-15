@@ -259,6 +259,30 @@ def main():
     results.append(("home map tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
                     summary + " " + tail[-1]))
 
+    print("== Guardian identification tests (guardian/tests/)")
+    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "guardian/tests", "-t", "."],
+                       cwd=ROOT, capture_output=True, text=True)
+    tail = (r.stderr or r.stdout).strip().splitlines()
+    summary = next((l for l in reversed(tail) if l.startswith("Ran ")), "?")
+    results.append(("guardian identification tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
+                    summary + " " + tail[-1]))
+
+    print("== SOS alert tests (sos/tests/)")
+    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "sos/tests", "-t", "."],
+                       cwd=ROOT, capture_output=True, text=True)
+    tail = (r.stderr or r.stdout).strip().splitlines()
+    summary = next((l for l in reversed(tail) if l.startswith("Ran ")), "?")
+    results.append(("SOS alert tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
+                    summary + " " + tail[-1]))
+
+    print("== Dashboard server tests (portal/tests/)")
+    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "portal/tests", "-t", "."],
+                       cwd=ROOT, capture_output=True, text=True)
+    tail = (r.stderr or r.stdout).strip().splitlines()
+    summary = next((l for l in reversed(tail) if l.startswith("Ran ")), "?")
+    results.append(("dashboard server tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
+                    summary + " " + tail[-1]))
+
     print("== Interactive questions: 10,000-case stress test (tools/stress_interactive.py)")
     r = subprocess.run([sys.executable, os.path.join("tools", "stress_interactive.py")], cwd=ROOT,
                        capture_output=True, text=True)
