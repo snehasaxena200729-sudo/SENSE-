@@ -3,6 +3,7 @@ ssl._create_default_https_context = ssl._create_unverified_context
 import cv2
 import numpy as np
 import time
+import json
 import subprocess
 import threading
 import queue
@@ -315,8 +316,26 @@ except Exception as e:
 # name, face reloads after dashboard changes, and a small status heartbeat. All
 # main thread; SENSE runs exactly as before if it can't start.
 from guardian.main_loop import GuardianHooks
+from sos import store as sos_store, trigger as sos_trigger
 guardian_hooks = GuardianHooks.create(memory_db._get_conn(), SESSION_ID, face_ident, person_gate,
-                                      refresh_people, known_people, home_map)
+                                      refresh_people, known_people, home_map,
+                                      extra_keys=(sos_store.DELIVERY_KEY,))
+
+
+def on_sos_delivery(value):
+    """The alert sender finished: tell the user whether their guardian was reached."""
+    try:
+        info = json.loads(value or "{}")
+    except ValueError:
+        return
+    if info.get("source") == "voice":
+        reply = sos_trigger.delivery_reply(info.get("status"))
+        if reply:
+            speak(reply)
+
+
+if guardian_hooks is not None:
+    guardian_hooks.on(sos_store.DELIVERY_KEY, on_sos_delivery)
 
 
 def guardian_status():
@@ -605,16 +624,19 @@ def answer_voice_query(user_text):
     except Exception:
         pass
 
-    # Emergency SOS Trigger ("Help me", "Emergency", "SOS")
+    # Emergency SOS ("Help me", "Emergency", "SOS"): record it, keep one snapshot, and
+    # send it to the guardian by Telegram/SMS in a separate process (sos/ package).
     if answers.is_sos_command(user_text):
-        speak("Emergency alert triggered. Alerting your family right now.")
         try:
-            memory_db.set_setting("sos_active", "1")
-            memory_db.set_setting("sos_detail", f"Voice SOS: '{user_text}'")
-            memory_db.set_setting("sos_timestamp", str(current_time))
-            print("🚨 SOS Emergency flagged in SQLite database!")
-        except Exception as e:
+            result = sos_trigger.trigger(
+                memory_db._get_conn(), memory_db.DB_PATH, "voice", f"Voice SOS: '{user_text}'",
+                room=guardian_hooks.room_name(current_time) if guardian_hooks is not None else None,
+                frame=globals().get("raw_frame"), now=current_time)
+            speak(sos_trigger.spoken_reply(result))
+            print(f"🚨 SOS alert {result['alert']['id']} recorded; sending: {result['sending']}")
+        except Exception as e:  # noqa: BLE001  (the user must always hear something)
             print(f"SOS error: {e}")
+            speak("Emergency alert triggered, but I could not send it. If you can, call someone for help.")
         return
     ocr_reply = ocr.handle_command(user_text, current_time) if ocr is not None else None
     if ocr_reply:  # "read this" / "keep reading" / "stop reading"; anything else goes on below
