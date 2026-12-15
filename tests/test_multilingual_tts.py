@@ -228,12 +228,37 @@ class Catalog(unittest.TestCase):
                 return 0
 
         def fake_popen(argv, stdout=None, **kw):
-            stdout.write(SAY_V_OUTPUT)
+            stdout.write(SAY_V_OUTPUT.encode("utf-8"))
             return DoneProc()
 
         c = tts.VoiceCatalog(popen=fake_popen)
         self.assertEqual(c.find("Lekha"), "Lekha")
         self.assertIsNone(c.find("Nonexistent"))
+
+    def test_long_names_with_one_space(self):
+        # newer macOS: long names leave a single space before the locale
+        out = ("Lekha (Hindi (India)) hi_IN    # नमस्ते, मेरा नाम लेखा है।\n"
+               "Eddy (English (UK)) en_GB    # Hello! My name is Eddy.\n"
+               "Lekha (Enhanced)    hi_IN    # नमस्ते\n")
+        voices = tts.parse_voice_list(out)
+        self.assertEqual(voices["Lekha (Hindi (India))"], "hi_IN")
+        self.assertEqual(voices["Eddy (English (UK))"], "en_GB")
+        c = tts.VoiceCatalog()
+        c.voices = tts.parse_voice_list("Lekha (Hindi (India)) hi_IN    # नमस्ते\n")
+        self.assertEqual(c.find("Lekha"), "Lekha (Hindi (India))")
+
+    def test_odd_bytes_do_not_hide_every_voice(self):
+        class DoneProc:
+            def poll(self):
+                return 0
+
+        def fake_popen(argv, stdout=None, **kw):
+            stdout.write(b"Weird               xx_XX    # \xff\xfe broken sample\n")
+            stdout.write(SAY_V_OUTPUT.encode("utf-8"))
+            return DoneProc()
+
+        c = tts.VoiceCatalog(popen=fake_popen)
+        self.assertEqual(c.find("Lekha"), "Lekha")
 
     def test_no_say_command(self):
         def missing(*a, **k):
