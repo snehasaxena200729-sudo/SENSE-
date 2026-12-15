@@ -257,10 +257,55 @@ CONTINUITY_MIN_CREATE_CONF = 0.35    # weaker boxes may only continue an existin
 speech_process = None
 
 def speak(message):
-    global speech_process
+    global speech_process, speech_rate
+    # Read speech mode preference (dashboard sync):
+    try:
+        portal_mode = memory_db.get_setting("speech_mode", None)
+        effective_rate = answers.speech_rate_for_mode(portal_mode, speech_rate)
+        memory_db.set_setting("last_voice_reply", message)
+    except Exception:
+        effective_rate = str(speech_rate)
+
     subprocess.run(["killall", "say"], stderr=subprocess.DEVNULL)
     print(f"\n🔊 SENSE: '{message}'")
-    speech_process = subprocess.Popen(["say", "-r", str(speech_rate), message])
+    speech_process = subprocess.Popen(["say", "-r", effective_rate, message])
+
+_last_review_queued = {}
+_SNAPSHOTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "portal", "snapshots")
+
+
+def queue_pending_review(item_type, category, crop_img, current_time):
+    """Save a snapshot of an unfamiliar person/object to portal/snapshots and SQLite (cooldown 30s)."""
+    key = (item_type, category)
+    if current_time - _last_review_queued.get(key, 0.0) < 30.0:
+        return
+    if crop_img is None or crop_img.size == 0 or crop_img.shape[0] < 40 or crop_img.shape[1] < 40:
+        return
+    _last_review_queued[key] = current_time
+    try:
+        os.makedirs(_SNAPSHOTS_DIR, exist_ok=True)
+        fname = f"{item_type}_{category}_{int(current_time)}.jpg"
+        fpath = os.path.join(_SNAPSHOTS_DIR, fname)
+        cv2.imwrite(fpath, crop_img)
+        cur_room = home_map.current_room(current_time) if home_map is not None else None
+        room_name = cur_room["name"].title() if cur_room and cur_room.get("name") else "Unknown"
+        conn = memory_db._get_conn()
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS pending_reviews (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                type TEXT, category TEXT, snapshot_path TEXT,
+                timestamp REAL, room TEXT, status TEXT DEFAULT 'PENDING'
+            )
+        """)
+        conn.execute(
+            "INSERT INTO pending_reviews (type, category, snapshot_path, timestamp, room, status) "
+            "VALUES (?, ?, ?, ?, ?, 'PENDING')",
+            (item_type, category, fname, current_time, room_name),
+        )
+        conn.commit()
+    except Exception:
+        pass
+
 
 def is_speaking():
     """True while the last `say` process is still talking (non-blocking check)."""
@@ -566,6 +611,23 @@ def answer_voice_query(user_text):
     user_text = user_text.lower().strip()
     print(f"👂 Transcribed: '{user_text}'")
     current_time = time.time()
+    try:
+        memory_db.set_setting("last_voice_query", user_text)
+        memory_db.set_setting("last_voice_ts", str(current_time))
+    except Exception:
+        pass
+
+    # Emergency SOS Trigger ("Help me", "Emergency", "SOS")
+    if answers.is_sos_command(user_text):
+        speak("Emergency alert triggered. Alerting your family right now.")
+        try:
+            memory_db.set_setting("sos_active", "1")
+            memory_db.set_setting("sos_detail", f"Voice SOS: '{user_text}'")
+            memory_db.set_setting("sos_timestamp", str(current_time))
+            print("🚨 SOS Emergency flagged in SQLite database!")
+        except Exception as e:
+            print(f"SOS error: {e}")
+        return
     ocr_reply = ocr.handle_command(user_text, current_time) if ocr is not None else None
     if ocr_reply:  # "read this" / "keep reading" / "stop reading"; anything else goes on below
         speak(ocr_reply)
@@ -762,6 +824,9 @@ def answer_voice_query(user_text):
             rel = live_relation(m)
             announcements.append(f"{spoken_name(m)} {d['last_zone']}, {d['dist_phrase']}" + (f", {rel}" if rel else ""))
         prefix = "Right now, I see " if intent == "WHEN" else "I see "
+        cur_room = home_map.current_room(current_time) if home_map is not None else None
+        if cur_room and cur_room.get("name"):
+            prefix = f"In {answers.spoken_room(cur_room['name'])}, " + prefix[0].lower() + prefix[1:]
         speak(prefix + " and ".join(announcements) + ".")
         return
 
@@ -785,14 +850,23 @@ def answer_voice_query(user_text):
               f"I last recognised {name} {answers.format_time_ago(age)}, {where}." +
               (f" To face where they were, {turn_hint}." if turn_hint else "") + " I can't see them now.")
         return
+
+    # Room-aware spatial memory (mapping/): connects items to rooms cleanly
+    item_room_info = home_map.objects.get(db_record["name"].lower()) if home_map is not None else None
+    item_room = item_room_info.get("room_name") if item_room_info else None
+    cur_room = home_map.current_room(current_time) if home_map is not None else None
+    cur_room_name = cur_room.get("name") if cur_room else None
+
     relation = memory_relation(db_record) if same_session else None
-    anchored = item_whereabouts.describe(db_record, name, age, where, same_session, turn_hint)
-    sentence, level, score = anchored or answers.describe_memory(
-        name, age, db_record.get("status"), where, same_session, turn_hint, relation)
-    sentence += "" if anchored else item_whereabouts.stale_note(db_record, current_time)
-    sentence = (turn_estimator.since_sentence(db_record["name"], name) if same_session else "") + sentence
+    sentence, level, score = answers.describe_memory_with_room(
+        name, age, db_record.get("status"), where, db_record.get("last_zone"),
+        same_session, turn_hint, relation, item_room=item_room, cur_room=cur_room_name,
+        anchored_fn=lambda w, th: item_whereabouts.describe(db_record, name, age, w, same_session, th),
+        stale_note=item_whereabouts.stale_note(db_record, current_time),
+        since_sentence=turn_estimator.since_sentence(db_record["name"], name) if same_session else "",
+    )
     print(f"🎯 Confidence {score:.2f} ({level})")
-    speak(sentence[0].upper() + sentence[1:] + personal_note)
+    speak(sentence + personal_note)
 
 
 # ---------------------------------------------------------------------
@@ -989,6 +1063,11 @@ def rename_command(user_text):
     for ent in resolver.entities.values():
         if (ent.get("name") or "").lower() == old:
             ent["name"] = new_name
+    if home_map is not None:
+        try:
+            home_map.objects.rename(old, new_name)
+        except Exception:
+            pass
     print(f"✏️ Renamed '{old}' -> '{new_name}'")
     speak(f"Okay. {spoken_name(old)[0].upper() + spoken_name(old)[1:]} is now called {spoken_name(new_name)}.")
 
@@ -1003,6 +1082,11 @@ def forget_command(user_text):
     memory_db.forget(target)
     item_whereabouts.forget(target)
     personal_items.forget(target)
+    if home_map is not None:
+        try:
+            home_map.objects.forget(target)
+        except Exception:
+            pass
     refresh_people()      # face profiles were deleted in SQLite
     for store in (known_people, legacy_people):
         for k in list(store):
@@ -1530,6 +1614,8 @@ while True:
                     if eye_px:
                         face_eye_px[tid] = (current_time, eye_px)
                 verified = person_gate.label(tid)
+                if verified is None and not enrolling and camera_is_stable:
+                    queue_pending_review("person", "person", raw_frame[max(0, y1):y2, max(0, x1):x2], current_time)
 
                 # Audit fix 2: geometry with cut-off detection and an error range;
                 # the eye distance of a visible face is the most reliable cue
@@ -1681,6 +1767,13 @@ while True:
                     world_angle=obs["world_angle"], session_id=SESSION_ID,
                     dist_feet=obs["dist_feet"], seen_at=current_time)
                 last_db_write[name] = current_time
+                if home_map is not None:
+                    try:
+                        cur_room = home_map.current_room(current_time)
+                        if cur_room and "id" in cur_room:
+                            home_map.objects.set(name.lower(), cur_room["id"], session_id=SESSION_ID, now=current_time)
+                    except Exception:
+                        pass
     item_whereabouts.observe(frame_observations, current_time, frame_width, frame_height, camera_is_stable)
     personal_items.end_frame(current_time, camera_is_stable)
     turn_estimator.note_seen(frame_observations)
