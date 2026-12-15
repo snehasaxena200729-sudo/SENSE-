@@ -63,6 +63,13 @@ _GO = re.compile(
     r"^(?:take me|guide me|lead me|bring me|walk me|get me|navigate me|"
     r"how do i get|how do i go|how can i get|how can i go|help me get|show me the way)"
     r"\s+(?:back\s+)?(?:to|into)\s+(?P<n>.+)$")
+# Wider wording, used ONLY for places in the floor plan (manager._navigate): a
+# sentence that names no plan room or place still goes through _GO above.
+GO_ANY = re.compile(
+    r"^(?:take me|guide me|lead me|bring me|walk me|get me|navigate me|navigate|"
+    r"how do i get|how do i go|how can i get|how can i go|help me get|help me go|show me the way|"
+    r"(?:i )?(?:want|wanna|need|would like) to go|let's go|lets go|give me directions|"
+    r"directions|the way|way)\s+(?:back\s+)?(?:to|into|till)\s+(?P<n>.+)$")
 _RELEARN = re.compile(
     r"^(?:re ?learn|learn again|teach again|learn|teach)\s+(?P<n>this room|the room|this place|"
     r"(?:the\s+)?[a-z' ]+?)(?:\s+again)?$")

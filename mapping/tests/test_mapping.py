@@ -211,7 +211,8 @@ class StoreTests(unittest.TestCase):
 class CommandTests(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
-        self.home = mapping.HomeMap(sqlite3.connect(":memory:"), "run1", clock=self.clock)
+        # plan=False: these check the replies of a home with no floor plan (test_navigation.py has the plan)
+        self.home = mapping.HomeMap(sqlite3.connect(":memory:"), "run1", clock=self.clock, plan=False)
 
     def say(self, text, names=()):
         return self.home.handle(text, self.clock(), known_names=names)

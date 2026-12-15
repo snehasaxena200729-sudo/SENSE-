@@ -1,0 +1,104 @@
+{
+  "_about": [
+    "Sneha's home, from her hand-drawn floor plan (Dec 2026). Distances are in her walking steps.",
+    "Directions are as on the sketch held with the hall on the left: up = towards the TV cabinet,",
+    "down = towards the main gate, right = towards the bedrooms and kitchen, left = towards the balcony.",
+    "Edit any 'steps' number here if a walk feels too short or too long; nothing else needs to change.",
+    "Check after editing:  python -m mapping.floorplan check"
+  ],
+  "north": "real north is about 35 degrees to the right of 'up' on the sketch (stored for later; the Mac has no compass)",
+  "north_from_up_deg": 35,
+
+  "walks": [
+    ["gate",        "up",    4, "hall_pillar"],
+    ["hall_pillar", "up",    2, "hall_w8"],
+    ["hall_w8",     "up",    2, "hall_w6"],
+    ["hall_w6",     "up",    4, "hall_w2"],
+    ["hall_w8",     "right", 3, "hall_c8"],
+    ["hall_c8",     "right", 3, "kitchen_door"],
+    ["hall_w6",     "right", 3, "hall_c6"],
+    ["hall_c6",     "right", 3, "myroom_door"],
+    ["hall_c6",     "down",  2, "hall_c8"],
+    ["hall_c8",     "down",  2, "hall_c10"],
+    ["hall_c10",    "down",  2, "hall_c12"],
+    ["hall_pillar", "right", 3, "hall_c10"],
+    ["hall_c12",    "right", 3, "parents_door"],
+    ["hall_w2",     "right", 4, "hall_tv"],
+
+    ["kitchen_door", "right", 1, "kitchen_1"],
+    ["kitchen_1",    "right", 4, "kitchen_5"],
+    ["kitchen_5",    "right", 4, "kitchen_9"],
+
+    ["myroom_door",  "right", 1, "myroom_1"],
+    ["myroom_1",     "right", 2, "myroom_3"],
+    ["myroom_3",     "up",    3, "myroom_wash"],
+    ["myroom_3",     "right", 3, "myroom_6"],
+    ["myroom_6",     "right", 4, "myroom_10"],
+    ["myroom_10",    "up",    3, "myroom_wardrobe"],
+
+    ["parents_door", "right", 1, "parents_1"],
+    ["parents_1",    "right", 5, "parents_6"],
+    ["parents_6",    "down",  2, "parents_8"],
+    ["parents_8",    "down",  4, "parents_12"]
+  ],
+
+  "rooms": {
+    "hall":          {"stand": "hall_c8",   "door": null,
+                      "aliases": ["living room", "drawing room", "lounge", "hallway", "baithak"]},
+    "kitchen":       {"stand": "kitchen_1", "door": "kitchen_door", "aliases": ["rasoi"]},
+    "my room":       {"stand": "myroom_1",  "door": "myroom_door",
+                      "aliases": ["sneha's room", "snehas room", "my bedroom", "your room"]},
+    "parents' room": {"stand": "parents_1", "door": "parents_door",
+                      "aliases": ["parents room", "parent room", "parent's room", "parents bedroom",
+                                  "mummy papa room", "mummy papa's room", "mom's room", "moms room",
+                                  "mum's room", "mother's room", "dad's room", "papa's room"]}
+  },
+  "ambiguous": {
+    "bedroom":   ["my room", "parents' room"],
+    "washroom":  ["my washroom", "parents' washroom"],
+    "bathroom":  ["my washroom", "parents' washroom"],
+    "toilet":    ["my washroom", "parents' washroom"],
+    "study table": ["my study table", "parents' study table"]
+  },
+
+  "places": {
+    "main gate":       {"stand": "gate", "side": "down", "back_to_it": true,
+                        "aliases": ["main door", "front door", "entrance", "gate", "main entrance"]},
+    "pillar":          {"stand": "hall_pillar", "side": "right", "aliases": ["column", "khamba"]},
+    "hall sofa":       {"stand": "hall_c12", "side": "down", "aliases": ["big sofa", "living room sofa"]},
+    "mandir":          {"stand": "hall_c10", "side": "right",
+                        "aliases": ["temple", "pooja place", "puja place", "mandir area"]},
+    "tv cabinet":      {"stand": "hall_tv", "side": "up", "aliases": ["wall tv cabinet", "tv unit"]},
+    "corner table":    {"stand": "hall_w2", "side": "left", "aliases": []},
+    "balcony door":    {"stand": "hall_w6", "side": "left", "aliases": ["balcony"]},
+    "wooden table":    {"stand": "hall_w8", "side": "left", "aliases": ["wood table", "wooden sofa", "wood sofa"]},
+    "computer table":  {"stand": "gate", "side": "left", "aliases": ["computer"]},
+    "kitchen door":    {"stand": "kitchen_door", "side": "right", "aliases": []},
+    "my room door":    {"stand": "myroom_door", "side": "right", "aliases": ["my door", "door of my room"]},
+    "parents' door":   {"stand": "parents_door", "side": "right", "aliases": ["parents door", "door of parents room"]},
+
+    "kitchen cupboard": {"stand": "kitchen_1", "side": "up", "aliases": ["kitchen cupboards"]},
+    "kitchen fridge":   {"stand": "kitchen_1", "side": "down", "aliases": ["the fridge in the kitchen"]},
+    "stove":            {"stand": "kitchen_5", "side": "down", "aliases": ["gas", "gas stove", "chulha", "cooktop"]},
+    "kitchen slab":     {"stand": "kitchen_5", "side": "down", "aliases": ["slab", "kitchen counter", "counter"]},
+    "kitchen sink":     {"stand": "kitchen_9", "side": "right", "aliases": []},
+
+    "my washroom":      {"stand": "myroom_wash", "side": "left",
+                         "aliases": ["my bathroom", "my toilet", "washroom in my room"]},
+    "my study table":   {"stand": "myroom_wash", "side": "up", "aliases": ["my desk", "my chair"]},
+    "my bed":           {"stand": "myroom_6", "side": "up", "aliases": []},
+    "dressing table":   {"stand": "myroom_6", "side": "down", "aliases": ["dresser", "mirror table"]},
+    "mother's cupboard": {"stand": "myroom_10", "side": "down",
+                         "aliases": ["mummy's cupboard", "mom's cupboard", "mum's cupboard", "cupboard mother",
+                                     "mother cupboard", "mummy cupboard"]},
+    "clothes cupboard": {"stand": "myroom_wardrobe", "side": "right",
+                         "aliases": ["wardrobe", "my cupboard", "cupboard clothes", "clothes almirah", "almirah"]},
+
+    "parents' bed":     {"stand": "parents_1", "side": "down", "aliases": ["parents bed", "mummy papa bed"]},
+    "parents' study table": {"stand": "parents_6", "side": "right",
+                         "aliases": ["parents study table", "parents desk"]},
+    "parents' sofa":    {"stand": "parents_8", "side": "right", "aliases": ["parents sofa"]},
+    "parents' washroom": {"stand": "parents_12", "side": "down",
+                         "aliases": ["parents washroom", "parents bathroom", "parents toilet"]}
+  }
+}
