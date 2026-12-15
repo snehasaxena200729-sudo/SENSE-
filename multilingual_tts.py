@@ -34,9 +34,11 @@ import tempfile
 HINDI, HINGLISH, ENGLISH = "hindi", "hinglish", "english"
 
 HINDI_VOICE = os.environ.get("SENSE_HINDI_VOICE", "Lekha")
-# Roman Hinglish read by an Indian English voice sounds natural; without one the
-# Mac's default voice is used (still understandable).
-HINGLISH_VOICES = [v for v in (os.environ.get("SENSE_HINGLISH_VOICE"), "Rishi", "Veena") if v]
+# Roman Hinglish needs an Indian voice: the Mac's default (often British) voice made
+# it hard to understand (Mac test, 15 Dec). Indian English voices first, then Lekha
+# (Hindi, reads Roman text with Indian pronunciation); the default voice only if none.
+HINGLISH_VOICES = [v for v in (os.environ.get("SENSE_HINGLISH_VOICE"), "Rishi", "Veena", "Isha", "Sangeeta",
+                               HINDI_VOICE) if v]
 
 
 # ----------------------------------------------------------------------

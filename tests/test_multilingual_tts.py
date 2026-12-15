@@ -165,6 +165,9 @@ class SayCommand(unittest.TestCase):
         self.assertEqual(argv, ["say", "-v", "Rishi", "-r", "190", "Aage seedhiyan hain."])
         argv, _, _ = tts.say_command("Stairs ahead", 190, tts.HINGLISH, NO_LEKHA)
         self.assertEqual(argv, ["say", "-r", "190", "Aage seedhiyan hain."])
+        # no Indian English voice: Lekha, never the (often British) default voice
+        argv, _, _ = tts.say_command("Stairs ahead", 190, tts.HINGLISH, FakeVoices({"Lekha", "Daniel"}))
+        self.assertEqual(argv, ["say", "-v", "Lekha", "-r", "190", "Aage seedhiyan hain."])
 
     def test_never_raises(self):
         class Broken:
@@ -301,19 +304,33 @@ class LanguageConfig(unittest.TestCase):
                 return {"text": f" {self.name} heard {len(samples)} samples "}
 
         class FakeAudio:
-            def get_raw_data(self, convert_rate=None, convert_width=None):
-                assert (convert_rate, convert_width) == (16000, 2)
+            sample_rate, sample_width = 16000, 2
+
+            def get_raw_data(self):
                 return b"\x00\x01" * 1600
 
         cache = lc.WhisperCache(loader=lambda n: loads.append(n) or FakeModel(n))
         for _ in range(3):
             self.assertEqual(cache.transcribe(FakeAudio(), "small", "hindi", "फोन."), "small heard 1600 samples")
         self.assertEqual(loads, ["small"])                      # loaded once, reused
-        self.assertEqual(cache.model.kw, {"language": "hindi", "initial_prompt": "फोन.", "fp16": False})
+        self.assertEqual(cache.model.kw, {"language": "hindi", "initial_prompt": "फोन.", "fp16": False,
+                                          "temperature": 0.0, "condition_on_previous_text": False})
         cache.transcribe(FakeAudio(), "base", "hindi")
         self.assertEqual((loads, cache.name), (["small", "base"], "base"))   # swapped, not added
         cache.clear()
         self.assertIsNone(cache.model)
+
+    def test_resampling_keeps_pitch_and_length(self):
+        import numpy as np
+        for rate in (44100, 48000, 16000):
+            t = np.arange(rate) / rate
+            raw = (0.5 * np.sin(2 * np.pi * 440 * t) * 32767).astype(np.int16).tobytes()
+            x = lc.to_16k_float(raw, rate, 2)
+            self.assertEqual(len(x), 16000)
+            self.assertEqual(x.dtype, np.float32)
+            self.assertAlmostEqual(float(np.argmax(np.abs(np.fft.rfft(x)))), 440.0, delta=1)
+            self.assertAlmostEqual(float(np.max(np.abs(x))), 0.5, delta=0.01)
+        self.assertEqual(len(lc.to_16k_float(b"", 48000, 2)), 0)
 
     def test_english_path_clears_the_hindi_model(self):
         body = _function("listen_in_background")

@@ -35,8 +35,12 @@ def rss_mb():
 
 
 def record(seconds):
-    """Same microphone settings as SENSE (the default rate, converted to 16 kHz after)."""
+    """Same microphone settings as SENSE. Returns 16 kHz float32 samples."""
+    import wave
+
     import speech_recognition as sr
+
+    import language_config
     rec = sr.Recognizer()
     with sr.Microphone() as source:
         print(f"Speak right after the beep: say a Hindi question (for example 'मेरा फोन कहाँ है'). "
@@ -45,11 +49,34 @@ def record(seconds):
             import subprocess
             subprocess.Popen(["afplay", "/System/Library/Sounds/Tink.aiff"])
         audio = rec.record(source, duration=seconds)
-    wav = audio.get_wav_data(convert_rate=16000, convert_width=2)
-    with open("benchmark_recording.wav", "wb") as f:     # *.wav is git-ignored
-        f.write(wav)
+    print(f"Microphone: {audio.sample_rate} Hz, {8 * audio.sample_width}-bit")
+    samples = language_config.to_16k_float(audio.get_raw_data(), audio.sample_rate, audio.sample_width)
+    import numpy as np
+    with wave.open("benchmark_recording.wav", "wb") as w:     # *.wav is git-ignored
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes((np.clip(samples, -1, 1) * 32767).astype(np.int16).tobytes())
     print("Saved benchmark_recording.wav (play it with: afplay benchmark_recording.wav)")
-    return wav
+    return samples
+
+
+def spoken_by_lekha(text):
+    """A test question spoken by the Mac itself: checks Whisper without the microphone."""
+    import subprocess
+    subprocess.run(["say", "-v", "Lekha", "-o", "lekha_test.wav", "--data-format=LEI16@16000", text], check=True)
+    print(f"Made lekha_test.wav: Lekha saying {text!r}")
+    return read_wav("lekha_test.wav")
+
+
+def read_wav(path):
+    import wave
+
+    import language_config
+    with wave.open(path) as w:
+        if w.getnchannels() != 1:
+            print("Note: use mono audio.")
+        return language_config.to_16k_float(w.readframes(w.getnframes()), w.getframerate(), w.getsampwidth())
 
 
 def report_level(audio):
@@ -68,31 +95,27 @@ def report_level(audio):
         print("!! Very quiet. Speak louder or closer to the Mac.")
 
 
-def to_array(wav_bytes):
-    import io
-    import wave
-
-    import numpy as np
-    with wave.open(io.BytesIO(wav_bytes)) as w:
-        if w.getframerate() != 16000 or w.getnchannels() != 1:
-            print("Note: use 16 kHz mono audio for a fair test.")
-        frames = w.readframes(w.getnframes())
-    return np.frombuffer(frames, np.int16).astype(np.float32) / 32768.0
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--wav")
+    ap.add_argument("--say", nargs="?", const="मेरा फोन कहाँ है?",
+                    help="test without the mic: Lekha speaks the question into a file")
     ap.add_argument("--seconds", type=float, default=5.0)
     ap.add_argument("--models", nargs="+", default=["tiny", "small"])
     ap.add_argument("--language", default="hindi")
     a = ap.parse_args()
 
     import whisper
+
+    import language_config
     import multilingual_commands
 
-    wav = open(a.wav, "rb").read() if a.wav else record(a.seconds)
-    audio = to_array(wav)
+    if a.say:
+        audio = spoken_by_lekha(a.say)
+    elif a.wav:
+        audio = read_wav(a.wav)
+    else:
+        audio = record(a.seconds)
     print(f"Audio: {len(audio) / 16000:.1f} s")
     report_level(audio)
     print()
@@ -101,7 +124,7 @@ def main():
         t0 = time.time()
         model = whisper.load_model(name)
         t1 = time.time()
-        text = model.transcribe(audio, language=a.language, fp16=False)["text"].strip()
+        text = model.transcribe(audio, language=a.language, **language_config.TRANSCRIBE_OPTIONS)["text"].strip()
         t2 = time.time()
         cmd = multilingual_commands.normalise(text)
         print(f"{name:8} {t1 - t0:7.1f} {t2 - t1:13.1f} {rss_mb():12.0f}  {text!r} -> {cmd.text!r} ({cmd.status})")
