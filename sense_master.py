@@ -1433,12 +1433,14 @@ def transcribe_hindi(audio, opts):
     model = opts["model"]
     language_config.release_other_models(recognizer, model)
     try:
-        return hindi_whisper.transcribe(audio, model, opts["language"], whisper_prompt + HINDI_HINTS)
+        return hindi_whisper.transcribe(audio, model, opts["language"], whisper_prompt + HINDI_HINTS,
+                                        english_prompt=whisper_prompt)
     except Exception as e:  # noqa: BLE001
         if model == "tiny":
             raise
         print(f"Whisper '{model}' failed ({e}); using 'tiny' for this question.")
-        return hindi_whisper.transcribe(audio, "tiny", opts["language"], whisper_prompt + HINDI_HINTS)
+        return hindi_whisper.transcribe(audio, "tiny", opts["language"], whisper_prompt + HINDI_HINTS,
+                                        english_prompt=whisper_prompt)
 
 
 def trigger_voice():

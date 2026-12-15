@@ -33,11 +33,21 @@ introduce a **new** person, say "This is <name>" in English mode.
 | Mode | Listening (Whisper) | Answers |
 | --- | --- | --- |
 | English | `tiny`, as before | English, default voice, as before |
-| Hindi | `small`, told to expect Hindi | Hindi (Devanagari) with Lekha |
-| Hinglish | `small`, told to expect Hindi | Hindi with everyday English words ("गार्डियन", "इमरजेंसी", "मेमोरी"), spoken by Lekha |
+| Hindi | `small`, picks English or Hindi for each question | Hindi (Devanagari) with Lekha |
+| Hinglish | `small`, picks English or Hindi for each question | Hindi with everyday English words ("गार्डियन", "इमरजेंसी", "मेमोरी"), spoken by Lekha |
 
 **Questions in Hindi or Hinglish work in every mode.** If the transcript contains Devanagari or a Hindi word,
 it is understood. The mode only changes the Whisper model and the answer language.
+
+**English still works in Hindi mode.** For each question Whisper decides whether it is English or Hindi
+(Urdu counts as Hindi). Forcing Hindi, as the first version did, turned "English mode" and
+"where is Sneha" into Devanagari nonsense.
+
+**Speed and the camera.** Whisper runs once per question at temperature 0 with at most 96 tokens, so noise can't send it
+into a long "पर पर पर…" loop. Repeated-word and silence hallucinations are dropped ("I didn't
+hear a question"). While Whisper runs it uses half the CPU cores, leaving the rest for the camera, and
+then gives them back. If answers are still too slow, `base` is about twice as fast:
+`python -c "import memory_db; memory_db.set_setting('whisper_model_hindi', 'base')"`.
 
 ## What you can say
 
