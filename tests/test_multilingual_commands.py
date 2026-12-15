@@ -175,6 +175,11 @@ class AmbiguityAndModes(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertNotEqual(norm(text).status, mc.MODE)
 
+    def test_danda_alone_is_not_hindi(self):
+        # stress test: an English sentence ending in '।' was read as Hindi and became SOS
+        self.assertEqual(norm("help me read this।").status, mc.PASSTHROUGH)
+        self.assertEqual(norm("laptop kaha he").text, "where is the laptop")    # 'kaha' alone is Hinglish
+
     def test_junk(self):
         self.assertTrue(mc.is_junk("यह " + "पर " * 70))          # Mac test, 15 Dec
         self.assertTrue(mc.is_junk("the the the the the"))
@@ -209,7 +214,7 @@ def _english_phrases():
                 "Hi, where is my phone?", "Hey Sense, what is in front of me?", "Thank you."}
     files = glob.glob(os.path.join(ROOT, "tests", "*.py")) + glob.glob(os.path.join(ROOT, "tools", "stress_*.py"))
     for path in files:
-        if os.path.basename(path).startswith("test_multilingual_"):
+        if os.path.basename(path).startswith(("test_multilingual_", "stress_multilingual")):  # Hindi on purpose
             continue
         try:
             with open(path, encoding="utf-8") as f:
