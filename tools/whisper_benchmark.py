@@ -35,12 +35,37 @@ def rss_mb():
 
 
 def record(seconds):
+    """Same microphone settings as SENSE (the default rate, converted to 16 kHz after)."""
     import speech_recognition as sr
     rec = sr.Recognizer()
-    with sr.Microphone(sample_rate=16000) as source:
-        print(f"Say a Hindi question now (for example: 'मेरा फोन कहाँ है'), {seconds} s...")
+    with sr.Microphone() as source:
+        print(f"Speak right after the beep: say a Hindi question (for example 'मेरा फोन कहाँ है'). "
+              f"Recording {seconds:.0f} s.")
+        if os.path.exists("/System/Library/Sounds/Tink.aiff"):
+            import subprocess
+            subprocess.Popen(["afplay", "/System/Library/Sounds/Tink.aiff"])
         audio = rec.record(source, duration=seconds)
-    return audio.get_wav_data(convert_rate=16000, convert_width=2)
+    wav = audio.get_wav_data(convert_rate=16000, convert_width=2)
+    with open("benchmark_recording.wav", "wb") as f:     # *.wav is git-ignored
+        f.write(wav)
+    print("Saved benchmark_recording.wav (play it with: afplay benchmark_recording.wav)")
+    return wav
+
+
+def report_level(audio):
+    import numpy as np
+    if not len(audio):
+        print("No audio recorded.")
+        return
+    peak = float(np.max(np.abs(audio)))
+    rms = float(np.sqrt(np.mean(audio ** 2)))
+    db = 20 * np.log10(max(rms, 1e-9))
+    print(f"Sound level: peak {peak:.2f}, average {db:.0f} dBFS")
+    if peak < 0.02:
+        print("!! Almost silent. The microphone is probably blocked: System Settings -> Privacy & Security -> "
+              "Microphone -> turn on Terminal (or your editor), then quit and reopen it.")
+    elif db < -45:
+        print("!! Very quiet. Speak louder or closer to the Mac.")
 
 
 def to_array(wav_bytes):
@@ -68,7 +93,9 @@ def main():
 
     wav = open(a.wav, "rb").read() if a.wav else record(a.seconds)
     audio = to_array(wav)
-    print(f"Audio: {len(audio) / 16000:.1f} s\n")
+    print(f"Audio: {len(audio) / 16000:.1f} s")
+    report_level(audio)
+    print()
     print(f"{'model':8} {'load s':>7} {'transcribe s':>13} {'peak RSS MB':>12}  heard -> SENSE command")
     for name in a.models:
         t0 = time.time()

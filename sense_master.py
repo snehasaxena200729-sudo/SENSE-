@@ -1396,6 +1396,7 @@ def listen_in_background(whisper_opts=None):
         opts = whisper_opts or {"model": "tiny"}
         if "language" not in opts:            # English: exactly the call used before
             language_config.release_other_models(recognizer, opts["model"])   # after Hindi mode
+            hindi_whisper.clear()
             text = recognizer.recognize_whisper(
                 audio,
                 model=opts["model"],
@@ -1419,22 +1420,23 @@ def listen_in_background(whisper_opts=None):
     finally:
         is_listening = False
 
+hindi_whisper = language_config.WhisperCache()   # one model, loaded once (listener thread only)
+
+
 def transcribe_hindi(audio, opts):
-    """Whisper in Hindi with ONE model in memory. If the bigger model cannot load
-    (for example it was never downloaded and there is no internet), fall back to
-    the tiny model instead of failing the question. Runs on the listener thread."""
+    """Whisper in Hindi with ONE model in memory, loaded once and reused (see
+    language_config.WhisperCache). If the bigger model cannot load (for example
+    it was never downloaded and there is no internet), fall back to the tiny
+    model instead of failing the question. Runs on the listener thread."""
     model = opts["model"]
     language_config.release_other_models(recognizer, model)
     try:
-        return recognizer.recognize_whisper(audio, model=model, language=opts["language"],
-                                            initial_prompt=whisper_prompt + HINDI_HINTS).strip()
+        return hindi_whisper.transcribe(audio, model, opts["language"], whisper_prompt + HINDI_HINTS)
     except Exception as e:  # noqa: BLE001
         if model == "tiny":
             raise
         print(f"Whisper '{model}' failed ({e}); using 'tiny' for this question.")
-        language_config.release_other_models(recognizer, "tiny")
-        return recognizer.recognize_whisper(audio, model="tiny", language=opts["language"],
-                                            initial_prompt=whisper_prompt + HINDI_HINTS).strip()
+        return hindi_whisper.transcribe(audio, "tiny", opts["language"], whisper_prompt + HINDI_HINTS)
 
 
 def trigger_voice():
