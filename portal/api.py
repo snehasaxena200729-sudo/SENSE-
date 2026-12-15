@@ -15,6 +15,7 @@ import os
 import subprocess
 import time
 
+import language_config
 from guardian import identify as G
 from guardian import live_status, paths, store as gstore
 from portal.db import table_exists
@@ -396,6 +397,9 @@ def settings_get(ctx):
     return {"speech_mode": s.get("speech_mode", "normal"),
             "live_view_enabled": s.get(live_status.LIVE_KEY) == "1",
             "alert_level": s.get("notify_level", "normal"),
+            "voice_language": language_config.normalise_choice(s.get(language_config.SETTING_KEY))
+            or language_config.DEFAULT,
+            "voice_languages": list(language_config.LANGUAGES),
             "username": ctx.username,
             "sos": sos_config.masked(sos_config.load(ctx.base), sos_config.from_env()),
             "privacy": {"photos": counts, "stored_on": "this computer only"}}
@@ -408,6 +412,18 @@ def set_speed(ctx):
     gstore.set_setting(ctx.conn, "speech_mode", mode)
     ctx.conn.commit()
     return {"status": "ok", "speech_mode": mode}
+
+
+def set_language(ctx):
+    """English / Hindi / Hinglish for SENSE's spoken answers (language_config.py).
+    SENSE reads the setting each time it speaks; safety warnings fall back to English
+    whenever a sentence or the Hindi voice is not available."""
+    lang = language_config.normalise_choice(ctx.body.get("language"))
+    if lang is None:
+        _bad("Invalid language")
+    gstore.set_setting(ctx.conn, language_config.SETTING_KEY, lang)
+    ctx.conn.commit()
+    return {"status": "ok", "voice_language": lang}
 
 
 def set_privacy(ctx):

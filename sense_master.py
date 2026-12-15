@@ -28,6 +28,10 @@ import whereabouts
 import personal
 from heading_fusion import TurnEstimator
 import door_distance
+# Hindi / Hinglish voice (separate modules; English behaviour is unchanged)
+import language_config
+import multilingual_commands
+import multilingual_tts
 
 # =====================================================================
 # 1. INITIALIZATION & SETUP
@@ -263,17 +267,35 @@ def speak(message):
     try:
         portal_mode = memory_db.get_setting("speech_mode", None)
         effective_rate = answers.speech_rate_for_mode(portal_mode, speech_rate)
-        memory_db.set_setting("last_voice_reply", message)
     except Exception:
         effective_rate = str(speech_rate)
+    # Hindi / Hinglish (multilingual_tts.py): same sentence, same priority and timing,
+    # only the words and voice change. Any problem there gives the old English command.
+    argv, spoken = multilingual_tts.english_command(message, effective_rate), message
+    try:
+        argv, spoken, _ = multilingual_tts.say_command(
+            message, effective_rate, language_config.current(memory_db.get_setting))
+    except Exception as e:  # noqa: BLE001
+        print(f"Language note: {e}")
+    try:
+        memory_db.set_setting("last_voice_reply", spoken)
+    except Exception:
+        pass
 
     subprocess.run(["killall", "say"], stderr=subprocess.DEVNULL)
-    print(f"\n🔊 SENSE: '{message}'")
-    speech_process = subprocess.Popen(["say", "-r", effective_rate, message])
+    print(f"\n🔊 SENSE: '{spoken}'")
+    try:
+        speech_process = subprocess.Popen(argv)
+    except Exception:  # noqa: BLE001  (never lose a sentence: fall back to the English command)
+        speech_process = subprocess.Popen(multilingual_tts.english_command(message, effective_rate))
 
 def is_speaking():
     """True while the last `say` process is still talking (non-blocking check)."""
     return speech_process is not None and speech_process.poll() is None
+
+# Reads the installed voices (`say -v ?`) in a short background process, so a later
+# switch to Hindi can use Lekha without the camera loop ever waiting for it.
+multilingual_tts.catalog.start()
 
 # Roadmap E3: decides which events are worth saying out loud.
 notifier = Notifier(speak, is_speaking, level=memory_db.get_setting("notify_level", "normal"))
@@ -352,6 +374,7 @@ def guardian_status():
         "objects_in_view": sorted({v["category"] for v in active_object_crops.values()}),
         "face_recognition": face_ident is not None,
         "alert_level": notifier.level if hasattr(notifier, "level") else None,
+        "voice_language": language_config.current(memory_db.get_setting),
     }
 
 
@@ -624,6 +647,21 @@ def answer_voice_query(user_text):
     except Exception:
         pass
 
+    # Hindi / Hinglish (multilingual_commands.py): rewrite the question into the English
+    # command SENSE already understands, BEFORE everything below (SOS included), so
+    # there is one execution path. English text comes back unchanged.
+    ml = multilingual_commands.normalise(user_text)
+    if ml.status == multilingual_commands.MODE:
+        set_voice_language(ml.mode)
+        return
+    if ml.status == multilingual_commands.AMBIGUOUS:
+        print(f"🌐 Not sure what this means, asking again: '{user_text}'")
+        speak("Sorry, I did not understand. Please say it again.")
+        return
+    if ml.status == multilingual_commands.TRANSLATED:
+        print(f"🌐 {ml.language}: '{user_text}' -> '{ml.text}'")
+        user_text = ml.text
+
     # Emergency SOS ("Help me", "Emergency", "SOS"): record it, keep one snapshot, and
     # send it to the guardian by Telegram/SMS in a separate process (sos/ package).
     if answers.is_sos_command(user_text):
@@ -882,6 +920,18 @@ def answer_voice_query(user_text):
 # ---------------------------------------------------------------------
 # Roadmap helpers: names, locations, relations, memory answers
 # ---------------------------------------------------------------------
+def set_voice_language(lang):
+    """'hindi mode' / 'english mode' / 'hinglish mode' (or the dashboard): one setting."""
+    lang = language_config.choose(memory_db.set_setting, lang)
+    multilingual_tts.catalog.start()
+    if lang == language_config.HINDI and multilingual_tts.catalog.ready() \
+            and multilingual_tts.catalog.find(multilingual_tts.HINDI_VOICE) is None:
+        speak("Hindi mode on. I will understand Hindi, but the Hindi voice Lekha is not installed, "
+              "so I will answer in English. You can add Lekha in System Settings, Accessibility, Spoken Content.")
+        return
+    speak(language_config.switch_reply(lang))
+
+
 def spoken_name(name):
     """'my bottle' -> 'your bottle', 'white cup' -> 'the white cup', 'sneha' -> 'Sneha'."""
     lower = name.lower()
@@ -1305,7 +1355,10 @@ LISTEN_START_TIMEOUT_S = 5.0     # time to START speaking (as before PR #3: 4.5)
 LISTEN_MAX_PHRASE_S = 5.0        # longest question (as before PR #3). Noise can keep the
                                  # mic "hearing speech", so this cap is the worst case.
 
-def listen_in_background():
+HINDI_HINTS = " फोन, बोतल, चाबी, दरवाज़ा, कुर्सी, मेज़."   # nouns only, never command words (see refresh_people)
+
+
+def listen_in_background(whisper_opts=None):
     """Listener thread: cue, record, transcribe. Never answers (main thread does).
 
     Speed fix (krish, field test 2): PR #3 waited for a spoken "Listening.",
@@ -1340,15 +1393,21 @@ def listen_in_background():
                                       phrase_time_limit=LISTEN_MAX_PHRASE_S)
         t_rec = time.time()
         # Microphone is released before the (slower) transcription
-        text = recognizer.recognize_whisper(
-            audio,
-            model="tiny",
-            initial_prompt=whisper_prompt
-        ).strip()
+        opts = whisper_opts or {"model": "tiny"}
+        if "language" not in opts:            # English: exactly the call used before
+            language_config.release_other_models(recognizer, opts["model"])   # after Hindi mode
+            hindi_whisper.clear()
+            text = recognizer.recognize_whisper(
+                audio,
+                model=opts["model"],
+                initial_prompt=whisper_prompt
+            ).strip()
+        else:                                 # Hindi / Hinglish (language_config.py)
+            text = transcribe_hindi(audio, opts)
         t_done = time.time()
         print(f"👂 Heard: '{text}'  ⏱ recorded {t_rec - t_mic:.1f}s, Whisper {t_done - t_rec:.1f}s, "
               f"total {t_done - t0:.1f}s since space")
-        if text.lower().strip(" .!?,") in WHISPER_JUNK:
+        if text.lower().strip(" .!?,") in WHISPER_JUNK or multilingual_commands.is_junk(text):
             voice_queue.put(("error", "I didn't hear a question. Press space and speak after the beep."))
         else:
             # Do NOT answer here: hand the text to the main thread.
@@ -1361,13 +1420,35 @@ def listen_in_background():
     finally:
         is_listening = False
 
+hindi_whisper = language_config.WhisperCache()   # one model, loaded once (listener thread only)
+
+
+def transcribe_hindi(audio, opts):
+    """Whisper in Hindi with ONE model in memory, loaded once and reused (see
+    language_config.WhisperCache). If the bigger model cannot load (for example
+    it was never downloaded and there is no internet), fall back to the tiny
+    model instead of failing the question. Runs on the listener thread."""
+    model = opts["model"]
+    language_config.release_other_models(recognizer, model)
+    try:
+        return hindi_whisper.transcribe(audio, model, opts["language"], whisper_prompt + HINDI_HINTS)
+    except Exception as e:  # noqa: BLE001
+        if model == "tiny":
+            raise
+        print(f"Whisper '{model}' failed ({e}); using 'tiny' for this question.")
+        return hindi_whisper.transcribe(audio, "tiny", opts["language"], whisper_prompt + HINDI_HINTS)
+
+
 def trigger_voice():
     global is_listening
     if not is_listening:
         # Set the flag BEFORE starting the thread, so a second key press
         # can never start a second listener (keeps us at 2 threads max).
         is_listening = True
-        threading.Thread(target=listen_in_background, daemon=True).start()
+        # language is read here, on the main thread, and handed to the listener
+        opts = language_config.whisper_options(language_config.current(memory_db.get_setting),
+                                               memory_db.get_setting)
+        threading.Thread(target=listen_in_background, args=(opts,), daemon=True).start()
 
 def process_voice_queue():
     """Runs on the main thread: answers any transcripts the listener produced."""
