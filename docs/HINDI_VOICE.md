@@ -1,0 +1,155 @@
+# Hindi and Hinglish voice
+
+SENSE can be asked questions in Hindi (Devanagari) or Hinglish (Roman Hindi), and can answer
+in Hindi with the macOS voice **Lekha**. English works exactly as before, and English stays the default.
+
+## Switching language
+
+| How | What to do |
+| --- | --- |
+| Voice | Press space and say **"Hindi mode"**, **"Hinglish mode"** or **"English mode"** (also "हिंदी मोड", "हिंदी में बोलो", "English mein bolo") |
+| Dashboard | Settings → SENSE voice → Language |
+| Terminal | `python -m language_config set hindi` (or `english`, `hinglish`); `python -m language_config show` |
+
+The choice is saved in the `voice_language` setting and kept between runs. SENSE never
+switches language on its own.
+
+| Mode | Listening (Whisper) | Answers |
+| --- | --- | --- |
+| English | `tiny`, as before | English, default voice, as before |
+| Hindi | `small`, told to expect Hindi | Hindi (Devanagari) with Lekha |
+| Hinglish | `small`, told to expect Hindi | Roman Hindi ("Aapka phone table par hai") with an Indian English voice (Rishi/Veena) if installed, else the default voice |
+
+**Questions in Hindi or Hinglish work in every mode.** If the transcript contains Devanagari or a Hindi word,
+it is understood. The mode only changes the Whisper model and the answer language.
+
+## What you can say
+
+| Hindi | Hinglish | SENSE runs |
+| --- | --- | --- |
+| मेरा फोन कहाँ है? | Mera phone kahan hai? | where is my phone |
+| मेरी चाबी कहाँ है? | Meri chabi kahan hai? | where is my keys |
+| दरवाज़ा कहाँ है? | Darwaza kahan hai? | where is the door |
+| मेरी बोतल ढूंढो | Meri botal dhundo | find my bottle |
+| मुझे मदद चाहिए / मेरी मदद करो / बचाओ | Mujhe madad chahiye / Meri madad karo | **SOS** (as "I need help") |
+| यह क्या है? | Ye kya hai? | what is this |
+| कितनी कुर्सियाँ हैं? | Kitne log hain? | how many chairs / people |
+| क्या बदला? | Kya badla? | what changed |
+| बताओ यह कैसा है | Batao ye kaisa hai | describe this |
+| यह मेरी बोतल है, याद रखना | Ye mera phone hai | this is my bottle / phone (teaches it) |
+| आसपास क्या है? | Kya dikh raha hai? | what do you see |
+| मैं कहाँ हूँ? | Main kahan hoon? | where am I |
+| रुको | Ruko | stop looking |
+
+Objects: phone (फोन), bottle (बोतल/botal), keys (चाबी/chabi), chair (कुर्सी/kursi), table (मेज/mez),
+door (दरवाज़ा/darwaza), bag (बैग), bed (बिस्तर/bistar), shoes (जूते/joote), glasses (चश्मा/chashma),
+plus cup, book (किताब), laptop, remote, mouse, stairs (सीढ़ियाँ), sofa. Common spelling variants
+(kahaan/kaha/kidhar, fone, darwaja, ज़/ज, कहाँ/कहां) are understood. "Mera / meri / apna" becomes
+"my", so personal items ("my bottle") work as in English.
+
+If the words are clearly Hindi but SENSE cannot tell what you want, it says
+"Sorry, I did not understand. Please say it again." (in your language) instead of guessing.
+
+## How it works (and why English cannot break)
+
+```
+Whisper text ──> multilingual_commands.normalise() ──> English command ──> the existing answer_voice_query() path
+                    English text: returned unchanged
+English sentence ──> multilingual_tts.say_command() ──> say -v Lekha <Hindi>   (Hindi mode, everything known)
+                                                    └─> say -r <rate> <English> (otherwise: the old command)
+```
+
+* **One execution path.** Hindi is rewritten into the English sentence SENSE already understands, before
+  SOS, OCR, questions, rooms and memory. Nothing else in SENSE was changed. Database names are never
+  translated.
+* **English is untouched.** A test feeds more than 900 English phrases (all intent phrases plus every
+  sentence in the existing tests and stress tools) through the normaliser and checks each comes back
+  byte for byte identical. In English mode the `say` command and the Whisper call are the same as before.
+* **Safety first.** Warnings are translated by a table lookup in memory (well under 1 ms, no
+  network, no model). Priority, cooldowns, duplicate suppression and "no talking over" are still decided by
+  `notifier.py`, before any language code runs. A warning is spoken in Hindi only when every part of it is
+  known (object, direction, distance). Otherwise, or if Lekha is missing or fails to start, the original
+  English sentence is spoken. A warning is never dropped or delayed because of the language.
+* **Two threads.** No thread was added. The voice list (`say -v ?`) is read by a short background
+  *process* and polled without waiting. Until it answers, English is used.
+* **One Whisper model in memory.** When switching tiny ↔ small, the other model is released first.
+  If the `small` model cannot load (for example, it was never downloaded and there is no internet),
+  that question falls back to `tiny`.
+
+### What is spoken in Hindi today
+
+| Spoken in Hindi / Hinglish | Still English (falls back) |
+| --- | --- |
+| Hazard warnings: "Careful, a chair on your left, about 3 feet away", "Stop. Something is right in front of you", stairs, "Door detected …", door distance updates | Warnings that name a person ("Careful, Sneha …") or an object not in the table |
+| Where-is answers: "I can see …", "I saw … 3 minutes ago. It is probably still there", "I last saw … but …", turn hints, "next to the laptop", known rooms (kitchen, bedroom, …) | Answers with custom names ("your white bottle"), unknown rooms, the whereabouts module's anchored answers, notes from the personal-items module |
+| "I see …" / "Currently, I see …" lists with distances | Find-mode guidance cues, OCR reading, the local AI answers |
+| SOS replies and delivery results, listening errors, quiet/normal/verbose, slower/faster, mode switch | Startup greeting, people-introduction dialogue, rename/forget confirmations |
+
+Adding more is one line in `multilingual_tts.FIXED` or one pattern in `PATTERNS`, with a test.
+
+## Setting up the Mac (one time)
+
+1. **Install Lekha:** System Settings → Accessibility → Spoken Content → System voice → Manage Voices →
+   Hindi → Lekha. Check it in Terminal:
+   ```bash
+   say -v '?' | grep -i lekha
+   say -v Lekha "आपके सामने दरवाज़ा है।"
+   ```
+2. **Download Whisper `small` once (about 460 MB),** with internet:
+   ```bash
+   python -c "import whisper; whisper.load_model('small')"
+   ```
+3. **Measure the speed on this Mac** (see the trade-off below):
+   ```bash
+   python tools/whisper_benchmark.py
+   ```
+
+## The Whisper trade-off (please measure before relying on it)
+
+`tiny` is fast but poor at Hindi. `small` is much better at Hindi, but it is about **6 times bigger**:
+
+| Model | Parameters | Download | Memory (Whisper README) | Speed (Whisper README, relative to large) |
+| --- | --- | --- | --- | --- |
+| tiny (English mode, unchanged) | 39 M | ~75 MB | ~1 GB | ~10× |
+| base | 74 M | ~140 MB | ~1 GB | ~7× |
+| small (Hindi default) | 244 M | ~460 MB | ~2 GB | ~4× |
+
+So `small` is roughly 2–3 times slower than `tiny`. The README figures are GPU numbers, and a laptop CPU
+can differ, which is why the benchmark below matters.
+
+**Not measured yet:** this was built and tested on Linux without a microphone, Whisper or `say`. The latency
+on your Mac is unknown. Also, with SpeechRecognition 3.11 or newer, `recognize_whisper` loads the model from
+disk on **every** question. That is already true for `tiny` today, but for `small` it adds roughly
+1–3 seconds per question. Run `tools/whisper_benchmark.py`. If a 5-second Hindi question takes more than about
+3 seconds to transcribe, use `base`:
+
+```bash
+python -c "import memory_db; memory_db.set_setting('whisper_model_hindi', 'base')"
+```
+
+Allowed values are `tiny`, `base`, `small`, `medium` and `turbo`. English mode always uses `tiny`.
+
+## Test it on the Mac
+
+1. `python sense_master.py`, then press space and say "Hindi mode". You should hear "हिंदी मोड चालू …" in Lekha's voice.
+2. Say each of these and check the terminal line `🌐 hi: '…' -> '…'`:
+   "मेरा फोन कहाँ है?", "मेरी चाबी कहाँ है?", "दरवाज़ा कहाँ है?", "Mera phone kahan hai?", "Darwaza kahan hai?".
+3. **SOS (sends a real alert if Telegram/SMS is set up):** "मुझे मदद चाहिए" → you should hear the emergency reply.
+4. Walk towards a chair or door. The warning should be in Hindi, and just as fast as in English.
+5. Remove Lekha (or set `SENSE_HINDI_VOICE=Nobody`). Warnings must still be spoken, in English.
+6. Say "English mode". Everything should be exactly as before.
+
+## Files
+
+| File | Role |
+| --- | --- |
+| `multilingual_commands.py` | Hindi/Hinglish → English command, mode switch detection, Hindi silence junk |
+| `multilingual_tts.py` | English sentence → Hindi/Hinglish, voice list, `say` command with English fallback |
+| `language_config.py` | `voice_language` setting, Whisper options, one-model-in-memory helper, CLI |
+| `tests/test_multilingual_commands.py` | spec phrases, intents, objects, spelling, ambiguity, modes, English regression corpus |
+| `tests/test_multilingual_tts.py` | spec safety sentences, real alerts, fallbacks, voice list, notifier behaviour, `speak()` |
+| `tools/whisper_benchmark.py` | tiny vs small speed and memory on your Mac |
+
+Changes to existing files: `sense_master.py` (speak() picks the voice, answer_voice_query() normalises first,
+the listener gets the Whisper options from the main thread), `portal/` (Language buttons and
+`POST /api/settings/language`), and the README.
