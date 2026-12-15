@@ -1,396 +1,376 @@
+"""SENSE guardian dashboard server.
+
+    python portal/server.py                    # http://localhost:8000 and your Wi-Fi address
+    python portal/server.py --host 127.0.0.1   # this computer only
+    python -m portal.auth set-password <name>  # create / reset a guardian account
+
+Security model
+* Every page and API except the sign-in screen and its static files needs a
+  signed-in guardian (portal/auth.py). Photos, household records and SOS
+  information are only served to a valid session.
+* State-changing requests need the session's CSRF token, JSON bodies, and (if
+  the browser sends one) a same-origin Origin header. No CORS: other web
+  sites can't call this API from a guardian's browser.
+* Only files under portal/static are served. Nothing else in the project
+  folder (such as sense_memory.db) can be downloaded. Images are looked up by
+  record id inside private_data/, never by a path from the browser.
+* Request logs show the method and path only, never cookies or bodies.
+
+This is a separate process from SENSE. It may use the standard library's
+threaded HTTP server; the two-thread limit applies to SENSE itself.
+"""
+
+import argparse
 import http.server
 import json
+import mimetypes
 import os
-import sqlite3
-import subprocess
+import re
+import sys
 import time
 import urllib.parse
 from http import HTTPStatus
 
-# Paths: Connect to our shared database one folder up
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from guardian import paths  # noqa: E402
+from portal import api, auth  # noqa: E402
+from portal.db import connect, db_path  # noqa: E402
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(BASE_DIR, "..", "sense_memory.db")
 TEMPLATES_DIR = os.path.join(BASE_DIR, "templates")
-SNAPSHOTS_DIR = os.path.join(BASE_DIR, "snapshots")
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+MAX_BODY = 64 * 1024
+LOCAL_ADDRS = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 
-def get_db():
-    conn = sqlite3.connect(DB_PATH, timeout=5.0)
-    conn.row_factory = sqlite3.Row
-    return conn
+CSP = ("default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; "
+       "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+       "form-action 'self'")
 
 
-def _table_exists(cursor, table_name):
-    row = cursor.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-        (table_name,),
-    ).fetchone()
-    return row is not None
+def _static_files():
+    out = {}
+    for dirpath, _, files in os.walk(STATIC_DIR):
+        for f in files:
+            full = os.path.join(dirpath, f)
+            out["/static/" + os.path.relpath(full, STATIC_DIR).replace(os.sep, "/")] = full
+    return out
 
-def init_portal_tables():
-    """Ensures settings and review queue tables exist in SQLite."""
-    conn = get_db()
-    c = conn.cursor()
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS settings (
-            key TEXT PRIMARY KEY,
-            value TEXT
-        )
-    """)
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS pending_reviews (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            type TEXT,          -- 'person' or 'object'
-            category TEXT,      -- e.g. 'bottle', 'person'
-            snapshot_path TEXT,
-            timestamp REAL,
-            room TEXT,
-            status TEXT DEFAULT 'PENDING'
-        )
-    """)
-    # Set default settings if not exists
-    c.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('speech_mode', 'normal')")
-    c.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('sos_active', '0')")
-    c.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('sos_detail', '')")
-    c.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('sos_timestamp', '0')")
-    conn.commit()
-    conn.close()
 
-class SensePortalHandler(http.server.SimpleHTTPRequestHandler):
-    def end_headers(self):
-        # Enable CORS for local web development
-        self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-        self.send_header('Access-Control-Allow-Headers', 'Content-Type')
-        super().end_headers()
+class Route:
+    def __init__(self, method, pattern, handler, public=False, kind="json"):
+        self.method, self.regex, self.handler = method, re.compile("^" + pattern + "$"), handler
+        self.public, self.kind = public, kind
 
-    def do_OPTIONS(self):
-        self.send_response(HTTPStatus.NO_CONTENT)
+
+def _id(fn):
+    return lambda ctx, m: fn(ctx, int(m.group(1)))
+
+
+ROUTES = [
+    # sign-in (public)
+    Route("GET", r"/api/session", "session_info", public=True),
+    Route("POST", r"/api/login", "login", public=True),
+    Route("POST", r"/api/setup", "setup", public=True),
+    Route("POST", r"/api/logout", "logout", public=True),
+    # data
+    Route("GET", r"/api/data", lambda c, m: api.api_data(c)),                          # original dashboard call
+    Route("GET", r"/api/overview", lambda c, m: api.overview(c)),
+    Route("GET", r"/api/live", lambda c, m: api.live(c)),
+    Route("GET", r"/api/people", lambda c, m: api.people(c)),
+    Route("GET", r"/api/unknown/history", lambda c, m: api.unknown_history(c)),
+    Route("GET", r"/api/memory", lambda c, m: api.memory(c)),
+    Route("GET", r"/api/sos/alerts", lambda c, m: api.sos_alerts(c)),
+    Route("GET", r"/api/sos/config", lambda c, m: api.sos_config_get(c)),
+    Route("GET", r"/api/settings", lambda c, m: api.settings_get(c)),
+    # images (looked up by id, private folder only)
+    Route("GET", r"/api/unknown/(\d+)/photo", lambda c, m: api.G.unknown_photo_path(c.conn, int(m.group(1)), c.base),
+          kind="image"),
+    Route("GET", r"/api/people/photo", lambda c, m: api.G.person_photo_path(c.conn, c.query.get("name", ""), c.base),
+          kind="image"),
+    Route("GET", r"/api/sos/alerts/(\d+)/snapshot", _id(api.sos_snapshot_path), kind="image"),
+    Route("GET", r"/api/live/frame", lambda c, m: api.live_frame_path(c), kind="image"),
+    Route("GET", r"/snapshots/([A-Za-z0-9_.-]+)", lambda c, m: api.legacy_snapshot_path(m.group(1)), kind="image"),
+    # actions
+    Route("POST", r"/api/unknown/(\d+)/preview", _id(api.unknown_preview)),
+    Route("POST", r"/api/unknown/(\d+)/identify", _id(api.unknown_identify)),
+    Route("POST", r"/api/unknown/(\d+)/dismiss", _id(api.unknown_dismiss)),
+    Route("POST", r"/api/unknown/merge", lambda c, m: api.unknown_merge(c)),
+    Route("POST", r"/api/people/update", lambda c, m: api.person_update(c)),
+    Route("POST", r"/api/people/delete", lambda c, m: api.person_delete(c)),
+    Route("POST", r"/api/people/merge", lambda c, m: api.person_merge(c)),
+    Route("POST", r"/api/sos/trigger", lambda c, m: api.sos_trigger_api(c)),
+    Route("POST", r"/api/sos/dismiss", lambda c, m: api.sos_dismiss(c)),
+    Route("POST", r"/api/sos/retry", lambda c, m: api.sos_retry(c)),
+    Route("POST", r"/api/sos/config", lambda c, m: api.sos_config_set(c)),
+    Route("POST", r"/api/sos/test", lambda c, m: api.sos_test(c)),
+    Route("POST", r"/api/settings/speed", lambda c, m: api.set_speed(c)),
+    Route("POST", r"/api/settings/privacy", lambda c, m: api.set_privacy(c)),
+    Route("POST", r"/api/account/password", "password"),
+    Route("POST", r"/api/ping", lambda c, m: api.ping(c)),
+    Route("POST", r"/api/review/name", lambda c, m: api.review_name(c)),
+    Route("POST", r"/api/review/dismiss", lambda c, m: api.review_dismiss(c)),
+]
+
+
+class SensePortalHandler(http.server.BaseHTTPRequestHandler):
+    server_version = "SENSE"
+    sys_version = ""
+    # set by make_server()
+    db_file = None
+    private_base = None
+    limiter = None
+    static = {}
+    spawn = None
+
+    # ---------------------------------------------------------------- plumbing
+    def log_message(self, fmt, *args):   # method + path only: no query strings, cookies or bodies
+        try:
+            path = urllib.parse.urlparse(self.path).path
+        except Exception:  # noqa: BLE001
+            path = "?"
+        sys.stderr.write(f"{time.strftime('%H:%M:%S')} {self.command} {path} {args[1] if len(args) > 1 else ''}\n")
+
+    def _headers(self, status, ctype, length, extra=None):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(length))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.end_headers()
 
+    def send_json(self, data, status=HTTPStatus.OK, extra=None):
+        body = json.dumps(data).encode("utf-8")
+        hdr = {"Cache-Control": "no-store"}
+        hdr.update(extra or {})
+        self._headers(status, "application/json; charset=utf-8", len(body), hdr)
+        self.wfile.write(body)
+
+    def send_err(self, status, message, extra=None):
+        data = {"error": message}
+        data.update(extra or {})
+        self.send_json(data, status)
+
+    def send_file(self, path, cache=False, ctype=None):
+        with open(path, "rb") as f:
+            body = f.read()
+        ctype = ctype or mimetypes.guess_type(path)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript",):
+            ctype += "; charset=utf-8"
+        self._headers(HTTPStatus.OK, ctype, len(body),
+                      {"Cache-Control": "private, max-age=300" if cache else "no-store, private"})
+        self.wfile.write(body)
+
+    def _conn(self):
+        conn = connect(self.db_file)
+        api.migrate(conn)
+        auth.migrate(conn)
+        return conn
+
+    def _current_session(self, conn):
+        return auth.session_for(conn, auth.token_from_cookie(self.headers.get("Cookie")))
+
+    def _same_origin(self):
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True                  # older browsers / curl: CSRF token still required
+        host = self.headers.get("Host", "")
+        return urllib.parse.urlparse(origin).netloc == host
+
+    def _body(self):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise api.ApiError("Invalid Content-Length", 400)
+        if n > MAX_BODY:
+            raise api.ApiError("Request too large", 413)
+        raw = self.rfile.read(n) if n > 0 else b""
+        if not raw.strip():
+            return {}
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            raise api.ApiError("Send JSON (Content-Type: application/json)", 415)
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise api.ApiError("Invalid JSON payload", 400)
+        if not isinstance(data, dict):
+            raise api.ApiError("JSON payload must be an object", 400)
+        return data
+
+    # ---------------------------------------------------------------- verbs
     def do_GET(self):
-        parsed = urllib.parse.urlparse(self.path)
-        path = parsed.path
-
-        # 1. Serve the 3D HUD Webpage
-        if path == "/" or path == "/index.html":
-            html_file = os.path.join(TEMPLATES_DIR, "index.html")
-            if os.path.exists(html_file):
-                with open(html_file, "rb") as f:
-                    content = f.read()
-                self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(content)))
-                self.end_headers()
-                self.wfile.write(content)
-            else:
-                self.send_error(HTTPStatus.NOT_FOUND, "index.html template not found yet (coming in Step 3!)")
-            return
-
-        # 2. Serve Live SENSE Data from SQLite
-        elif path == "/api/data":
-            self.handle_api_data()
-            return
-
-        # 3. Serve Snapshot Images for Review Queue
-        elif path.startswith("/snapshots/"):
-            fname = os.path.basename(urllib.parse.unquote(path[len("/snapshots/"):]))
-            snap_file = os.path.join(SNAPSHOTS_DIR, fname)
-            if fname and os.path.isfile(snap_file):
-                with open(snap_file, "rb") as f:
-                    content = f.read()
-                self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", "image/jpeg")
-                self.send_header("Content-Length", str(len(content)))
-                self.end_headers()
-                self.wfile.write(content)
-            else:
-                self.send_error(HTTPStatus.NOT_FOUND, "Snapshot not found")
-            return
-
-        super().do_GET()
+        self._dispatch("GET")
 
     def do_POST(self):
+        self._dispatch("POST")
+
+    def do_HEAD(self):
+        self.send_err(HTTPStatus.METHOD_NOT_ALLOWED, "Not allowed")
+
+    def do_OPTIONS(self):            # no CORS: cross-site callers get nothing
+        self.send_err(HTTPStatus.METHOD_NOT_ALLOWED, "Not allowed")
+
+    do_PUT = do_DELETE = do_PATCH = do_OPTIONS
+
+    def _dispatch(self, method):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
-
+        query = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()}
+        if method == "GET" and path in ("/", "/index.html"):
+            return self.send_file(os.path.join(TEMPLATES_DIR, "index.html"), ctype="text/html")
+        if method == "GET" and path in self.static:
+            return self.send_file(self.static[path], cache=True)
+        route, match = None, None
+        for r in ROUTES:
+            if r.method == method:
+                m = r.regex.match(path)
+                if m:
+                    route, match = r, m
+                    break
+        if route is None:
+            return self.send_err(HTTPStatus.NOT_FOUND, "Not found")
+        conn = None
         try:
-            content_length = max(0, int(self.headers.get('Content-Length', 0) or 0))
-        except (TypeError, ValueError):
-            self.send_error(HTTPStatus.BAD_REQUEST, "Invalid Content-Length")
-            return
-        body = self.rfile.read(content_length).decode('utf-8', errors='replace') if content_length > 0 else "{}"
-        try:
-            payload = json.loads(body) if body.strip() else {}
-        except Exception:
-            self.send_error(HTTPStatus.BAD_REQUEST, "Invalid JSON payload")
-            return
-        if not isinstance(payload, dict):
-            self.send_error(HTTPStatus.BAD_REQUEST, "JSON payload must be an object")
-            return
-
-        # SOS Emergency: Trigger
-        if path == "/api/sos/trigger":
-            conn = get_db()
-            c = conn.cursor()
-            current_time = time.time()
-            raw_detail = payload.get("detail")
-            detail = str(raw_detail).strip() if raw_detail is not None and str(raw_detail).strip() else "Emergency button pressed on Portal"
-            c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sos_active', '1')")
-            c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sos_detail', ?)", (detail,))
-            c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sos_timestamp', ?)", (str(current_time),))
-            conn.commit()
-            conn.close()
-            self.send_json({"status": "ok", "sos_active": True})
-
-        # SOS Emergency: Dismiss
-        elif path == "/api/sos/dismiss":
-            conn = get_db()
-            c = conn.cursor()
-            c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sos_active', '0')")
-            c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sos_detail', '')")
-            conn.commit()
-            conn.close()
-            self.send_json({"status": "ok", "sos_active": False})
-
-        # Speech Mode: Slow / Normal / Fast
-        elif path == "/api/settings/speed":
-            mode = str(payload.get("mode") or "normal").strip().lower()
-            if mode in ["slow", "normal", "fast"]:
-                conn = get_db()
-                c = conn.cursor()
-                c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('speech_mode', ?)", (mode,))
-                conn.commit()
+            conn = self._conn()
+            if route.public:
+                return getattr(self, "_" + route.handler)(conn)
+            session = self._current_session(conn)
+            if session is None:
+                return self.send_err(HTTPStatus.UNAUTHORIZED, "Please sign in.")
+            body = {}
+            if method == "POST":
+                if not self._same_origin() or not auth.csrf_ok(session, self.headers.get("X-CSRF-Token")):
+                    return self.send_err(HTTPStatus.FORBIDDEN, "This request was blocked. Reload the page.")
+                body = self._body()
+            ctx = api.Ctx(conn, self.db_file, self.private_base, body=body, query=query,
+                          username=session["username"], spawn=self.spawn)
+            if route.handler == "password":
+                return self._password(conn, session, body)
+            result = route.handler(ctx, match)
+            if route.kind == "image":
+                if not result or not os.path.isfile(result):
+                    return self.send_err(HTTPStatus.NOT_FOUND, "No photo")
+                return self.send_file(result, ctype="image/jpeg")
+            return self.send_json(result)
+        except api.ApiError as e:
+            return self.send_err(e.status, e.message, e.extra)
+        except auth.AuthError as e:
+            return self.send_err(e.status, e.message)
+        except Exception as e:  # noqa: BLE001
+            sys.stderr.write(f"dashboard error on {method} {path}: {type(e).__name__}: {e}\n")
+            return self.send_err(HTTPStatus.INTERNAL_SERVER_ERROR, "Something went wrong. Please try again.")
+        finally:
+            if conn is not None:
                 conn.close()
-                self.send_json({"status": "ok", "speech_mode": mode})
-            else:
-                self.send_error(HTTPStatus.BAD_REQUEST, "Invalid mode")
 
-        # Ping SENSE Device (Mac audio chime + spoken alert)
-        elif path == "/api/ping":
-            try:
-                if os.path.exists("/System/Library/Sounds/Ping.aiff"):
-                    subprocess.Popen(["afplay", "/System/Library/Sounds/Ping.aiff"],
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                subprocess.Popen(["say", "Caregiver pinged your device."],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except Exception:
-                pass
-            conn = get_db()
-            c = conn.cursor()
-            c.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('last_ping_ts', ?)", (str(time.time()),))
-            conn.commit()
-            conn.close()
-            self.send_json({"status": "ok", "pinged": True})
+    # ---------------------------------------------------------------- sign-in handlers
+    def _is_local(self):
+        return self.client_address[0] in LOCAL_ADDRS
 
-        # Caregiver Reviews & Names an Unfamiliar Face / Item
-        elif path == "/api/review/name":
-            item_type = str(payload.get("type") or "person").strip().lower()
-            name = str(payload.get("name") or "").strip()
-            category = str(payload.get("category") or "bottle").strip()
-            review_id = payload.get("review_id")
+    def _session_info(self, conn):
+        s = self._current_session(conn)
+        has = auth.has_accounts(conn)
+        return self.send_json({"authenticated": bool(s), "username": s["username"] if s else None,
+                               "csrf": s["csrf"] if s else None, "setup_required": not has,
+                               "setup_allowed": (not has) and self._is_local()})
 
-            if item_type not in ("person", "object"):
-                self.send_error(HTTPStatus.BAD_REQUEST, "Invalid item type")
-                return
-            if not name:
-                self.send_error(HTTPStatus.BAD_REQUEST, "Name cannot be empty")
-                return
-
-            conn = get_db()
-            c = conn.cursor()
-            if item_type == "person":
-                c.execute("""
-                    CREATE TABLE IF NOT EXISTS people_profiles (
-                        name TEXT PRIMARY KEY,
-                        face_hist BLOB,
-                        cloth_hist BLOB,
-                        created_at REAL
-                    )
-                """)
-                c.execute("""
-                    INSERT INTO people_profiles (name, face_hist, cloth_hist, created_at)
-                    VALUES (?, x'', x'', ?)
-                    ON CONFLICT(name) DO UPDATE SET created_at = excluded.created_at
-                """, (name.capitalize(), time.time()))
-            else:
-                c.execute("""
-                    CREATE TABLE IF NOT EXISTS custom_object_profiles (
-                        name TEXT PRIMARY KEY,
-                        base_category TEXT,
-                        signature BLOB,
-                        created_at REAL
-                    )
-                """)
-                c.execute("""
-                    INSERT INTO custom_object_profiles (name, base_category, signature, created_at)
-                    VALUES (?, ?, x'', ?)
-                    ON CONFLICT(name) DO UPDATE SET base_category = excluded.base_category
-                """, (name.lower(), category.lower(), time.time()))
-
-            if review_id is not None and _table_exists(c, "pending_reviews"):
-                try:
-                    c.execute("UPDATE pending_reviews SET status = 'RESOLVED' WHERE id = ?", (int(review_id),))
-                except (TypeError, ValueError):
-                    pass
-
-            conn.commit()
-            conn.close()
-            self.send_json({"status": "ok", "saved_name": name})
-
-        else:
-            self.send_error(HTTPStatus.NOT_FOUND, "API route not found")
-
-    def handle_api_data(self):
-        """Reads real SENSE SQLite tables and sends JSON to the browser."""
+    def _login(self, conn):
+        addr = self.client_address[0]
+        if not self._same_origin():
+            return self.send_err(HTTPStatus.FORBIDDEN, "This request was blocked. Reload the page.")
+        if self.limiter.locked(addr):
+            return self.send_err(HTTPStatus.TOO_MANY_REQUESTS,
+                                 "Too many wrong attempts. Wait 15 minutes and try again.")
+        body = self._body()
         try:
-            conn = get_db()
-            c = conn.cursor()
+            token, csrf = auth.login(conn, body.get("username"), body.get("password"))
+        except auth.AuthError as e:
+            self.limiter.failed(addr)
+            return self.send_err(e.status, e.message)
+        self.limiter.succeeded(addr)
+        return self.send_json({"authenticated": True, "username": str(body.get("username")), "csrf": csrf},
+                              extra={"Set-Cookie": auth.cookie_header(token)})
 
-            # 1. Environmental Inventory (Objects seen)
-            inventory = []
-            if _table_exists(c, "environmental_memory"):
-                c.execute("""
-                    SELECT object_name, last_zone, last_seen, status, dist_feet, world_angle 
-                    FROM environmental_memory 
-                    ORDER BY last_seen DESC LIMIT 15
-                """)
-                for r in c.fetchall():
-                    inventory.append({
-                        "name": (r["object_name"] or "").title(),
-                        "zone": r["last_zone"],
-                        "last_seen": r["last_seen"],
-                        "status": r["status"] or "VISIBLE",
-                        "dist_feet": round(r["dist_feet"], 1) if r["dist_feet"] is not None else None,
-                        "world_angle": round(r["world_angle"], 1) if r["world_angle"] is not None else 0.0
-                    })
+    def _setup(self, conn):
+        if not self._same_origin():
+            return self.send_err(HTTPStatus.FORBIDDEN, "This request was blocked. Reload the page.")
+        if auth.has_accounts(conn):
+            return self.send_err(HTTPStatus.FORBIDDEN, "A guardian account already exists. Please sign in.")
+        if not self._is_local():
+            return self.send_err(HTTPStatus.FORBIDDEN, "Create the first account on the SENSE computer itself "
+                                 "(open http://localhost:8000 there), or run: python -m portal.auth set-password <name>")
+        body = self._body()
+        auth.set_password(conn, str(body.get("username") or ""), str(body.get("password") or ""))
+        token, csrf = auth.login(conn, body.get("username"), body.get("password"))
+        return self.send_json({"authenticated": True, "username": body.get("username"), "csrf": csrf},
+                              extra={"Set-Cookie": auth.cookie_header(token)})
 
-            # 2. Known People Profiles
-            people = []
-            if _table_exists(c, "people_profiles"):
-                c.execute("SELECT name, created_at FROM people_profiles")
-                people = [{"name": r["name"], "created_at": r["created_at"]} for r in c.fetchall()]
+    def _logout(self, conn):
+        auth.logout(conn, auth.token_from_cookie(self.headers.get("Cookie")))
+        return self.send_json({"authenticated": False}, extra={"Set-Cookie": auth.clear_cookie_header()})
 
-            # 3. Custom Personal Items
-            custom_items = []
-            if _table_exists(c, "custom_object_profiles"):
-                c.execute("SELECT name, base_category, created_at FROM custom_object_profiles")
-                custom_items = [{"name": (r["name"] or "").title(), "category": r["base_category"]} for r in c.fetchall()]
+    def _password(self, conn, session, body):
+        auth.change_password(conn, session["username"], str(body.get("current_password") or ""),
+                             str(body.get("new_password") or ""))
+        token, csrf = auth.login(conn, session["username"], str(body.get("new_password")))
+        return self.send_json({"status": "ok", "csrf": csrf}, extra={"Set-Cookie": auth.cookie_header(token)})
 
-            # 4. Settings & SOS State
-            settings = {}
-            if _table_exists(c, "settings"):
-                c.execute("SELECT key, value FROM settings")
-                settings = {r["key"]: r["value"] for r in c.fetchall()}
 
-            # 5. Recent Events
-            events = []
-            if _table_exists(c, "events"):
-                c.execute("SELECT ts, name, event, zone, detail FROM events ORDER BY ts DESC LIMIT 5")
-                for r in c.fetchall():
-                    events.append({
-                        "timestamp": r["ts"],
-                        "name": r["name"],
-                        "event": r["event"],
-                        "zone": r["zone"],
-                        "detail": r["detail"]
-                    })
+def make_server(host="0.0.0.0", port=8000, db_file=None, private_base=None, spawn=None):
+    handler = type("Handler", (SensePortalHandler,), {
+        "db_file": db_file or db_path(),
+        "private_base": private_base,
+        "limiter": auth.LoginLimiter(),
+        "static": _static_files(),
+        "spawn": staticmethod(spawn) if spawn else None,
+    })
+    conn = connect(handler.db_file)
+    try:
+        api.migrate(conn)
+        auth.migrate(conn)
+        needs_setup = not auth.has_accounts(conn)
+    finally:
+        conn.close()
+    paths.ensure_private_dir(private_base)
+    return http.server.ThreadingHTTPServer((host, port), handler), needs_setup
 
-            # 6. Home Mapping & Rooms
-            rooms_list = []
-            cur_active_room = None
-            max_declared_at = 0
-            if _table_exists(c, "rooms"):
-                c.execute("SELECT id, name, created_at, last_declared_at FROM rooms ORDER BY name")
-                for r in c.fetchall():
-                    r_name = (r["name"] or "").title()
-                    rooms_list.append({
-                        "id": r["id"],
-                        "name": r_name,
-                        "last_declared_at": r["last_declared_at"]
-                    })
-                    if r["last_declared_at"] and r["last_declared_at"] > max_declared_at:
-                        max_declared_at = r["last_declared_at"]
-                        cur_active_room = r_name
 
-            obj_to_room = {}
-            if _table_exists(c, "object_rooms") and _table_exists(c, "rooms"):
-                c.execute("""
-                    SELECT o.object_name, r.name as room_name 
-                    FROM object_rooms o
-                    JOIN rooms r ON r.id = o.room_id
-                """)
-                obj_to_room = {(r["object_name"] or "").lower(): (r["room_name"] or "").title() for r in c.fetchall()}
-
-            for item in inventory:
-                item["room"] = obj_to_room.get(item["name"].lower(), "Unassigned")
-
-            # 7. Pending Reviews Queue
-            pending_reviews = []
-            if _table_exists(c, "pending_reviews"):
-                c.execute("""
-                    SELECT id, type, category, snapshot_path, timestamp, room
-                    FROM pending_reviews
-                    WHERE status = 'PENDING'
-                    ORDER BY timestamp DESC LIMIT 5
-                """)
-                for r in c.fetchall():
-                    snap_name = os.path.basename(r["snapshot_path"]) if r["snapshot_path"] else ""
-                    pending_reviews.append({
-                        "id": r["id"],
-                        "type": r["type"] or "person",
-                        "category": r["category"] or "person",
-                        "snapshot_url": f"/snapshots/{snap_name}" if snap_name else "",
-                        "timestamp": r["timestamp"],
-                        "room": r["room"] or "Unknown"
-                    })
-
-            conn.close()
-
-            self.send_json({
-                "inventory": inventory,
-                "people": people,
-                "custom_objects": custom_items,
-                "events": events,
-                "rooms": rooms_list,
-                "current_room": cur_active_room or "Unassigned",
-                "pending_reviews": pending_reviews,
-                "settings": {
-                    "speech_mode": settings.get("speech_mode", "normal"),
-                    "sos_active": settings.get("sos_active", "0") == "1",
-                    "sos_detail": settings.get("sos_detail", ""),
-                    "sos_timestamp": float(settings.get("sos_timestamp", "0") or "0"),
-                    "last_voice_query": settings.get("last_voice_query", ""),
-                    "last_voice_reply": settings.get("last_voice_reply", ""),
-                    "last_voice_ts": float(settings.get("last_voice_ts", "0") or "0")
-                },
-                "server_time": time.time()
-            })
-
-        except Exception as e:
-            self.send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"Database error: {e}")
-
-    def send_json(self, data):
-        content = json.dumps(data).encode('utf-8')
-        self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(content)))
-        self.end_headers()
-        self.wfile.write(content)
-
-def run_server(port=8000):
-    init_portal_tables()
-    server_address = ('0.0.0.0', port)
-    httpd = http.server.ThreadingHTTPServer(server_address, SensePortalHandler)
-    print(f"\n=======================================================")
-    print(f"🚀 SENSE 3D Spatial Caregiver Portal running live at:")
-    print(f"   ► Local Computer : http://localhost:{port}")
-    print(f"   ► Home Wi-Fi / Phone: http://<your-mac-ip>:{port}")
-    print(f"=======================================================\n")
+def run_server(port=8000, host="0.0.0.0"):
+    httpd, needs_setup = make_server(host, port)
+    print("\n=======================================================")
+    print("🛡️  SENSE Guardian Dashboard")
+    print(f"   ► This computer : http://localhost:{port}")
+    if host in ("0.0.0.0", "::"):
+        print(f"   ► Home Wi-Fi    : http://<this-computer's-ip>:{port}  (sign-in required)")
+    if needs_setup:
+        print("   ► No guardian account yet. Open the address above ON THIS COMPUTER to create one,")
+        print("     or run: python -m portal.auth set-password <username>")
+    print("=======================================================\n")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        print("\nShutting down SENSE Portal gracefully...")
+        print("\nShutting down SENSE dashboard...")
         httpd.server_close()
 
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="SENSE guardian dashboard")
+    ap.add_argument("--host", default="0.0.0.0", help="0.0.0.0 = reachable on your Wi-Fi (default); "
+                                                      "127.0.0.1 = this computer only")
+    ap.add_argument("--port", type=int, default=8000)
+    args = ap.parse_args(argv)
+    run_server(args.port, args.host)
+
+
 if __name__ == "__main__":
-    run_server(8000)
+    main()
