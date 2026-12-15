@@ -132,12 +132,35 @@ class WhisperCache:
     def transcribe(self, audio_data, name, language, prompt=""):
         """audio_data: a speech_recognition.AudioData. Same audio handling as
         recognize_whisper (16 kHz mono float32)."""
-        import numpy as np
-        raw = audio_data.get_raw_data(convert_rate=16000, convert_width=2)
-        samples = np.frombuffer(raw, np.int16).astype(np.float32) / 32768.0
+        samples = to_16k_float(audio_data.get_raw_data(), audio_data.sample_rate, audio_data.sample_width)
         result = self.get(name).transcribe(samples, language=language, initial_prompt=prompt or None,
-                                           fp16=False)
+                                           **TRANSCRIBE_OPTIONS)
         return result["text"].strip()
+
+
+# temperature 0 and no carried-over context: one decoding pass, so noise cannot
+# send Whisper into its slow "retry at higher temperature" loop (seen on the Mac:
+# 28 s for 6 s of audio) or make it repeat itself.
+TRANSCRIBE_OPTIONS = {"fp16": False, "temperature": 0.0, "condition_on_previous_text": False}
+
+
+def to_16k_float(raw, rate, width):
+    """Microphone bytes (any rate, 8/16/32-bit mono) -> 16 kHz float32 for Whisper.
+
+    Done with numpy instead of the audioop module: audioop was removed from
+    Python 3.13+, and its replacement package is the only untested link in the
+    chain on the SENSE Mac (Python 3.15)."""
+    import numpy as np
+    dtype = {1: np.uint8, 2: np.int16, 4: np.int32}[width]
+    x = np.frombuffer(raw[:len(raw) - len(raw) % width], dtype).astype(np.float32)
+    if width == 1:
+        x = (x - 128.0) / 128.0
+    else:
+        x /= float(2 ** (8 * width - 1))
+    if rate != 16000 and len(x):
+        n = int(round(len(x) * 16000 / rate))
+        x = np.interp(np.arange(n) * (rate / 16000.0), np.arange(len(x)), x).astype(np.float32)
+    return x
 
 
 def switch_reply(lang):
