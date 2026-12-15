@@ -15,6 +15,7 @@ import answers
 import mapping
 from mapping import phrases as P
 from mapping.schema import SchemaConflict, migrate
+from mapping.tests import fixture_db
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 EXISTING_TABLES = ("environmental_memory", "people_profiles", "custom_object_profiles",
@@ -47,7 +48,9 @@ class SchemaTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.db = os.path.join(self.tmp, "copy.db")
-        shutil.copy(os.path.join(ROOT, "sense_memory.db"), self.db)   # the real repo memory, copied
+        # A household-like database built for the test. The real sense_memory.db is
+        # personal data: it is not in git, and what the user taught must not change results.
+        fixture_db.build(self.db)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -79,6 +82,32 @@ class SchemaTests(unittest.TestCase):
         migrate(conn)
         mapping.create("s2", conn)
         self.assertEqual(home.rooms.names(), ["kitchen"])
+
+    def test_repeatable_in_a_home_that_already_has_rooms(self):
+        """Regression: the user had already taught the kitchen and the bedroom.
+        Migrating again and registering again must keep both, add nothing twice
+        and lose nothing."""
+        fixture_db.build(self.db, rooms=("kitchen", "bedroom"))
+        conn = sqlite3.connect(self.db)
+        for _ in range(3):
+            migrate(conn)
+        home = mapping.create("s", conn)
+        self.assertEqual(sorted(home.rooms.names()), ["bedroom", "kitchen"])
+        _, is_new = home.rooms.register("Kitchen")
+        self.assertFalse(is_new)
+        home.rooms.register("hall")
+        migrate(conn)
+        mapping.create("s2", conn)
+        self.assertEqual(sorted(home.rooms.names()), ["bedroom", "hall", "kitchen"])
+
+    def test_tests_do_not_read_the_household_database(self):
+        """Regression: the schema tests start from a fixture with no rooms, whatever
+        is (or is not) in the user's own sense_memory.db."""
+        conn = sqlite3.connect(self.db)
+        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        self.assertNotIn("rooms", names)
+        for t in ("environmental_memory", "face_profiles", "events"):
+            self.assertGreater(conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0], 0)
 
     def test_works_with_full_memory_db_schema(self):
         """All tables memory_db creates, plus ours, side by side."""

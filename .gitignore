@@ -1,6 +1,33 @@
-# Personal data: environmental memory, people and item profiles.
-# Each user's database should stay on their own machine.
+# ---------------------------------------------------------------------------
+# PRIVATE HOUSEHOLD DATA - never commit
+# The database holds face embeddings, people, rooms and the history of the
+# home. Photos are of family members and visitors. They stay on the user's
+# own computer. (Model weights such as yolov8n.pt are app resources and are
+# still tracked; see README "Private data".)
+# ---------------------------------------------------------------------------
 sense_memory.db
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+*.db.bak
+*.db.backup
+*_backup.db
+backups/
+
+# Photos of unknown people, SOS snapshots, live-view frames, guardian config
+private_data/
+portal/snapshots/
+portal/live/
+sos_config.json
+.env
+.env.*
+
+# Personal voice recordings
+tests/audio/
+*.wav
 
 # Python bytecode
 __pycache__/
