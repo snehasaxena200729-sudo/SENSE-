@@ -274,7 +274,8 @@ def speak(message):
     argv, spoken = multilingual_tts.english_command(message, effective_rate), message
     try:
         argv, spoken, _ = multilingual_tts.say_command(
-            message, effective_rate, language_config.current(memory_db.get_setting))
+            message, effective_rate, language_config.current(memory_db.get_setting),
+            english_voice=language_config.english_voice(memory_db.get_setting))
     except Exception as e:  # noqa: BLE001
         print(f"Language note: {e}")
     try:
@@ -650,7 +651,8 @@ def answer_voice_query(user_text):
     # Hindi / Hinglish (multilingual_commands.py): rewrite the question into the English
     # command SENSE already understands, BEFORE everything below (SOS included), so
     # there is one execution path. English text comes back unchanged.
-    ml = multilingual_commands.normalise(user_text)
+    ml = multilingual_commands.normalise(
+        user_text, known_names={p.lower() for p in known_people} | set(known_objects))
     if ml.status == multilingual_commands.MODE:
         set_voice_language(ml.mode)
         return
