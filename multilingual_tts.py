@@ -40,7 +40,9 @@ HINDI_VOICE = os.environ.get("SENSE_HINDI_VOICE", "Lekha")
 # ----------------------------------------------------------------------
 # Installed voices: `say -v ?`, read without blocking the camera loop
 # ----------------------------------------------------------------------
-_VOICE_LINE = re.compile(r"^(?P<name>.+?)\s{2,}(?P<locale>[a-z]{2,3}[_-][A-Za-z0-9]+)\s")
+# Names are padded to a column, but a long name such as 'Lekha (Hindi (India))'
+# leaves only ONE space before the locale, so accept any run of spaces.
+_VOICE_LINE = re.compile(r"^(?P<name>\S.*?)\s+(?P<locale>[a-z]{2,3}[_-][A-Za-z0-9]+)(?:\s+#|\s*$)")
 
 
 def parse_voice_list(output):
@@ -69,7 +71,8 @@ class VoiceCatalog:
             return
         try:
             # a temporary file, not a pipe: a full pipe could stall `say` forever
-            self._out = tempfile.TemporaryFile(mode="w+", encoding="utf-8")
+            # binary: a voice sample in an odd encoding must not make the whole list unreadable
+            self._out = tempfile.TemporaryFile(mode="w+b")
             self._proc = self._popen(["say", "-v", "?"], stdout=self._out,
                                      stderr=subprocess.DEVNULL)
         except Exception as e:      # noqa: BLE001  (no `say`: not a Mac)
@@ -88,7 +91,7 @@ class VoiceCatalog:
             return False            # still running: do not wait
         try:
             self._out.seek(0)
-            out = self._out.read()
+            out = self._out.read().decode("utf-8", errors="replace")
             self._out.close()
         except Exception:           # noqa: BLE001
             out = ""
@@ -633,3 +636,32 @@ def say_command(text, rate, lang, voices=None, english_voice=None):
         return ["say", "-v", voice, "-r", str(rate), spoken], spoken, lang
     except Exception:   # noqa: BLE001
         return english_command(text, rate), text, ENGLISH
+
+
+def _main(argv=None):
+    """python -m multilingual_tts voices  -> shows which Hindi voice SENSE will use."""
+    import sys
+    import time
+    args = sys.argv[1:] if argv is None else argv
+    if args[:1] != ["voices"]:
+        print("usage: python -m multilingual_tts voices")
+        return 2
+    c = VoiceCatalog()
+    c.start()
+    deadline = time.monotonic() + 10
+    while not c.ready() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if c.voices is None:
+        print("`say -v ?` did not finish within 10 seconds.")
+        return 1
+    print(f"{len(c.voices)} voices found." + (f" ({c.error})" if c.error else ""))
+    for n, loc in sorted(c.voices.items()):
+        if loc.lower().startswith("hi") or n.lower().startswith(HINDI_VOICE.lower()):
+            print(f"  {n}  {loc}")
+    chosen = c.find(HINDI_VOICE)
+    print(f"Hindi voice SENSE will use: {chosen or 'none (answers stay in English)'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())
