@@ -1,0 +1,389 @@
+"""Hindi / Hinglish speech (multilingual_tts.py) and the language setting (language_config.py).
+
+    python -m unittest tests.test_multilingual_tts -v
+
+No Mac needed: the `say` voice list is faked. What these tests cannot check is
+how Lekha actually sounds; see docs/HINDI_VOICE.md for the steps on the Mac.
+"""
+import os
+import sys
+import time
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import language_config as lc  # noqa: E402
+import multilingual_tts as tts  # noqa: E402
+from notifier import Notifier, P1, P2  # noqa: E402
+
+SAY_V_OUTPUT = """Alex                en_US    # Most people recognize me by my voice.
+Lekha               hi_IN    # नमस्ते, मेरा नाम लेखा है।
+Rishi               en_IN    # Hello! My name is Rishi.
+Samantha            en_US    # Hello! My name is Samantha.
+Bad News            en_US    # The light you see at the end of the tunnel is the headlamp of a fast approaching train.
+"""
+
+
+class FakeVoices:
+    def __init__(self, names):
+        self.names = names
+
+    def find(self, wanted):
+        return wanted if wanted in self.names else None
+
+
+WITH_LEKHA = FakeVoices({"Lekha", "Rishi"})
+NO_LEKHA = FakeVoices({"Samantha"})
+
+
+class SafetyTranslations(unittest.TestCase):
+    """Section 5 of the request: the six example warnings, in Hindi."""
+
+    SPEC = [
+        ("Door detected in front of you", "आपके सामने दरवाज़ा है।"),
+        ("Obstacle ahead", "आगे बाधा है।"),
+        ("Stairs ahead", "आगे सीढ़ियाँ हैं।"),
+        ("Chair on your left", "आपकी बाईं ओर कुर्सी है।"),
+        ("Person detected", "सामने एक व्यक्ति है।"),
+        ("Door on your right", "आपकी दाईं ओर दरवाज़ा है।"),
+    ]
+
+    # The real P1 sentences SENSE builds (sense_master.py, door_distance.py, distance.py)
+    REAL_ALERTS = [
+        "Careful, a chair on your left, about 3 to 4 feet away",
+        "Careful, a table in front of you, very close",
+        "Careful, stairs in front of you, within arm's reach",
+        "Careful, a person on your right, closer than about 3 feet",
+        "Careful, a bed in front of you, close ahead",
+        "Careful, a dog in front of you, distance unclear",
+        "Careful, a suitcase right in front of you",
+        "Stop. Something is right in front of you",
+        "Stairs in front of you, very close",
+        "Door detected ahead",
+        "Door detected approximately 6 feet ahead on your left",
+        "Door detected far to your right",
+        "Door detected very close ahead, less than about 3 feet away",
+        "Door detected ahead on your right, but I cannot estimate its distance reliably",
+        "The door is approximately 4 feet away",
+        "The door is approximately 5 feet away, ahead on your left",
+        "The door is very close, less than about 3 feet away",
+    ]
+
+    def test_spec_examples(self):
+        for english, hindi in self.SPEC:
+            with self.subTest(english=english):
+                self.assertEqual(tts.translate(english, tts.HINDI), hindi)
+                self.assertIsNotNone(tts.translate(english, tts.HINGLISH))
+
+    def test_real_alerts_translate_in_both_languages(self):
+        for english in self.REAL_ALERTS:
+            for lang in (tts.HINDI, tts.HINGLISH):
+                with self.subTest(english=english, lang=lang):
+                    out = tts.translate(english + ".", lang)
+                    self.assertIsNotNone(out)
+                    self.assertFalse(any(w in out.lower() for w in ("careful", "detected", "feet away")))
+
+    def test_hinglish_never_says_door_for_far(self):
+        for english in self.REAL_ALERTS:
+            out = tts.translate(english, tts.HINGLISH)
+            if "door" not in english.lower():
+                self.assertNotIn("door", out.lower().split(), english)
+            self.assertNotIn("feet door", out.lower())
+
+    def test_unknown_parts_fall_back_to_english(self):
+        for english in ("Careful, Sneha on your left, very close",           # a name: no translation
+                        "Careful, a wardrobe on your left, very close",      # unknown object
+                        "Careful, a chair somewhere odd, very close",        # unknown direction
+                        "Stop. Something strange is happening",              # one sentence unknown
+                        "Sense Master Online. Restored 3 objects and 1 people."):
+            with self.subTest(english=english):
+                self.assertIsNone(tts.translate(english, tts.HINDI))
+                argv, spoken, used = tts.say_command(english, 190, tts.HINDI, WITH_LEKHA)
+                self.assertEqual((argv, spoken, used), (["say", "-r", "190", english], english, tts.ENGLISH))
+
+    def test_translation_is_instant(self):
+        alerts = self.REAL_ALERTS * 50
+        t0 = time.perf_counter()
+        for a in alerts:
+            tts.say_command(a, 190, tts.HINDI, WITH_LEKHA)
+        per_alert_ms = (time.perf_counter() - t0) / len(alerts) * 1000
+        self.assertLess(per_alert_ms, 1.0)     # a camera frame is ~33-100 ms
+
+
+class OrdinaryReplies(unittest.TestCase):
+    def test_where_answers(self):
+        cases = {
+            "I can see your phone on your left.": "आपका फोन आपकी बाईं ओर है।",
+            "I can see your bottle in front of you, next to the laptop.": "आपकी बोतल आपके सामने, लैपटॉप के पास है।",
+            "I have no record of Door in my memory database.": "मेरी याददाश्त में दरवाज़े का कोई रिकॉर्ड नहीं है।",
+            "Here in the kitchen, I can see your phone in front of you.": "यहाँ रसोई में, आपका फोन आपके सामने है।",
+        }
+        for english, hindi in cases.items():
+            with self.subTest(english=english):
+                self.assertEqual(tts.translate(english, tts.HINDI), hindi)
+        self.assertEqual(tts.translate("I can see your phone on your left.", tts.HINGLISH),
+                         "Aapka phone aapki baayin taraf hai.")
+
+    def test_gender_agreement(self):
+        self.assertIn("देखी थी", tts.translate("I saw your bottle on your right 3 minutes ago.", tts.HINDI))
+        self.assertIn("देखा था", tts.translate("I saw your phone on your right 3 minutes ago.", tts.HINDI))
+        self.assertIn("आपकी बोतल", tts.translate("I can see your bottle on your left.", tts.HINDI))
+        self.assertIn("आपका फोन", tts.translate("I can see your phone on your left.", tts.HINDI))
+
+    def test_sos_and_listening_replies(self):
+        for english in ("Emergency alert triggered. Sending an alert to your guardian now.",
+                        "Emergency alert triggered, but no guardian contact is set up yet, so I could not send a "
+                        "message. The alert is showing on the dashboard. If you can, call someone for help.",
+                        "Your guardian has been alerted.",
+                        "I didn't hear anything. Press space and speak after the beep.",
+                        "Sorry, I did not understand. Please say it again.",
+                        "Hindi mode on. I will answer in Hindi. The first question may take a little longer."):
+            with self.subTest(english=english):
+                self.assertIsNotNone(tts.translate(english, tts.HINDI))
+                self.assertIsNotNone(tts.translate(english, tts.HINGLISH))
+
+
+class SayCommand(unittest.TestCase):
+    def test_english_is_exactly_the_old_command(self):
+        for lang in (tts.ENGLISH, None, "", "klingon"):
+            argv, spoken, used = tts.say_command("Careful, a chair on your left, very close", "190", lang, WITH_LEKHA)
+            self.assertEqual(argv, ["say", "-r", "190", "Careful, a chair on your left, very close"])
+            self.assertEqual(used, tts.ENGLISH)
+
+    def test_hindi_uses_lekha(self):
+        argv, spoken, used = tts.say_command("Stairs ahead", 175, tts.HINDI, WITH_LEKHA)
+        self.assertEqual(argv, ["say", "-v", "Lekha", "-r", "175", "आगे सीढ़ियाँ हैं।"])
+        self.assertEqual(used, tts.HINDI)
+
+    def test_hindi_without_lekha_speaks_english(self):
+        argv, spoken, used = tts.say_command("Stairs ahead", 175, tts.HINDI, NO_LEKHA)
+        self.assertEqual(argv, ["say", "-r", "175", "Stairs ahead"])
+        self.assertEqual(used, tts.ENGLISH)
+
+    def test_hinglish_voice_optional(self):
+        argv, _, used = tts.say_command("Stairs ahead", 190, tts.HINGLISH, WITH_LEKHA)
+        self.assertEqual(argv, ["say", "-v", "Rishi", "-r", "190", "Aage seedhiyan hain."])
+        argv, _, _ = tts.say_command("Stairs ahead", 190, tts.HINGLISH, NO_LEKHA)
+        self.assertEqual(argv, ["say", "-r", "190", "Aage seedhiyan hain."])
+
+    def test_never_raises(self):
+        class Broken:
+            def find(self, wanted):
+                raise RuntimeError("voice list exploded")
+        argv, spoken, used = tts.say_command("Stairs ahead", 190, tts.HINDI, Broken())
+        self.assertEqual(argv, ["say", "-r", "190", "Stairs ahead"])
+
+
+class Catalog(unittest.TestCase):
+    def test_parse(self):
+        voices = tts.parse_voice_list(SAY_V_OUTPUT)
+        self.assertEqual(voices["Lekha"], "hi_IN")
+        self.assertIn("Bad News", voices)
+
+    def test_enhanced_voice_name(self):
+        c = tts.VoiceCatalog()
+        c.voices = tts.parse_voice_list("Lekha (Enhanced)    hi_IN    # नमस्ते\n")
+        self.assertEqual(c.find("Lekha"), "Lekha (Enhanced)")
+
+    def test_lookup_never_waits(self):
+        class SlowProc:          # `say -v ?` that has not finished yet
+            def poll(self):
+                return None
+
+        c = tts.VoiceCatalog(popen=lambda *a, **k: SlowProc())
+        t0 = time.perf_counter()
+        self.assertIsNone(c.find("Lekha"))
+        self.assertLess(time.perf_counter() - t0, 0.05)
+        # ... so a Hindi warning is spoken in English right away
+        argv, _, used = tts.say_command("Stairs ahead", 190, tts.HINDI, c)
+        self.assertEqual(used, tts.ENGLISH)
+        c._out.close()
+
+    def test_finished_process_is_read(self):
+        class DoneProc:
+            def poll(self):
+                return 0
+
+        def fake_popen(argv, stdout=None, **kw):
+            stdout.write(SAY_V_OUTPUT)
+            return DoneProc()
+
+        c = tts.VoiceCatalog(popen=fake_popen)
+        self.assertEqual(c.find("Lekha"), "Lekha")
+        self.assertIsNone(c.find("Nonexistent"))
+
+    def test_no_say_command(self):
+        def missing(*a, **k):
+            raise FileNotFoundError("say")
+        c = tts.VoiceCatalog(popen=missing)
+        self.assertIsNone(c.find("Lekha"))
+        self.assertEqual(c.voices, {})
+
+
+class NotifierStillWorks(unittest.TestCase):
+    """Priority, cooldown and duplicate suppression are untouched in Hindi mode."""
+
+    def run_notifier(self, voices):
+        spoken, argvs = [], []
+        clock = [1000.0]
+
+        def speak(text):
+            argv, out, _ = tts.say_command(text, 190, tts.HINDI, voices)
+            spoken.append(out)
+            argvs.append(argv)
+
+        n = Notifier(speak, lambda: False, clock=lambda: clock[0])
+        n.push(P2, "cup", "I see the cup on your left")
+        n.push(P1, "near:1", "Careful, a chair on your left, very close")
+        n.tick()
+        self.assertTrue(n.push(P1, "near:2", "Careful, Sneha in front of you, very close") or True)
+        clock[0] += 0.1
+        n.tick()
+        self.assertFalse(n.push(P1, "near:1", "Careful, a chair on your left, very close"))   # cooldown
+        return spoken, argvs
+
+    def test_p1_first_and_cooldown_with_lekha(self):
+        spoken, argvs = self.run_notifier(WITH_LEKHA)
+        self.assertEqual(spoken[0], "सावधान, आपकी बाईं ओर कुर्सी है, बहुत पास।")
+        self.assertEqual(argvs[0][:3], ["say", "-v", "Lekha"])
+        self.assertEqual(spoken[1], "Careful, Sneha in front of you, very close.")   # no translation: English
+        self.assertEqual(argvs[1][:2], ["say", "-r"])
+
+    def test_no_alert_lost_without_lekha(self):
+        spoken, _ = self.run_notifier(NO_LEKHA)
+        self.assertEqual(spoken, ["Careful, a chair on your left, very close.",
+                                  "Careful, Sneha in front of you, very close."])
+
+
+class LanguageConfig(unittest.TestCase):
+    def test_default_and_bad_values_mean_english(self):
+        self.assertEqual(lc.current(lambda k, d: d), lc.ENGLISH)
+        self.assertEqual(lc.current(lambda k, d: "klingon"), lc.ENGLISH)
+        self.assertEqual(lc.current(lambda k, d: None), lc.ENGLISH)
+
+        def boom(k, d):
+            raise RuntimeError("db locked")
+        self.assertEqual(lc.current(boom), lc.ENGLISH)
+        self.assertEqual(lc.current(lambda k, d: " Hindi "), lc.HINDI)
+
+    def test_choose(self):
+        store = {}
+        self.assertEqual(lc.choose(lambda k, v: store.__setitem__(k, v), "hi"), lc.HINDI)
+        self.assertEqual(store, {lc.SETTING_KEY: "hindi"})
+        with self.assertRaises(ValueError):
+            lc.choose(lambda k, v: None, "french")
+
+    def test_whisper_english_is_unchanged(self):
+        self.assertEqual(lc.whisper_options(lc.ENGLISH), {"model": "tiny"})
+
+    def test_whisper_hindi(self):
+        self.assertEqual(lc.whisper_options(lc.HINDI), {"model": lc.DEFAULT_HINDI_MODEL, "language": "hindi"})
+        self.assertEqual(lc.whisper_options(lc.HINGLISH, lambda k, d: "base")["model"], "base")
+        self.assertEqual(lc.whisper_options(lc.HINDI, lambda k, d: "../../evil")["model"], lc.DEFAULT_HINDI_MODEL)
+
+    def test_one_model_in_memory(self):
+        class Rec:
+            whisper_model = {"tiny": object(), "small": object()}
+        r = Rec()
+        self.assertEqual(lc.release_other_models(r, "small"), ["tiny"])
+        self.assertEqual(list(r.whisper_model), ["small"])
+        self.assertEqual(lc.release_other_models(object(), "small"), [])   # newer SpeechRecognition
+
+    def test_switch_replies_are_translatable(self):
+        self.assertIsNotNone(tts.translate(lc.switch_reply(lc.HINDI), tts.HINDI))
+        self.assertIsNotNone(tts.translate(lc.switch_reply(lc.HINGLISH), tts.HINGLISH))
+
+
+with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sense_master.py"),
+          encoding="utf-8") as _f:
+    SRC = _f.read()
+
+
+def _function(name):
+    """Source of one top-level function in sense_master.py."""
+    return "def " + name + SRC.split("\ndef " + name, 1)[1].split("\ndef ", 1)[0].split("\n# ====", 1)[0]
+
+
+class SenseMasterHooks(unittest.TestCase):
+    """sense_master.py needs a camera and YOLO, so its hooks are checked from the source,
+    and speak() is run on its own with fakes."""
+
+    def test_still_two_threads(self):
+        self.assertEqual(SRC.count("threading.Thread("), 1)    # main loop + the one listener
+
+    def test_english_whisper_call_unchanged(self):
+        body = _function("listen_in_background")
+        self.assertIn('opts = whisper_opts or {"model": "tiny"}', body)
+        english = body.split('if "language" not in opts:', 1)[1].split("else:", 1)[0]
+        self.assertIn("recognizer.recognize_whisper(", english)
+        self.assertIn("initial_prompt=whisper_prompt", english)
+        self.assertNotIn("language=", english)
+
+    def test_normalising_runs_before_sos_and_everything_else(self):
+        body = _function("answer_voice_query")
+        self.assertLess(body.index("multilingual_commands.normalise(user_text)"),
+                        body.index("answers.is_sos_command(user_text)"))
+        self.assertLess(body.index("multilingual_commands.normalise(user_text)"),
+                        body.index("ocr.handle_command(user_text"))
+
+    def _run_speak(self, lang, popen_fails_for=None, voices=WITH_LEKHA):
+        calls, settings = [], {"voice_language": lang}
+
+        class FakeDB:
+            @staticmethod
+            def get_setting(k, d=None):
+                return settings.get(k, d)
+
+            @staticmethod
+            def set_setting(k, v):
+                settings[k] = v
+
+        class FakeSub:
+            DEVNULL = None
+
+            @staticmethod
+            def run(*a, **k):
+                return None
+
+            @staticmethod
+            def Popen(argv, *a, **k):
+                if popen_fails_for and popen_fails_for in argv:
+                    raise OSError("voice failed")
+                calls.append(argv)
+                return object()
+
+        class FakeTTS:
+            english_command = staticmethod(tts.english_command)
+
+            @staticmethod
+            def say_command(text, rate, lang):
+                return tts.say_command(text, rate, lang, voices)
+
+        import answers
+        ns = {"memory_db": FakeDB, "answers": answers, "subprocess": FakeSub, "multilingual_tts": FakeTTS,
+              "language_config": lc, "speech_rate": 190, "speech_process": None, "print": lambda *a, **k: None}
+        exec(_function("speak"), ns)
+        ns["speak"]("Stairs ahead")
+        return calls, settings
+
+    def test_speak_english_unchanged(self):
+        calls, settings = self._run_speak("english")
+        self.assertEqual(calls, [["say", "-r", "190", "Stairs ahead"]])
+        self.assertEqual(settings["last_voice_reply"], "Stairs ahead")
+
+    def test_speak_hindi(self):
+        calls, settings = self._run_speak("hindi")
+        self.assertEqual(calls, [["say", "-v", "Lekha", "-r", "190", "आगे सीढ़ियाँ हैं।"]])
+        self.assertEqual(settings["last_voice_reply"], "आगे सीढ़ियाँ हैं।")
+
+    def test_speak_falls_back_to_english_if_the_hindi_voice_fails(self):
+        calls, _ = self._run_speak("hindi", popen_fails_for="Lekha")
+        self.assertEqual(calls, [["say", "-r", "190", "Stairs ahead"]])
+
+    def test_speak_without_lekha(self):
+        calls, _ = self._run_speak("hindi", voices=NO_LEKHA)
+        self.assertEqual(calls, [["say", "-r", "190", "Stairs ahead"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

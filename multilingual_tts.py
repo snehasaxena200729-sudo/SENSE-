@@ -1,0 +1,618 @@
+"""
+multilingual_tts.py - Speaking SENSE's replies in Hindi or Hinglish (offline)
+
+SENSE builds every sentence in English (answers.py, notifier.py, door_distance.py,
+...). This module does NOT replace that, and it does not replace the existing
+`say` speech. It only decides, just before `say` starts, whether a sentence can
+be said in the user's language:
+
+    english  -> exactly the old command:  say -r <rate> <English text>
+    hindi    -> say -v Lekha -r <rate> <Devanagari text>   (when Lekha is installed)
+    hinglish -> say [-v <Indian English voice>] -r <rate> <Roman Hindi text>
+
+Safety rules (the most important part of this file)
+  * Translation is a table lookup plus a few regular expressions: pure Python,
+    in memory, well under a millisecond. Nothing waits for a network, a model
+    or a file, so a hazard warning is never delayed by the language setting.
+  * A sentence is translated only when EVERY part of it is known (object,
+    direction, distance...). Anything else is spoken in English, unchanged, so
+    a warning is never dropped, shortened or guessed.
+  * If the Hindi voice is missing, not yet confirmed, or anything here raises,
+    the English text is spoken with the English voice (say_command never raises).
+  * The voice list (`say -v ?`) is read by a background PROCESS (not a thread)
+    and polled without blocking; until it has answered, English is used.
+
+Priority, cooldowns, duplicate suppression and "no talking over" all stay in
+notifier.py and speak(); this module only changes the words and the voice.
+"""
+
+import os
+import re
+import subprocess
+import tempfile
+
+HINDI, HINGLISH, ENGLISH = "hindi", "hinglish", "english"
+
+HINDI_VOICE = os.environ.get("SENSE_HINDI_VOICE", "Lekha")
+# Roman Hinglish read by an Indian English voice sounds natural; without one the
+# Mac's default voice is used (still understandable).
+HINGLISH_VOICES = [v for v in (os.environ.get("SENSE_HINGLISH_VOICE"), "Rishi", "Veena") if v]
+
+
+# ----------------------------------------------------------------------
+# Installed voices: `say -v ?`, read without blocking the camera loop
+# ----------------------------------------------------------------------
+_VOICE_LINE = re.compile(r"^(?P<name>.+?)\s{2,}(?P<locale>[a-z]{2,3}[_-][A-Za-z0-9]+)\s")
+
+
+def parse_voice_list(output):
+    """`say -v ?` output -> {voice name: locale}. 'Lekha (Enhanced)' is kept as is."""
+    voices = {}
+    for line in (output or "").splitlines():
+        m = _VOICE_LINE.match(line)
+        if m:
+            voices[m.group("name").strip()] = m.group("locale")
+    return voices
+
+
+class VoiceCatalog:
+    """Knows which macOS voices exist. start() launches `say -v ?` as a short
+    background process; lookup() polls it and never waits."""
+
+    def __init__(self, popen=subprocess.Popen):
+        self._popen = popen
+        self._proc = None
+        self._out = None
+        self.voices = None          # None = not known yet; {} = none found / not a Mac
+        self.error = None
+
+    def start(self):
+        if self._proc is not None or self.voices is not None:
+            return
+        try:
+            # a temporary file, not a pipe: a full pipe could stall `say` forever
+            self._out = tempfile.TemporaryFile(mode="w+", encoding="utf-8")
+            self._proc = self._popen(["say", "-v", "?"], stdout=self._out,
+                                     stderr=subprocess.DEVNULL)
+        except Exception as e:      # noqa: BLE001  (no `say`: not a Mac)
+            self.voices, self.error = {}, str(e)
+            if self._out is not None:
+                self._out.close()
+
+    def ready(self):
+        if self.voices is not None:
+            return True
+        if self._proc is None:
+            self.start()
+            if self._proc is None:
+                return self.voices is not None
+        if self._proc.poll() is None:
+            return False            # still running: do not wait
+        try:
+            self._out.seek(0)
+            out = self._out.read()
+            self._out.close()
+        except Exception:           # noqa: BLE001
+            out = ""
+        self.voices = parse_voice_list(out)
+        return True
+
+    def find(self, wanted):
+        """Exact installed name for 'Lekha' ('Lekha' or 'Lekha (Enhanced)'), or None.
+        Returns None while the list is still being read."""
+        if not wanted or not self.ready():
+            return None
+        names = sorted(self.voices, key=len)
+        for n in names:
+            if n.lower() == wanted.lower():
+                return n
+        for n in names:
+            if n.lower().startswith(wanted.lower() + " ("):
+                return n
+        return None
+
+
+catalog = VoiceCatalog()
+
+
+# ----------------------------------------------------------------------
+# Vocabulary: English word -> (Hindi, Hinglish, gender)
+# gender: m / f (singular), mp / fp (plural) - for है/हैं and देखा/देखी/देखे
+# ----------------------------------------------------------------------
+NOUNS = {
+    "phone": ("फोन", "phone", "m"), "bottle": ("बोतल", "botal", "f"),
+    "water bottle": ("पानी की बोतल", "paani ki botal", "f"),
+    "medicine bottle": ("दवाई की बोतल", "dawai ki botal", "f"), "medicine": ("दवाई", "dawai", "f"),
+    "keys": ("चाबी", "chabi", "f"), "key": ("चाबी", "chabi", "f"),
+    "chair": ("कुर्सी", "kursi", "f"), "table": ("मेज़", "table", "f"),
+    "door": ("दरवाज़ा", "darwaza", "m"), "bag": ("बैग", "bag", "m"), "bed": ("बिस्तर", "bistar", "m"),
+    "shoes": ("जूते", "joote", "mp"), "glasses": ("चश्मा", "chashma", "m"), "cup": ("कप", "cup", "m"),
+    "book": ("किताब", "kitaab", "f"), "laptop": ("लैपटॉप", "laptop", "m"), "remote": ("रिमोट", "remote", "m"),
+    "mouse": ("माउस", "mouse", "m"), "stairs": ("सीढ़ियाँ", "seedhiyan", "fp"),
+    "couch": ("सोफ़ा", "sofa", "m"), "plant": ("पौधा", "paudha", "m"), "tv": ("टीवी", "TV", "m"),
+    "dog": ("कुत्ता", "kutta", "m"), "cat": ("बिल्ली", "billi", "f"), "suitcase": ("सूटकेस", "suitcase", "m"),
+    "bench": ("बेंच", "bench", "f"), "bicycle": ("साइकिल", "cycle", "f"), "person": ("व्यक्ति", "vyakti", "m"),
+    "door handle": ("दरवाज़े का हैंडल", "darwaze ka handle", "m"), "obstacle": ("बाधा", "rukawat", "f"),
+}
+# oblique Hindi forms (before का / के पास): दरवाज़ा -> दरवाज़े
+OBLIQUE_HI = {"दरवाज़ा": "दरवाज़े", "चश्मा": "चश्मे", "पौधा": "पौधे", "सोफ़ा": "सोफ़े", "कुत्ता": "कुत्ते"}
+OBLIQUE_HINGLISH = {"darwaza": "darwaze", "chashma": "chashme", "paudha": "paudhe", "kutta": "kutte"}
+ROOMS = {"kitchen": ("रसोई", "kitchen"), "bedroom": ("बेडरूम", "bedroom"),
+         "living room": ("लिविंग रूम", "living room"), "bathroom": ("बाथरूम", "bathroom"),
+         "hall": ("हॉल", "hall"), "dining room": ("डाइनिंग रूम", "dining room"), "your room": ("आपका कमरा", "aapka kamra")}
+
+DIRS = {
+    "in front of you": ("आपके सामने", "aapke saamne"),
+    "on your left": ("आपकी बाईं ओर", "aapki baayin taraf"),
+    "on your right": ("आपकी दाईं ओर", "aapki daayin taraf"),
+    "behind you": ("आपके पीछे", "aapke peeche"),
+    "ahead": ("आगे", "aage"),
+    "ahead on your left": ("आगे, आपकी बाईं ओर", "aage, aapki baayin taraf"),
+    "ahead on your right": ("आगे, आपकी दाईं ओर", "aage, aapki daayin taraf"),
+    "to your left": ("आपकी बाईं ओर", "aapki baayin taraf"),
+    "to your right": ("आपकी दाईं ओर", "aapki daayin taraf"),
+}
+_DIR_RE = "|".join(sorted((re.escape(d) for d in DIRS), key=len, reverse=True))
+
+# Hinglish never writes "door" for दूर (far): an English voice would say the word
+# "door", which is dangerous next to real door warnings. It uses "doori par".
+
+# Whole sentences (lower case, no final full stop) -> (Hindi, Hinglish)
+FIXED = {
+    # safety (spec, section 5)
+    "obstacle ahead": ("आगे बाधा है", "Aage rukawat hai"),
+    "person detected": ("सामने एक व्यक्ति है", "Saamne ek vyakti hai"),
+    "stop": ("रुकिए", "Rukiye"),
+    "something is right in front of you": ("ठीक आपके सामने कुछ है", "Theek aapke saamne kuch hai"),
+    # emergency (sos/trigger.py)
+    "emergency alert triggered": ("आपातकालीन अलर्ट चालू हो गया है", "Emergency alert chalu ho gaya hai"),
+    "sending an alert to your guardian now": ("आपके अभिभावक को अभी अलर्ट भेजा जा रहा है",
+                                              "Aapke guardian ko abhi alert bheja ja raha hai"),
+    "your emergency alert is already active, and your guardian has been told": (
+        "आपका आपातकालीन अलर्ट पहले से चालू है, और आपके अभिभावक को बता दिया गया है",
+        "Aapka emergency alert pehle se chalu hai, aur aapke guardian ko bata diya gaya hai"),
+    "your emergency alert is already active": ("आपका आपातकालीन अलर्ट पहले से चालू है",
+                                               "Aapka emergency alert pehle se chalu hai"),
+    "i'm trying to reach your guardian again": ("मैं आपके अभिभावक से फिर से संपर्क करने की कोशिश कर रही हूँ",
+                                                "Main aapke guardian se phir se contact karne ki koshish kar rahi hoon"),
+    "emergency alert triggered, but no guardian contact is set up yet, so i could not send a message": (
+        "आपातकालीन अलर्ट चालू हो गया है, लेकिन अभिभावक का संपर्क अभी सेट नहीं है, इसलिए मैं संदेश नहीं भेज पाई",
+        "Emergency alert chalu ho gaya hai, lekin guardian ka contact abhi set nahin hai, isliye main message nahin bhej paayi"),
+    "the alert is showing on the dashboard": ("अलर्ट डैशबोर्ड पर दिख रहा है", "Alert dashboard par dikh raha hai"),
+    "if you can, call someone for help": ("हो सके तो किसी को मदद के लिए फ़ोन कीजिए",
+                                          "Ho sake to kisi ko madad ke liye phone kijiye"),
+    "emergency alert triggered, but i could not send it": ("आपातकालीन अलर्ट चालू हो गया है, लेकिन मैं उसे भेज नहीं पाई",
+                                                           "Emergency alert chalu ho gaya hai, lekin main use bhej nahin paayi"),
+    "your guardian has been alerted": ("आपके अभिभावक को सूचना दे दी गई है", "Aapke guardian ko alert kar diya gaya hai"),
+    "i could not send the emergency message": ("मैं आपातकालीन संदेश नहीं भेज पाई", "Main emergency message nahin bhej paayi"),
+    "check the internet connection": ("इंटरनेट कनेक्शन जाँचिए", "Internet connection check kijiye"),
+    # listening
+    "i didn't hear anything": ("मुझे कुछ सुनाई नहीं दिया", "Mujhe kuch sunaai nahin diya"),
+    "i didn't hear a question": ("मुझे कोई सवाल सुनाई नहीं दिया", "Mujhe koi sawaal sunaai nahin diya"),
+    "press space and speak after the beep": ("स्पेस दबाइए और बीप के बाद बोलिए", "Space dabaiye aur beep ke baad boliye"),
+    "sorry, i had trouble hearing that": ("माफ़ कीजिए, मैं ठीक से सुन नहीं पाई", "Maaf kijiye, main theek se sun nahin paayi"),
+    "sorry, i did not understand": ("माफ़ कीजिए, मैं समझ नहीं पाई", "Maaf kijiye, main samajh nahin paayi"),
+    "please say it again": ("कृपया फिर से बोलिए", "Kripya phir se boliye"),
+    "i heard you, but i did not catch which item or person you asked about": (
+        "मैंने सुना, लेकिन समझ नहीं पाई कि आप किस चीज़ या व्यक्ति के बारे में पूछ रहे हैं",
+        "Maine suna, lekin samajh nahin paayi ki aap kis cheez ya vyakti ke baare mein pooch rahe hain"),
+    "i do not see any familiar objects or people right now": (
+        "मुझे अभी कोई जानी-पहचानी चीज़ या व्यक्ति नहीं दिख रहा", "Mujhe abhi koi jaani-pehchaani cheez ya vyakti nahin dikh raha"),
+    "nothing has changed that i noticed": ("मैंने कोई बदलाव नहीं देखा", "Maine koi badlaav nahin dekha"),
+    "i wasn't looking for anything": ("मैं कुछ नहीं ढूँढ रही थी", "Main kuch nahin dhoondh rahi thi"),
+    "it is probably still there": ("शायद वह अभी भी वहीं है", "Shayad woh abhi bhi wahin hai"),
+    "i can't see them now": ("वे अभी मुझे नहीं दिख रहे", "Woh abhi mujhe nahin dikh rahe"),
+    # preferences
+    "quiet mode": ("शांत मोड", "Quiet mode"),
+    "i will only warn you about obstacles": ("मैं सिर्फ़ रुकावटों के बारे में चेतावनी दूँगी",
+                                             "Main sirf rukawaton ke baare mein warning doongi"),
+    "okay, i will tell you about every change i notice": ("ठीक है, मैं हर बदलाव के बारे में बताऊँगी",
+                                                          "Theek hai, main har badlaav ke baare mein bataungi"),
+    "normal mode": ("सामान्य मोड", "Normal mode"),
+    "i will tell you about your items and people you know": ("मैं आपकी चीज़ों और जान-पहचान के लोगों के बारे में बताऊँगी",
+                                                              "Main aapki cheezon aur jaan-pehchaan ke logon ke baare mein bataungi"),
+    "okay, i will speak slower": ("ठीक है, मैं धीरे बोलूँगी", "Theek hai, main dheere boloongi"),
+    "okay, i will speak faster": ("ठीक है, मैं तेज़ बोलूँगी", "Theek hai, main tez boloongi"),
+    # language switch (language_config.py)
+    "hindi mode on": ("हिंदी मोड चालू", "Hindi mode chalu"),
+    "i will answer in hindi": ("अब मैं हिंदी में जवाब दूँगी", "Ab main Hindi mein jawab doongi"),
+    "hinglish mode on": ("हिंग्लिश मोड चालू", "Hinglish mode chalu"),
+    "i will answer in hinglish": ("अब मैं हिंग्लिश में जवाब दूँगी", "Ab main Hinglish mein jawab doongi"),
+    "the first question may take a little longer": ("पहले सवाल में थोड़ा ज़्यादा समय लग सकता है",
+                                                    "Pehle sawaal mein thoda zyada time lag sakta hai"),
+}
+REASONS = {
+    "but it disappeared while i was watching, so it may have been moved": (
+        "लेकिन वह मेरे देखते-देखते गायब हो गया, शायद उसे हटाया गया है",
+        "lekin woh mere dekhte-dekhte gayab ho gaya, shayad use hataya gaya hai"),
+    "but i have not looked there since, so i am not sure it is still there": (
+        "लेकिन उसके बाद मैंने वहाँ नहीं देखा, इसलिए पक्का नहीं कि वह अभी भी वहीं है",
+        "lekin uske baad maine wahan nahin dekha, isliye pakka nahin ki woh abhi bhi wahin hai"),
+    "but that was before i was restarted, so please check": (
+        "लेकिन वह मेरे दोबारा शुरू होने से पहले की बात है, कृपया जाँच लीजिए",
+        "lekin woh mere restart hone se pehle ki baat hai, kripya check kar lijiye"),
+    "but that was a while ago, so it may have moved": (
+        "लेकिन वह कुछ समय पहले की बात है, शायद वह हट गया हो",
+        "lekin woh kuch samay pehle ki baat hai, shayad woh hat gaya ho"),
+}
+
+
+# ----------------------------------------------------------------------
+# Small translators (each returns None when it does not know a part)
+# ----------------------------------------------------------------------
+def _ix(lang):
+    return 0 if lang == HINDI else 1
+
+
+def _noun(phrase, lang, oblique=False):
+    """'your phone' / 'the bottle' / 'a chair' / 'My Bottle' -> (words, gender) or (None, None)."""
+    p = (phrase or "").strip().lower()
+    poss = False
+    for art in ("your ", "my "):
+        if p.startswith(art):
+            p, poss = p[len(art):], True
+            break
+    else:
+        for art in ("the ", "a ", "an "):
+            if p.startswith(art):
+                p = p[len(art):]
+                break
+    if phrase and phrase.strip().lower().startswith(("a ", "an ")) and p == "person":
+        return ("एक व्यक्ति", "ek vyakti")[_ix(lang)], "m"
+    entry = NOUNS.get(p)
+    if entry is None:
+        return None, None
+    word, gender = entry[_ix(lang)], entry[2]
+    if oblique:
+        word = (OBLIQUE_HI if lang == HINDI else OBLIQUE_HINGLISH).get(word, word)
+    if poss:
+        if lang == HINDI:
+            own = {"m": "आपके" if oblique else "आपका", "f": "आपकी", "mp": "आपके", "fp": "आपकी"}[gender]
+        else:
+            own = {"m": "aapke" if oblique else "aapka", "f": "aapki", "mp": "aapke", "fp": "aapki"}[gender]
+        word = f"{own} {word}"
+    return word, gender
+
+
+def _is(gender, lang):
+    plural = gender in ("mp", "fp")
+    if lang == HINDI:
+        return "हैं" if plural else "है"
+    return "hain" if plural else "hai"
+
+
+def _saw(gender, lang):
+    if lang == HINDI:
+        return {"m": "देखा था", "f": "देखी थी", "mp": "देखे थे", "fp": "देखी थीं"}[gender]
+    return {"m": "dekha tha", "f": "dekhi thi", "mp": "dekhe the", "fp": "dekhi thin"}[gender]
+
+
+def _dir(text, lang):
+    entry = DIRS.get((text or "").strip().lower())
+    return entry[_ix(lang)] if entry else None
+
+
+_TIME_RE = re.compile(r"^(\d+) (second|seconds|minute|minutes|hour|hours|days?) ago$")
+
+
+def _time_ago(text, lang):
+    m = _TIME_RE.match((text or "").strip().lower())
+    if not m:
+        return None
+    n, unit = m.group(1), m.group(2).rstrip("s")
+    hi = {"second": "सेकंड", "minute": "मिनट", "hour": "घंटा" if n == "1" else "घंटे", "day": "दिन"}
+    en = {"second": "second", "minute": "minute", "hour": "ghanta" if n == "1" else "ghante", "day": "din"}
+    return f"{n} {hi[unit]} पहले" if lang == HINDI else f"{n} {en[unit]} pehle"
+
+
+_DIST = [
+    (re.compile(r"^within arm's reach$"), ("हाथ की पहुँच में", "haath ki pahunch mein")),
+    (re.compile(r"^very close$"), ("बहुत पास", "bahut paas")),
+    (re.compile(r"^close ahead$"), ("आगे, बहुत पास", "aage, bahut paas")),
+    (re.compile(r"^far away$"), ("दूर", "kaafi doori par")),
+    (re.compile(r"^distance unclear$"), ("दूरी साफ़ नहीं है", "doori saaf nahin hai")),
+    (re.compile(r"^about (\d+) feet away$"), ("लगभग {0} फ़ुट दूर", "lagbhag {0} feet ki doori par")),
+    (re.compile(r"^about (\d+) to (\d+) feet away$"), ("लगभग {0} से {1} फ़ुट दूर", "lagbhag {0} se {1} feet ki doori par")),
+    (re.compile(r"^closer than about (\d+) feet$"), ("लगभग {0} फ़ुट से कम दूरी पर", "lagbhag {0} feet se kam doori par")),
+]
+
+
+def _distance(text, lang):
+    t = (text or "").strip().lower()
+    for rx, out in _DIST:
+        m = rx.match(t)
+        if m:
+            return out[_ix(lang)].format(*m.groups())
+    return None
+
+
+_REL_RE = re.compile(r"^(next to|to the left of|to the right of) (.+)$")
+
+
+def _relation(text, lang):
+    m = _REL_RE.match((text or "").strip().lower())
+    if not m:
+        return None
+    noun, _ = _noun(m.group(2), lang, oblique=True)
+    if noun is None:
+        return None
+    if lang == HINDI:
+        return {"next to": f"{noun} के पास", "to the left of": f"{noun} की बाईं ओर",
+                "to the right of": f"{noun} की दाईं ओर"}[m.group(1)]
+    return {"next to": f"{noun} ke paas", "to the left of": f"{noun} ke baayin taraf",
+            "to the right of": f"{noun} ke daayin taraf"}[m.group(1)]
+
+
+def _place(text, lang):
+    """'on your left' or 'on your left, next to the laptop'."""
+    parts = [p.strip() for p in (text or "").split(",")]
+    d = _dir(parts[0], lang)
+    if d is None or len(parts) > 2:
+        return None
+    if len(parts) == 2:
+        rel = _relation(parts[1], lang)
+        return None if rel is None else f"{d}, {rel}"
+    return d
+
+
+def _room(text, lang):
+    t = (text or "").strip().lower()
+    t = t[4:] if t.startswith("the ") else t
+    entry = ROOMS.get(t)
+    return entry[_ix(lang)] if entry else None
+
+
+# ----------------------------------------------------------------------
+# Sentence patterns (lower case, final full stop removed)
+# ----------------------------------------------------------------------
+def _careful(m, lang):          # "Careful, a chair on your left, about 3 feet away"
+    noun, g = _noun(m["obj"], lang)
+    d, dist = _dir(m["dir"], lang), _distance(m["dist"], lang)
+    if None in (noun, d, dist):
+        return None
+    return (f"सावधान, {d} {noun} {_is(g, lang)}, {dist}" if lang == HINDI
+            else f"Saavdhaan, {d} {noun} {_is(g, lang)}, {dist}")
+
+
+def _careful_front(m, lang):    # "Careful, a chair right in front of you"
+    noun, g = _noun(m["obj"], lang)
+    if noun is None:
+        return None
+    return (f"सावधान, ठीक आपके सामने {noun} {_is(g, lang)}" if lang == HINDI
+            else f"Saavdhaan, theek aapke saamne {noun} {_is(g, lang)}")
+
+
+def _thing_at(m, lang):         # "Stairs in front of you" / "Chair on your left, very close"
+    noun, g = _noun(m["obj"], lang)
+    d = _dir(m["dir"], lang)
+    if None in (noun, d):
+        return None
+    out = f"{d} {noun} {_is(g, lang)}"
+    if m["close"]:
+        out += ", बहुत पास" if lang == HINDI else ", bahut paas"
+    return out if lang == HINDI else out[0].upper() + out[1:]
+
+
+def _door_detected(m, lang):
+    d = _dir(m["dir"], lang)
+    if d is None:
+        return None
+    return f"{d} दरवाज़ा है" if lang == HINDI else f"{d[0].upper() + d[1:]} darwaza hai"
+
+
+def _door_far(m, lang):
+    d = _dir(m["dir"], lang)
+    if d is None:
+        return None
+    return f"{d} दूर एक दरवाज़ा है" if lang == HINDI else f"{d[0].upper() + d[1:]} kaafi doori par ek darwaza hai"
+
+
+def _door_feet(m, lang):
+    d = _dir(m["dir"], lang)
+    if d is None:
+        return None
+    return (f"{d} लगभग {m['n']} फ़ुट पर दरवाज़ा है" if lang == HINDI
+            else f"{d[0].upper() + d[1:]} lagbhag {m['n']} feet par darwaza hai")
+
+
+def _door_very_close(m, lang):
+    d = _dir(m["dir"], lang)
+    if d is None:
+        return None
+    return (f"{d} दरवाज़ा है, बहुत पास, लगभग {m['n']} फ़ुट से कम दूर" if lang == HINDI
+            else f"{d[0].upper() + d[1:]} darwaza hai, bahut paas, lagbhag {m['n']} feet se kam doori par")
+
+
+def _door_unsure(m, lang):
+    d = _dir(m["dir"], lang)
+    if d is None:
+        return None
+    return (f"{d} दरवाज़ा है, लेकिन मैं उसकी दूरी ठीक से नहीं बता सकती" if lang == HINDI
+            else f"{d[0].upper() + d[1:]} darwaza hai, lekin main uski doori theek se nahin bata sakti")
+
+
+def _door_update(m, lang):      # "The door is approximately 6 feet away, ahead on your left"
+    d = _dir(m["dir"], lang) if m["dir"] else ""
+    if d is None:
+        return None
+    where = f", {d}" if d else ""
+    if m["close"]:
+        return (f"दरवाज़ा बहुत पास है, लगभग {m['n']} फ़ुट से कम दूर{where}" if lang == HINDI
+                else f"Darwaza bahut paas hai, lagbhag {m['n']} feet se kam doori par{where}")
+    return (f"दरवाज़ा लगभग {m['n']} फ़ुट दूर है{where}" if lang == HINDI
+            else f"Darwaza lagbhag {m['n']} feet ki doori par hai{where}")
+
+
+def _can_see(m, lang):          # "I can see your phone on your left"
+    noun, g = _noun(m["obj"], lang)
+    place = _place(m["place"], lang)
+    if None in (noun, place):
+        return None
+    return (f"{noun} {place} {_is(g, lang)}" if lang == HINDI
+            else f"{noun[0].upper() + noun[1:]} {place} {_is(g, lang)}")
+
+
+def _saw_at(m, lang):           # "I saw your phone on your left 3 minutes ago"
+    noun, g = _noun(m["obj"], lang)
+    place, when = _place(m["place"], lang), _time_ago(m["when"], lang)
+    if None in (noun, place, when):
+        return None
+    return (f"मैंने {when} {noun} {place} {_saw(g, lang)}" if lang == HINDI
+            else f"Maine {noun} {when} {place} {_saw(g, lang)}")
+
+
+def _last_saw(m, lang):         # "I last saw your phone on your left 2 hours ago, but ..."
+    noun, g = _noun(m["obj"], lang)
+    place, when = _place(m["place"], lang), _time_ago(m["when"], lang)
+    reason = REASONS.get(m["reason"])
+    if None in (noun, place, when, reason):
+        return None
+    reason = reason[_ix(lang)]
+    return (f"मैंने आख़िरी बार {when} {noun} {place} {_saw(g, lang)}, {reason}" if lang == HINDI
+            else f"Maine aakhri baar {noun} {when} {place} {_saw(g, lang)}, {reason}")
+
+
+def _live(m, lang):             # "I see your phone on your left, about 3 feet away and ..."
+    items = []
+    for part in m["items"].split(" and "):
+        im = re.match(rf"^(?P<obj>.+?) (?P<dir>{_DIR_RE}), (?P<dist>[^,]+)(?:, (?P<rel>.+))?$", part)
+        if not im:
+            return None
+        noun, _ = _noun(im["obj"], lang)
+        d, dist = _dir(im["dir"], lang), _distance(im["dist"], lang)
+        rel = _relation(im["rel"], lang) if im["rel"] else ""
+        if None in (noun, d, dist, rel):
+            return None
+        items.append(f"{d} {noun}, {dist}" + (f", {rel}" if rel else ""))
+    joiner = " और " if lang == HINDI else " aur "
+    head = {("hindi", "now"): "अभी मुझे दिख रहा है: ", ("hindi", ""): "मुझे दिख रहा है: ",
+            ("hinglish", "now"): "Abhi mujhe dikh raha hai: ", ("hinglish", ""): "Mujhe dikh raha hai: "}
+    return head[(lang, "now" if m["now"] else "")] + joiner.join(items)
+
+
+def _no_record(m, lang):        # "I have no record of My Bottle in my memory database"
+    noun, _ = _noun(m["obj"], lang, oblique=True)
+    if noun is None:
+        return None
+    return (f"मेरी याददाश्त में {noun} का कोई रिकॉर्ड नहीं है" if lang == HINDI
+            else f"Meri memory mein {noun} ka koi record nahin hai")
+
+
+def _turn(m, lang):             # "To face it, turn about 90 degrees to your right"
+    if m["around"]:
+        return ("उसकी ओर मुड़ने के लिए, पीछे मुड़िए" if lang == HINDI
+                else "Uski taraf mudne ke liye, peeche mudiye")
+    side = {"right": ("दाईं", "daayin"), "left": ("बाईं", "baayin")}[m["side"]][_ix(lang)]
+    return (f"उसकी ओर मुड़ने के लिए, लगभग {m['n']} डिग्री {side} ओर मुड़िए" if lang == HINDI
+            else f"Uski taraf mudne ke liye, lagbhag {m['n']} degree {side} taraf mudiye")
+
+
+def _now_in_room(m, lang):      # "You are currently in the kitchen"
+    room = _room(m["room"], lang)
+    if room is None:
+        return None
+    return f"आप अभी {room} में हैं" if lang == HINDI else f"Aap abhi {room} mein hain"
+
+
+PATTERNS = [
+    (re.compile(rf"^careful, (?P<obj>.+?) (?P<dir>{_DIR_RE}), (?P<dist>.+)$"), _careful),
+    (re.compile(r"^careful, (?P<obj>.+?) right in front of you$"), _careful_front),
+    (re.compile(r"^door detected very close (?P<dir>.+?), less than about (?P<n>\d+) feet away$"), _door_very_close),
+    (re.compile(r"^door detected far (?P<dir>.+)$"), _door_far),
+    (re.compile(r"^door detected approximately (?P<n>\d+) feet (?P<dir>.+)$"), _door_feet),
+    (re.compile(r"^door detected (?P<dir>.+?), but i cannot estimate its distance reliably$"), _door_unsure),
+    (re.compile(r"^door detected (?P<dir>.+)$"), _door_detected),
+    (re.compile(r"^the door is (?P<close>very close, less than )?(?:about|approximately) (?P<n>\d+) feet away"
+                r"(?:, (?P<dir>.+))?$"), _door_update),
+    (re.compile(rf"^(?P<obj>[a-z ]+?) (?P<dir>{_DIR_RE})(?P<close>, very close)?$"), _thing_at),
+    (re.compile(r"^i can see (?P<obj>.+?) (?P<place>(?:" + _DIR_RE + r")(?:, .+)?)$"), _can_see),
+    (re.compile(r"^i saw (?P<obj>.+?) (?P<place>(?:" + _DIR_RE + r")(?:, [^,]+)?) (?P<when>\d+ \w+ ago)$"), _saw_at),
+    (re.compile(r"^i last saw (?P<obj>.+?) (?P<place>(?:" + _DIR_RE + r")(?:, [^,]+)?) (?P<when>\d+ \w+ ago), "
+                r"(?P<reason>but .+)$"), _last_saw),
+    (re.compile(r"^(?P<now>right now, |currently, )?i see (?P<items>.+)$"), _live),
+    (re.compile(r"^i have no record of (?P<obj>.+) in my memory database$"), _no_record),
+    (re.compile(r"^to face it, (?:(?P<around>turn around)|turn about (?P<n>\d+) degrees to your (?P<side>left|right))$"),
+     _turn),
+    (re.compile(r"^you are currently in (?P<room>.+)$"), _now_in_room),
+]
+_ROOM_PREFIX = re.compile(r"^(?P<here>here )?in (?P<room>the [a-z ]+?|your room), (?P<rest>.+)$")
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+
+
+def translate_sentence(sentence, lang):
+    """One English sentence -> Hindi/Hinglish, or None when any part is unknown."""
+    s = sentence.strip().rstrip(".!").strip()
+    key = s.lower()
+    if key in FIXED:
+        return FIXED[key][_ix(lang)]
+    rm = _ROOM_PREFIX.match(key)
+    if rm:
+        room, rest = _room(rm["room"], lang), translate_sentence(rm["rest"], lang)
+        if room is None or rest is None:
+            return None
+        if lang == HINDI:
+            return f"{'यहाँ ' if rm['here'] else ''}{room} में, {rest}"
+        return f"{'Yahan ' if rm['here'] else ''}{room} mein, {rest[0].lower() + rest[1:]}"
+    for rx, build in PATTERNS:
+        m = rx.match(key)
+        if m:
+            out = build(m, lang)
+            if out is not None:
+                return out
+    # "Emergency alert triggered. Sending ..." style: comma-separated FIXED parts
+    if ", " in key:
+        parts = [FIXED.get(p.strip()) for p in key.split(", ")]
+        if all(parts):
+            return ", ".join(p[_ix(lang)] for p in parts)
+    return None
+
+
+def translate(text, lang):
+    """Whole message -> Hindi/Hinglish text, or None (then English is spoken).
+
+    Every sentence must translate; a half-Hindi, half-English warning would be
+    harder to follow than plain English."""
+    if lang not in (HINDI, HINGLISH) or not text or not text.strip():
+        return None
+    sentences = [s for s in _SENTENCE_SPLIT.split(text.strip()) if s.strip()]
+    out = []
+    for s in sentences:
+        t = translate_sentence(s, lang)
+        if t is None:
+            return None
+        out.append(t)
+    end = "।" if lang == HINDI else "."
+    return " ".join(t.rstrip("।.") + end for t in out)
+
+
+# ----------------------------------------------------------------------
+# The `say` command
+# ----------------------------------------------------------------------
+def english_command(text, rate):
+    """Exactly the command SENSE has always used."""
+    return ["say", "-r", str(rate), text]
+
+
+def say_command(text, rate, lang, voices=None):
+    """(argv, spoken_text, used_language). Never raises: on any problem the
+    English command is returned, so speech (and every safety warning) goes on."""
+    try:
+        if lang not in (HINDI, HINGLISH):
+            return english_command(text, rate), text, ENGLISH
+        voices = voices or catalog
+        if lang == HINDI:
+            voice = voices.find(HINDI_VOICE)
+            if voice is None:       # Lekha missing (or list not read yet): English
+                return english_command(text, rate), text, ENGLISH
+            spoken = translate(text, HINDI)
+            if spoken is None:
+                return english_command(text, rate), text, ENGLISH
+            return ["say", "-v", voice, "-r", str(rate), spoken], spoken, HINDI
+        spoken = translate(text, HINGLISH)
+        if spoken is None:
+            return english_command(text, rate), text, ENGLISH
+        voice = next((v for v in (voices.find(n) for n in HINGLISH_VOICES) if v), None)
+        argv = ["say"] + (["-v", voice] if voice else []) + ["-r", str(rate), spoken]
+        return argv, spoken, HINGLISH
+    except Exception:   # noqa: BLE001
+        return english_command(text, rate), text, ENGLISH
