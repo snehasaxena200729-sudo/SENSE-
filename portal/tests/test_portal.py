@@ -1,0 +1,260 @@
+"""Dashboard server: sign-in on every route, CSRF, lockout, no file leaks,
+and the guardian workflows through the real HTTP API.
+
+    python -m unittest discover -s portal/tests -t .
+"""
+
+import http.client
+import json
+import os
+import shutil
+import sqlite3
+import tempfile
+import threading
+import unittest
+
+import numpy as np
+
+from guardian import store as gstore
+from guardian.unknown_tracker import UnknownPersonTracker
+from people import UNKNOWN
+from portal import auth, server
+
+PASSWORD = "correct horse battery"
+
+
+class Client:
+    def __init__(self, port):
+        self.port, self.cookie, self.csrf = port, None, None
+
+    def req(self, method, path, body=None, headers=None, raw=False):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        hdr = dict(headers or {})
+        if self.cookie:
+            hdr["Cookie"] = self.cookie
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            hdr.setdefault("Content-Type", "application/json")
+        if method == "POST" and self.csrf and "X-CSRF-Token" not in hdr:
+            hdr["X-CSRF-Token"] = self.csrf
+        c.request(method, path, body=data, headers=hdr)
+        r = c.getresponse()
+        payload = r.read()
+        set_cookie = r.getheader("Set-Cookie")
+        if set_cookie:
+            self.cookie = set_cookie.split(";")[0]
+        out = (r.status, payload if raw else (json.loads(payload) if payload and
+               (r.getheader("Content-Type") or "").startswith("application/json") else payload), r)
+        c.close()
+        return out
+
+    def login(self, user="guardian", pw=PASSWORD):
+        st, data, _ = self.req("POST", "/api/login", {"username": user, "password": pw})
+        if st == 200:
+            self.csrf = data["csrf"]
+        return st, data
+
+
+class PortalBase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.db = os.path.join(cls.tmp, "home.db")
+        cls.private = os.path.join(cls.tmp, "private")
+        conn = sqlite3.connect(cls.db)
+        conn.execute("CREATE TABLE face_profiles (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, embedding BLOB, created_at REAL)")
+        conn.execute("CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, name TEXT, event TEXT, zone TEXT, "
+                     "world_angle REAL, session_id TEXT, dist_feet REAL, detail TEXT)")
+        conn.execute("CREATE TABLE environmental_memory (object_name TEXT PRIMARY KEY, last_zone TEXT, last_x INTEGER, "
+                     "last_y INTEGER, last_seen REAL, status TEXT, world_angle REAL, session_id TEXT, dist_feet REAL)")
+        conn.execute("INSERT INTO environmental_memory VALUES ('my keys', 'on your left', 1, 2, 100, 'VISIBLE', 10, 's', 3)")
+        conn.commit()
+        auth.migrate(conn)
+        auth.set_password(conn, "guardian", PASSWORD)
+        conn.close()
+        cls.spawned = []
+        cls.httpd, _ = server.make_server("127.0.0.1", 0, db_file=cls.db, private_base=cls.private,
+                                          spawn=lambda db, aid, base=None: cls.spawned.append(aid))
+        cls.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def client(self):
+        return Client(self.port)
+
+
+class AuthTests(PortalBase):
+    PROTECTED_GET = ["/api/data", "/api/overview", "/api/live", "/api/people", "/api/memory", "/api/sos/alerts",
+                     "/api/sos/config", "/api/settings", "/api/unknown/history", "/api/unknown/1/photo",
+                     "/api/people/photo?name=x", "/api/sos/alerts/1/snapshot", "/api/live/frame", "/snapshots/a.jpg"]
+    PROTECTED_POST = ["/api/sos/trigger", "/api/sos/dismiss", "/api/settings/speed", "/api/ping", "/api/review/name",
+                      "/api/unknown/1/identify", "/api/people/delete", "/api/sos/config", "/api/account/password"]
+
+    def test_everything_needs_sign_in(self):
+        c = self.client()
+        for p in self.PROTECTED_GET:
+            self.assertEqual(c.req("GET", p)[0], 401, p)
+        for p in self.PROTECTED_POST:
+            self.assertEqual(c.req("POST", p, {})[0], 401, p)
+
+    def test_app_shell_and_static_are_public_but_nothing_else(self):
+        c = self.client()
+        st, body, r = c.req("GET", "/", raw=True)
+        self.assertEqual(st, 200)
+        self.assertIn(b"SENSE Guardian", body)
+        self.assertIn("default-src 'self'", r.getheader("Content-Security-Policy"))
+        self.assertEqual(r.getheader("X-Frame-Options"), "DENY")
+        self.assertIsNone(r.getheader("Access-Control-Allow-Origin"))
+        self.assertEqual(c.req("GET", "/static/js/app.js")[0], 200)
+        for p in ("/sense_memory.db", "/../sense_memory.db", "/static/../server.py", "/static/%2e%2e/server.py",
+                  "/portal/server.py", "/memory_db.py", "/private_data/sos_config.json", "/snapshots/../../x"):
+            self.assertIn(c.req("GET", p)[0], (401, 404), p)
+
+    def test_login_logout_and_session_cookie_flags(self):
+        c = self.client()
+        st, body, r = c.req("POST", "/api/login", {"username": "guardian", "password": PASSWORD})
+        self.assertEqual(st, 200)
+        ck = r.getheader("Set-Cookie")
+        for flag in ("HttpOnly", "SameSite=Strict", "Path=/"):
+            self.assertIn(flag, ck)
+        c.csrf = body["csrf"]
+        self.assertEqual(c.req("GET", "/api/overview")[0], 200)
+        self.assertEqual(c.req("POST", "/api/logout", {})[0], 200)
+        c.cookie = ck.split(";")[0]            # replaying the old cookie must fail
+        self.assertEqual(c.req("GET", "/api/overview")[0], 401)
+
+    def test_wrong_password_is_generic_and_locks_out(self):
+        server_limiter = self.httpd.RequestHandlerClass.limiter
+        server_limiter.fails.clear()
+        c = self.client()
+        st, data = c.login("nobody", "whatever-password")
+        self.assertEqual((st, data["error"]), (401, "Wrong username or password."))
+        st2, data2 = c.login("guardian", "wrong-password-1")
+        self.assertEqual(data2["error"], data["error"])
+        for _ in range(4):
+            c.login("guardian", "wrong-password-1")
+        st, data = c.login("guardian", PASSWORD)             # even the right password is refused now
+        self.assertEqual(st, 429)
+        server_limiter.fails.clear()
+
+    def test_csrf_and_origin_required(self):
+        c = self.client()
+        c.login()
+        good = c.csrf
+        c.csrf = None
+        self.assertEqual(c.req("POST", "/api/settings/speed", {"mode": "fast"}, headers={"X-CSRF-Token": "nope"})[0], 403)
+        self.assertEqual(c.req("POST", "/api/settings/speed", {"mode": "fast"},
+                               headers={"X-CSRF-Token": good, "Origin": "http://evil.example"})[0], 403)
+        self.assertEqual(c.req("POST", "/api/settings/speed", {"mode": "fast"}, headers={"X-CSRF-Token": good})[0], 200)
+
+    def test_setup_only_when_no_account(self):
+        c = self.client()
+        st, data, _ = c.req("POST", "/api/setup", {"username": "intruder", "password": "x" * 12})
+        self.assertEqual(st, 403)
+        st, s, _ = c.req("GET", "/api/session")
+        self.assertFalse(s["setup_required"])
+
+    def test_password_hashing(self):
+        h = auth.hash_password("a long password")
+        self.assertTrue(h.startswith("scrypt$"))
+        self.assertNotIn("a long password", h)
+        self.assertTrue(auth.verify_password("a long password", h))
+        self.assertFalse(auth.verify_password("a long passworD", h))
+        conn = sqlite3.connect(self.db)
+        stored = conn.execute("SELECT password_hash FROM guardian_accounts").fetchone()[0]
+        tokens = [r[0] for r in conn.execute("SELECT token_hash FROM portal_sessions")]
+        conn.close()
+        self.assertNotIn(PASSWORD, stored)
+        self.assertTrue(all(len(t) == 64 for t in tokens))      # only SHA-256 of session tokens
+
+    def test_weak_passwords_rejected(self):
+        for pw in ("short", "guardian12", "aaaaaaaaaaaa"):
+            with self.assertRaises(auth.AuthError):
+                auth.check_new_password(pw, "guardian12")
+
+
+class WorkflowTests(PortalBase):
+    def setUp(self):
+        self.c = self.client()
+        self.assertEqual(self.c.login()[0], 200)
+
+    def test_legacy_endpoints_still_work(self):
+        st, d, _ = self.c.req("GET", "/api/data")
+        self.assertEqual(st, 200)
+        for k in ("inventory", "people", "custom_objects", "events", "rooms", "current_room", "pending_reviews",
+                  "settings", "server_time"):
+            self.assertIn(k, d)
+        self.assertEqual(d["inventory"][0]["name"], "My Keys")
+        self.assertEqual(self.c.req("POST", "/api/settings/speed", {"mode": "slow"})[1]["speech_mode"], "slow")
+        self.assertEqual(self.c.req("POST", "/api/settings/speed", {"mode": "warp"})[0], 400)
+        st, d, _ = self.c.req("POST", "/api/review/name", {"type": "object", "name": "my mug", "category": "cup"})
+        self.assertEqual(st, 200)
+        st, d, _ = self.c.req("POST", "/api/review/name", {"type": "person", "name": "Papa"})
+        self.assertEqual(st, 409)                         # people are named through Unknown People now
+
+    def test_unknown_person_to_registered_through_the_api(self):
+        conn = sqlite3.connect(self.db)
+        rng = np.random.default_rng(3)
+        base = rng.normal(size=128).astype(np.float32)
+        tr = UnknownPersonTracker(conn, "s", private_base=self.private)
+        frame = np.full((480, 640, 3), 90, np.uint8)
+        for i in range(6):
+            tr.observe(1, UNKNOWN, base + rng.normal(scale=0.1, size=128).astype(np.float32), 40, frame,
+                       (200, 60, 360, 460), 1000 + i, room="Hall")
+        uid = conn.execute("SELECT id FROM unknown_people ORDER BY id DESC").fetchone()[0]
+        conn.close()
+        st, d, _ = self.c.req("GET", "/api/people")
+        u = next(x for x in d["unknown"] if x["id"] == uid)
+        self.assertNotIn("photo_file", u)                  # file names never reach the browser
+        st, img, r = self.c.req("GET", f"/api/unknown/{uid}/photo", raw=True)
+        self.assertEqual((st, r.getheader("Content-Type")), (200, "image/jpeg"))
+        self.assertIn("no-store", r.getheader("Cache-Control"))
+        st, p, _ = self.c.req("POST", f"/api/unknown/{uid}/preview", {"name": "asha", "relationship": "Neighbour"})
+        self.assertEqual((st, p["name"]), (200, "Asha"))
+        st, e, _ = self.c.req("POST", f"/api/unknown/{uid}/identify", {"name": "Asha", "relationship": "Neighbour"})
+        self.assertEqual(st, 409)                          # confirmation required
+        st, r2, _ = self.c.req("POST", f"/api/unknown/{uid}/identify",
+                               {"name": "Asha", "relationship": "Neighbour", "confirm": True})
+        self.assertEqual((st, r2["name"]), (200, "Asha"))
+        reg = {x["name"]: x for x in self.c.req("GET", "/api/people")[1]["registered"]}
+        self.assertEqual(reg["Asha"]["relationship"], "Neighbour")
+        conn = sqlite3.connect(self.db)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM face_profiles WHERE name='Asha'").fetchone()[0], 5)
+        self.assertIsNotNone(gstore.get_setting(conn, gstore.PROFILES_VERSION_KEY))
+        conn.close()
+        self.assertEqual(self.c.req("POST", "/api/people/delete", {"name": "Asha"})[0], 409)   # needs confirm
+        self.assertEqual(self.c.req("POST", "/api/people/delete", {"name": "Asha", "confirm": True})[0], 200)
+
+    def test_sos_from_dashboard(self):
+        type(self).spawned.clear()
+        st, d, _ = self.c.req("POST", "/api/sos/trigger", {"detail": "test"})
+        self.assertEqual(st, 200)
+        self.assertTrue(d["sos_active"])
+        self.assertFalse(d["guardian_contact_ready"])      # nothing configured in this test
+        st, a, _ = self.c.req("GET", "/api/sos/alerts")
+        self.assertEqual(a["alerts"][0]["delivery_status"], "NOT_CONFIGURED")
+        st, cfg, _ = self.c.req("POST", "/api/sos/config", {"telegram_bot_token": "1:SECRET", "telegram_chat_id": "42"})
+        self.assertEqual(st, 200)
+        self.assertNotIn("SECRET", json.dumps(cfg))
+        self.assertEqual(self.c.req("POST", "/api/sos/config", {"telegram_chat_id": "abc"})[0], 400)
+        aid = a["alerts"][0]["id"]
+        self.assertEqual(self.c.req("POST", "/api/sos/retry", {"alert_id": aid})[0], 200)
+        self.assertEqual(type(self).spawned, [aid])
+        self.assertEqual(self.c.req("POST", "/api/sos/dismiss", {})[1]["sos_active"], False)
+        self.c.req("POST", "/api/sos/config", {"telegram_bot_token": "", "telegram_chat_id": ""})
+
+    def test_body_limits(self):
+        st, d, _ = self.c.req("POST", "/api/settings/speed", {"mode": "fast"}, headers={"Content-Type": "text/plain"})
+        self.assertEqual(st, 415)
+        big = {"x": "a" * 70000}
+        self.assertEqual(self.c.req("POST", "/api/settings/speed", big)[0], 413)
+
+
+if __name__ == "__main__":
+    unittest.main()
