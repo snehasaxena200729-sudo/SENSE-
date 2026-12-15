@@ -176,6 +176,11 @@ class AmbiguityAndModes(unittest.TestCase):
                 self.assertNotEqual(norm(text).status, mc.MODE)
 
     def test_junk(self):
+        self.assertTrue(mc.is_junk("यह " + "पर " * 70))          # Mac test, 15 Dec
+        self.assertTrue(mc.is_junk("the the the the the"))
+        self.assertFalse(mc.is_junk("help help help help"))        # an emergency is never junk
+        self.assertFalse(mc.is_junk("बचाओ बचाओ बचाओ बचाओ"))
+        self.assertFalse(mc.is_junk("no no no"))
         self.assertTrue(mc.is_junk("धन्यवाद।"))
         self.assertTrue(mc.is_junk("Shukriya"))
         self.assertFalse(mc.is_junk("मेरा फोन कहाँ है"))
