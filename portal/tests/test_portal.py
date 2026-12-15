@@ -94,7 +94,8 @@ class AuthTests(PortalBase):
                      "/api/sos/config", "/api/settings", "/api/unknown/history", "/api/unknown/1/photo",
                      "/api/people/photo?name=x", "/api/sos/alerts/1/snapshot", "/api/live/frame", "/snapshots/a.jpg"]
     PROTECTED_POST = ["/api/sos/trigger", "/api/sos/dismiss", "/api/settings/speed", "/api/ping", "/api/review/name",
-                      "/api/unknown/1/identify", "/api/people/delete", "/api/sos/config", "/api/account/password"]
+                      "/api/unknown/1/identify", "/api/people/delete", "/api/sos/config", "/api/account/password",
+                      "/api/settings/language"]
 
     def test_everything_needs_sign_in(self):
         c = self.client()
@@ -193,6 +194,15 @@ class WorkflowTests(PortalBase):
         self.assertEqual(d["inventory"][0]["name"], "My Keys")
         self.assertEqual(self.c.req("POST", "/api/settings/speed", {"mode": "slow"})[1]["speech_mode"], "slow")
         self.assertEqual(self.c.req("POST", "/api/settings/speed", {"mode": "warp"})[0], 400)
+
+    def test_voice_language_setting(self):
+        self.assertEqual(self.c.req("GET", "/api/settings")[1]["voice_language"], "english")
+        st, d, _ = self.c.req("POST", "/api/settings/language", {"language": "Hindi"})
+        self.assertEqual((st, d["voice_language"]), (200, "hindi"))
+        self.assertEqual(self.c.req("GET", "/api/settings")[1]["voice_language"], "hindi")
+        self.assertEqual(self.c.req("POST", "/api/settings/language", {"language": "french"})[0], 400)
+        self.assertEqual(self.c.req("POST", "/api/settings/language", {"language": "english"})[1]["voice_language"],
+                         "english")
         st, d, _ = self.c.req("POST", "/api/review/name", {"type": "object", "name": "my mug", "category": "cup"})
         self.assertEqual(st, 200)
         st, d, _ = self.c.req("POST", "/api/review/name", {"type": "person", "name": "Papa"})

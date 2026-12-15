@@ -1,0 +1,190 @@
+"""
+language_config.py - Which language SENSE speaks and listens in
+
+One setting in the existing SQLite settings table:
+
+    voice_language = english | hindi | hinglish     (default: english)
+
+It can be changed three ways, and all three write the same key:
+  * by voice:      "hindi mode", "hinglish mode", "english mode", "हिंदी मोड"
+  * on the dashboard: Settings -> Speech -> Language
+  * by command line: python -m language_config set hindi
+
+SENSE reads the key each time it speaks, the same way it already reads the
+dashboard's speech speed, so a dashboard change is used from the next sentence.
+Nothing switches language on its own: Hindi answers only after the user (or
+guardian) chooses Hindi, so replies never change language unpredictably.
+
+Listening (Whisper)
+  english          -> exactly as before: model "tiny", language auto-detected.
+  hindi, hinglish  -> a multilingual model told to expect Hindi ("small" by
+                      default; set whisper_model_hindi to tiny/base/small/medium/turbo).
+Only one Whisper model is kept in memory: see release_other_models().
+"""
+
+import os
+import sys
+
+SETTING_KEY = "voice_language"
+MODEL_KEY = "whisper_model_hindi"
+ENGLISH, HINDI, HINGLISH = "english", "hindi", "hinglish"
+LANGUAGES = (ENGLISH, HINDI, HINGLISH)
+DEFAULT = ENGLISH
+
+ENGLISH_MODEL = "tiny"           # unchanged from before this feature
+DEFAULT_HINDI_MODEL = os.environ.get("SENSE_WHISPER_MODEL_HINDI", "small")
+ALLOWED_MODELS = ("tiny", "base", "small", "medium", "turbo")
+WHISPER_LANGUAGE = "hindi"       # Whisper writes Devanagari; the normaliser reads both scripts
+
+_ALIASES = {"en": ENGLISH, "eng": ENGLISH, "english": ENGLISH, "angrezi": ENGLISH,
+            "hi": HINDI, "hindi": HINDI, "हिंदी": HINDI, "हिन्दी": HINDI,
+            "hinglish": HINGLISH, "roman": HINGLISH}
+
+
+def normalise_choice(value):
+    """'Hindi' / 'hi' / ' english ' -> a LANGUAGES value, or None if unknown."""
+    return _ALIASES.get(str(value or "").strip().lower())
+
+
+def current(get_setting):
+    """The chosen language. Any error or unknown value means English."""
+    try:
+        return normalise_choice(get_setting(SETTING_KEY, DEFAULT)) or DEFAULT
+    except Exception:   # noqa: BLE001
+        return DEFAULT
+
+
+def choose(set_setting, value):
+    lang = normalise_choice(value)
+    if lang is None:
+        raise ValueError(f"unknown language: {value!r} (use one of {', '.join(LANGUAGES)})")
+    set_setting(SETTING_KEY, lang)
+    return lang
+
+
+def whisper_options(lang, get_setting=None):
+    """Arguments for recognizer.recognize_whisper(). English is unchanged."""
+    if lang not in (HINDI, HINGLISH):
+        return {"model": ENGLISH_MODEL}
+    model = DEFAULT_HINDI_MODEL
+    if get_setting is not None:
+        try:
+            model = str(get_setting(MODEL_KEY, model) or model).strip().lower()
+        except Exception:   # noqa: BLE001
+            pass
+    if model not in ALLOWED_MODELS:
+        model = DEFAULT_HINDI_MODEL if DEFAULT_HINDI_MODEL in ALLOWED_MODELS else "small"
+    return {"model": model, "language": WHISPER_LANGUAGE}
+
+
+def release_other_models(recognizer, keep):
+    """Never hold two Whisper models in memory.
+
+    SpeechRecognition <= 3.10 caches every model it loads in
+    recognizer.whisper_model (a dict). Switching tiny -> small would keep both
+    (~1 GB). Drop the others before loading `keep`. Newer SpeechRecognition
+    versions load the model per call and keep none, so there is nothing to do.
+    Returns the names released."""
+    cache = getattr(recognizer, "whisper_model", None)
+    if not isinstance(cache, dict):
+        return []
+    gone = [name for name in list(cache) if name != keep]
+    for name in gone:
+        del cache[name]
+    if gone:
+        import gc
+        gc.collect()
+    return gone
+
+
+class WhisperCache:
+    """Keeps ONE Whisper model loaded for Hindi questions.
+
+    SpeechRecognition 3.11+ (3.18 on the SENSE Mac) loads the model from disk on
+    every recognize_whisper() call: ~0.5 s for tiny, ~2 s for small, per question.
+    For Hindi the model is loaded once here and reused; the English path keeps
+    using recognize_whisper() exactly as before, and clear() drops this model
+    first so two models are never in memory together. Used only on the listener
+    thread (one question at a time), so it needs no lock."""
+
+    def __init__(self, loader=None):
+        self._loader = loader
+        self.name = None
+        self.model = None
+
+    def clear(self):
+        if self.model is not None:
+            self.name = self.model = None
+            import gc
+            gc.collect()
+
+    def get(self, name):
+        if self.name != name:
+            self.clear()
+            loader = self._loader
+            if loader is None:
+                import whisper
+                loader = whisper.load_model
+            self.model = loader(name)
+            self.name = name
+        return self.model
+
+    def transcribe(self, audio_data, name, language, prompt=""):
+        """audio_data: a speech_recognition.AudioData. Same audio handling as
+        recognize_whisper (16 kHz mono float32)."""
+        samples = to_16k_float(audio_data.get_raw_data(), audio_data.sample_rate, audio_data.sample_width)
+        result = self.get(name).transcribe(samples, language=language, initial_prompt=prompt or None,
+                                           **TRANSCRIBE_OPTIONS)
+        return result["text"].strip()
+
+
+# temperature 0 and no carried-over context: one decoding pass, so noise cannot
+# send Whisper into its slow "retry at higher temperature" loop (seen on the Mac:
+# 28 s for 6 s of audio) or make it repeat itself.
+TRANSCRIBE_OPTIONS = {"fp16": False, "temperature": 0.0, "condition_on_previous_text": False}
+
+
+def to_16k_float(raw, rate, width):
+    """Microphone bytes (any rate, 8/16/32-bit mono) -> 16 kHz float32 for Whisper.
+
+    Done with numpy instead of the audioop module: audioop was removed from
+    Python 3.13+, and its replacement package is the only untested link in the
+    chain on the SENSE Mac (Python 3.15)."""
+    import numpy as np
+    dtype = {1: np.uint8, 2: np.int16, 4: np.int32}[width]
+    x = np.frombuffer(raw[:len(raw) - len(raw) % width], dtype).astype(np.float32)
+    if width == 1:
+        x = (x - 128.0) / 128.0
+    else:
+        x /= float(2 ** (8 * width - 1))
+    if rate != 16000 and len(x):
+        n = int(round(len(x) * 16000 / rate))
+        x = np.interp(np.arange(n) * (rate / 16000.0), np.arange(len(x)), x).astype(np.float32)
+    return x
+
+
+def switch_reply(lang):
+    """What SENSE says after a mode switch (multilingual_tts speaks it in the new language)."""
+    if lang == HINDI:
+        return "Hindi mode on. I will answer in Hindi. The first question may take a little longer."
+    if lang == HINGLISH:
+        return "Hinglish mode on. I will answer in Hinglish. The first question may take a little longer."
+    return "English mode on. I will answer in English."
+
+
+def _main(argv):
+    import memory_db
+    if len(argv) == 2 and argv[0] == "set":
+        print("voice_language =", choose(memory_db.set_setting, argv[1]))
+        return 0
+    if argv == ["show"] or not argv:
+        lang = current(memory_db.get_setting)
+        print("voice_language =", lang)
+        print("whisper =", whisper_options(lang, memory_db.get_setting))
+        return 0
+    print("usage: python -m language_config [show | set english|hindi|hinglish]")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(_main(sys.argv[1:]))

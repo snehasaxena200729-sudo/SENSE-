@@ -108,6 +108,7 @@ ROUTES = [
     Route("POST", r"/api/sos/test", lambda c, m: api.sos_test(c)),
     Route("POST", r"/api/settings/speed", lambda c, m: api.set_speed(c)),
     Route("POST", r"/api/settings/privacy", lambda c, m: api.set_privacy(c)),
+    Route("POST", r"/api/settings/language", lambda c, m: api.set_language(c)),
     Route("POST", r"/api/account/password", "password"),
     Route("POST", r"/api/ping", lambda c, m: api.ping(c)),
     Route("POST", r"/api/review/name", lambda c, m: api.review_name(c)),

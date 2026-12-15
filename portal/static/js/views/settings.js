@@ -45,15 +45,25 @@ export default function settings(el) {
   function speechCard(s) {
     const seg = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Speech speed' }, ['slow', 'normal', 'fast'].map((m) =>
       h('button', { 'aria-pressed': String(s.speech_mode === m), onclick: () => setSpeed(m) }, title(m))));
+    const langNames = { english: 'English', hindi: 'हिंदी Hindi', hinglish: 'Hinglish' };
+    const lang = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Language' }, (s.voice_languages || ['english', 'hindi', 'hinglish']).map((l) =>
+      h('button', { 'aria-pressed': String((s.voice_language || 'english') === l), onclick: () => setLanguage(l) }, langNames[l] || title(l))));
     return card('volume', 'SENSE voice', 'How SENSE speaks to the user', h('div', { class: 'stack' },
       h('div', { class: 'field' }, h('label', {}, 'Speech speed'), seg,
         h('div', { class: 'help' }, 'Applied the next time SENSE speaks.')),
+      h('div', { class: 'field' }, h('label', {}, 'Language'), lang,
+        h('div', { class: 'help' }, 'The user can also say “Hindi mode” or “English mode”. Hindi needs the macOS voice Lekha; anything SENSE cannot say in Hindi, including any safety warning it has no translation for, is spoken in English.')),
       h('div', { class: 'field' }, h('label', {}, 'Alert level'), h('div', {}, badge(title(s.alert_level), 'violet')),
         h('div', { class: 'help' }, 'The user changes this by voice: “Be quiet”, “Normal mode”, “Talk more”. Safety warnings are always spoken.'))));
   }
 
   async function setSpeed(mode) {
     try { await api.post('/api/settings/speed', { mode }); toast(`Speech speed: ${mode}.`, 'ok'); load(); }
+    catch (e) { toast(e.message, 'error'); }
+  }
+
+  async function setLanguage(language) {
+    try { await api.post('/api/settings/language', { language }); toast(`Language: ${language}.`, 'ok'); load(); }
     catch (e) { toast(e.message, 'error'); }
   }
 

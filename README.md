@@ -65,6 +65,7 @@ cp ~/sense_memory_backup.db sense_memory.db
 | "Forget my bottle" / "Forget Sneha" | Deletes the profile, memory and history (privacy) |
 | "Be quiet" / "Normal mode" / "Talk more" | Changes the alert level (saved between runs) |
 | "Speak slower" / "Speak faster" | Changes the speech rate (saved between runs) |
+| "Hindi mode" / "Hinglish mode" / "English mode" (or "हिंदी मोड") | Changes the answer language (saved between runs; also on the dashboard). Questions work in Hindi and Hinglish too: "मेरा फोन कहाँ है?", "Meri chabi kahan hai?", "Mujhe madad chahiye". See `docs/HINDI_VOICE.md` |
 
 SENSE also speaks **on its own**:
 
@@ -90,6 +91,9 @@ SENSE also speaks **on its own**:
 | `identity.py` | **Stable object identity.** Colour is voted over time and the name is frozen, so one physical object = one memory. Re-identifies objects by appearance and position |
 | `events.py` | **Event state machine:** APPEARED, MOVED, GONE, OUT_OF_VIEW, RETURNED. Debounced, and it tells "gone" apart from "you turned away" |
 | `notifier.py` | **What to say, and when:** priorities, cooldowns, no talking over itself, quiet/normal/verbose |
+| `multilingual_commands.py` | **Hindi / Hinglish questions** → the English command SENSE already understands (one execution path; English passes through unchanged) |
+| `multilingual_tts.py` | **Hindi / Hinglish answers** with the macOS voice Lekha. Anything it cannot translate, and everything when Lekha is missing, is spoken in English |
+| `language_config.py` | The `voice_language` setting (english / hindi / hinglish) and the Whisper model for Hindi |
 | `spatial.py` | **World-anchored directions** (stored angle + heading), turn instructions, nearby-object relations |
 | `answers.py` | **Intents, fuzzy name matching, confidence scoring** (confirmed / likely / uncertain) and wording |
 | `hazards.py` | **Sudden-obstacle warnings:** time-to-contact from optical-flow divergence (any textured object) and box-growth checks for every YOLO class |

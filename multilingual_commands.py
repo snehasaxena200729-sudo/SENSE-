@@ -1,0 +1,355 @@
+"""
+multilingual_commands.py - Hindi and Hinglish voice commands -> SENSE's English commands
+
+SENSE understands spoken questions with the rule-based English matcher in
+answers.py / interactive/ / mapping/. This module sits IN FRONT of that matcher:
+it rewrites a Hindi (Devanagari) or Hinglish (Roman Hindi) transcript into the
+English sentence SENSE already understands, and then the normal English path
+runs. There is no second execution path, so tracking, memory lookup, personal
+items ("my bottle") and SOS all behave exactly as they do for English.
+
+    "मेरा फोन कहाँ है?"        -> "where is my phone"
+    "Meri chabi kahan hai?"    -> "where is my keys"   (fuzzy-matched later, as in English)
+    "Mujhe madad chahiye."     -> "i need help"        (SOS, as "I need help")
+    "Ye kya hai?"              -> "what is this"
+
+Rules
+  * English is never changed: text with no Devanagari and no Hindi marker word
+    is returned exactly as it came in (status "passthrough").
+  * Whole words only (no substring matching): "kitab" is never "kit".
+  * Object names are mapped to the English words SENSE already uses for its
+    objects. Database names are never translated or renamed; the English
+    matcher still decides which remembered item is meant.
+  * "mera / meri / mere / apna" become "my", so personal items keep working.
+  * If the words are clearly Hindi but do not form a command SENSE knows,
+    the result is "ambiguous" and SENSE asks the user to say it again instead
+    of guessing.
+  * Pure Python, no network, no model: a few microseconds per sentence.
+
+Mode switching ("hindi mode", "english mode", "hinglish mode", "हिंदी मोड") is
+detected in any language and returned as Result.mode.
+"""
+
+import re
+import unicodedata
+from dataclasses import dataclass
+
+LANG_EN, LANG_HI, LANG_HINGLISH = "en", "hi", "hinglish"
+
+PASSTHROUGH, TRANSLATED, AMBIGUOUS, MODE = "passthrough", "translated", "ambiguous", "mode"
+
+
+@dataclass
+class Result:
+    text: str                 # what the English matcher should see
+    status: str               # passthrough / translated / ambiguous / mode
+    language: str = LANG_EN   # language the user spoke: en / hi / hinglish
+    mode: str = None          # "english" / "hindi" / "hinglish" for a mode switch
+
+
+# ----------------------------------------------------------------------
+# Spelling normalisation
+# ----------------------------------------------------------------------
+_DEVANAGARI = re.compile(r"[ऀ-ॿ]")
+_PUNCT = re.compile(r"[\s?!.,;:\"“”‘’'()\[\]।॥\-–—]+")   # । = '।'
+
+
+def has_devanagari(text):
+    return bool(_DEVANAGARI.search(text or ""))
+
+
+def _key(token):
+    """One spelling key per word, so spelling variants meet in the lexicon.
+
+    Devanagari: drop the nukta (ज़ = ज) and treat chandrabindu as anusvara
+    (कहाँ = कहां). Roman: phone/fone, darwaza/darvaja, kahaan/kahan, chabbi/chabi.
+    """
+    t = unicodedata.normalize("NFD", token.lower())
+    t = t.replace("़", "").replace("ँ", "ं").replace("‌", "").replace("‍", "")
+    t = unicodedata.normalize("NFC", t)
+    if has_devanagari(t):
+        return t
+    t = t.replace("ph", "f").replace("w", "v").replace("z", "j")
+    t = t.replace("aa", "a").replace("ee", "i").replace("ii", "i").replace("oo", "u").replace("uu", "u")
+    t = re.sub(r"(.)\1+", r"\1", t)            # chabbi -> chabi
+    return t
+
+
+def tokens(text):
+    return [t for t in _PUNCT.split((text or "").strip()) if t]
+
+
+def _keys(*words):
+    return {_key(w) for w in words}
+
+
+# ----------------------------------------------------------------------
+# Lexicon (spelling variants -> one meaning)
+# ----------------------------------------------------------------------
+# English object word SENSE already uses -> Hindi / Hinglish spellings.
+OBJECTS = {
+    "phone":   ("phone", "fone", "phon", "mobile", "mobail", "फोन", "फ़ोन", "मोबाइल"),
+    "bottle":  ("bottle", "botal", "botel", "bottal", "बोतल", "बॉटल", "बोटल"),
+    "keys":    ("chabi", "chabhi", "chabiyan", "chabiya", "chabiyaan", "chaabi", "chaabiyan",
+                "keys", "key", "चाबी", "चाबियाँ", "चाबियां", "चाभी", "चाबियों"),
+    "chair":   ("kursi", "kursiyan", "kursiya", "chair", "chairs", "कुर्सी", "कुर्सियाँ", "कुर्सियां"),
+    "table":   ("mez", "mej", "meza", "table", "मेज", "मेज़", "टेबल"),
+    "door":    ("darwaza", "darwaja", "darvaza", "darvaja", "darwaze", "darwazaa", "door",
+                "दरवाज़ा", "दरवाजा", "दरवाज़े", "दरवाजे"),
+    "bag":     ("bag", "baig", "jhola", "thaila", "बैग", "थैला", "झोला"),
+    "bed":     ("bistar", "bistara", "bisatar", "palang", "bed", "बिस्तर", "बेड", "पलंग"),
+    "shoes":   ("joote", "jute", "joota", "juta", "jutte", "shoes", "shoe", "जूते", "जूता"),
+    "glasses": ("chashma", "chasma", "chashme", "glasses", "ainak", "चश्मा", "चश्मे", "ऐनक"),
+    "cup":     ("cup", "kap", "कप"),
+    "book":    ("kitab", "kitaab", "kitaben", "book", "किताब", "किताबें", "पुस्तक"),
+    "laptop":  ("laptop", "लैपटॉप", "लैपटाप"),
+    "remote":  ("remote", "rimot", "रिमोट"),
+    "mouse":   ("mouse", "माउस"),
+    "stairs":  ("seedhi", "sidhi", "seedhiyan", "sidhiyan", "stairs", "सीढ़ी", "सीढ़ियाँ", "सीढ़ियां"),
+    "couch":   ("sofa", "सोफ़ा", "सोफा"),
+    "tv":      ("tv", "टीवी"),
+    "dog":     ("kutta", "कुत्ता"),
+    "cat":     ("billi", "बिल्ली"),
+    "plant":   ("paudha", "पौधा"),
+}
+PEOPLE_WORDS = _keys("log", "logon", "aadmi", "admi", "vyakti", "insaan", "insan", "people", "person",
+                     "लोग", "लोगों", "आदमी", "व्यक्ति", "इंसान")
+PLURAL = {"phone": "phones", "bottle": "bottles", "keys": "keys", "chair": "chairs", "table": "tables",
+          "door": "doors", "bag": "bags", "bed": "beds", "shoes": "shoes", "glasses": "glasses",
+          "cup": "cups", "book": "books", "laptop": "laptops", "remote": "remotes", "mouse": "mice",
+          "stairs": "stairs", "couch": "couches", "tv": "tvs", "dog": "dogs", "cat": "cats",
+          "plant": "plants"}
+# compound names Whisper hears often: "paani ki botal" = "water bottle"
+QUALIFIERS = {"water": _keys("pani", "paani", "पानी"), "medicine": _keys("dawai", "davai", "dava", "dawa",
+                                                                          "दवाई", "दवा")}
+
+OBJECT_KEYS = {}
+for _en, _variants in OBJECTS.items():
+    for _v in _variants:
+        OBJECT_KEYS[_key(_v)] = _en
+
+MY = _keys("mera", "meri", "mere", "apna", "apni", "apne", "my", "मेरा", "मेरी", "मेरे", "अपना", "अपनी", "अपने")
+WHERE = _keys("kahan", "kaha", "kahaan", "kidhar", "kaha", "where", "कहाँ", "कहां", "किधर")
+FIND = _keys("dhundo", "dhoondo", "dhundho", "dhoondho", "dhundh", "dhundna", "dhoondhna", "dhundhna",
+             "dhundiye", "dhundne", "dhoondhne", "dhundhne", "dhoondne", "khojo", "khoj", "talaash", "talash", "find",
+             "ढूंढो", "ढूँढो", "ढूंढ", "ढूंढिए", "ढूंढना", "ढूंढने", "खोजो", "खोज", "तलाश")
+HELP = _keys("madad", "maddad", "sahayata", "sahayta", "help", "मदद", "सहायता")
+SOS_ALWAYS = _keys("bachao", "bachaao", "bachaiye", "khatra", "emergency", "sos",
+                   "बचाओ", "बचाइए", "ख़तरा", "खतरा", "इमरजेंसी")
+WHAT = _keys("kya", "kyaa", "what", "क्या")
+THIS = _keys("ye", "yeh", "yah", "ise", "isko", "iska", "isme", "this", "यह", "ये", "इसे", "इसको", "इसका", "इस")
+HOW_MANY = _keys("kitne", "kitni", "kitna", "कितने", "कितनी", "कितना")
+CHANGED = _keys("badla", "badli", "badal", "badle", "बदला", "बदली", "बदल", "बदले")
+TELL = _keys("batao", "bataiye", "bataye", "bata", "बताओ", "बताइए", "बताइये", "बता")
+REMEMBER = _keys("yaad", "याद")
+DESCRIBE = _keys("kaisa", "kaisi", "kaise", "कैसा", "कैसी", "कैसे")
+SEE = _keys("dikh", "dikhta", "dikhai", "dikhayi", "dekh", "dekho", "dekhte", "दिख", "दिखता", "दिखाई", "देख", "देखो")
+AROUND = _keys("aaspaas", "aas", "paas", "aaspas", "आसपास", "आस", "पास")
+STOP = _keys("ruko", "roko", "band", "bas", "रुको", "रोको", "बंद", "बस")
+QUIET = _keys("chup", "चुप")
+READ = _keys("padho", "padh", "padhna", "padhne", "padhiye", "padhke", "पढ़ो", "पढ़", "पढ़िए", "पढ़ना", "पढ़ने")
+SLOW = _keys("dheere", "dhire", "धीरे")
+FAST = _keys("tez", "tej", "jaldi", "तेज़", "तेज", "जल्दी")
+WHO = _keys("kaun", "कौन")
+CAME = _keys("aaya", "aayi", "aaye", "aya", "aye", "tha", "thi", "the", "आया", "आई", "आए", "आये", "था", "थी", "थे")
+AM_I = _keys("hoon", "hun", "hu", "हूँ", "हूं", "हू")
+IS = _keys("hai", "hain", "he", "h", "है", "हैं")
+MODE_WORDS = _keys("mode", "मोड", "bolo", "boliye", "baat", "mein", "me", "में", "बोलो", "बोलिए", "बात")
+MODE_LANGS = {
+    "hindi": _keys("hindi", "हिंदी", "हिन्दी"),
+    "english": _keys("english", "angrezi", "angreji", "इंग्लिश", "अंग्रेज़ी", "अंग्रेजी"),
+    "hinglish": _keys("hinglish", "हिंग्लिश"),
+}
+# Words that carry grammar but no meaning for a command.
+FILLER = _keys("hai", "hain", "he", "h", "ka", "ki", "ke", "ko", "se", "me", "mein", "main", "mai", "par",
+               "pe", "ne", "tha", "thi", "the", "raha", "rahi", "rahe", "karo", "kar", "kariye", "kijiye",
+               "karna", "karen", "do", "de", "dena", "dijiye", "chahiye", "please", "plz", "ji", "aap", "tum",
+               "abhi", "sense", "hey", "ok", "okay", "na", "toh", "to", "bhi", "ek", "vala", "vali", "rakhna",
+               "rakho", "rakhiye", "lo", "kuch", "mujhe", "muje", "hamein", "is", "us", "sakte", "sakti", "ho",
+               "है", "हैं", "का", "की", "के", "को", "से", "में", "मैं", "पर", "पे", "ने", "रहा", "रही", "रहे",
+               "करो", "कर", "करिए", "कीजिए", "करना", "दो", "दे", "देना", "दीजिए", "चाहिए", "जी", "आप", "तुम",
+               "अभी", "भी", "एक", "वाला", "वाली", "रखना", "रखो", "रखिए", "लो", "कुछ", "मुझे", "हमें", "हो",
+               "सकते", "सकती")
+# Roman words that only appear in Hindi/Hinglish speech. One is enough to treat
+# a Roman transcript as Hinglish. Kept free of English words ("me", "to",
+# "the", "is", "ho"...) so English sentences can never trigger the rewrite.
+HINGLISH_MARKERS = (_keys("kahan", "kahaan", "kidhar", "hai", "hain", "mera", "meri", "mere", "mujhe", "kya",
+                          "kyaa", "dhundo", "dhoondo", "dhundho", "batao", "bataiye", "madad", "chahiye",
+                          "karo", "kitne", "kitni", "badla", "yaad", "kaisa", "kaisi", "dikh", "bolo",
+                          "ruko", "bachao", "yeh", "apna", "apni", "kaun", "hoon", "padho", "dheere", "khojo",
+                          "rakhna", "kijiye", "chabi", "kursi", "darwaza", "botal", "bistar", "joote",
+                          "chashma", "mez", "seedhi"))
+# ('hai' is safe as a marker: Whisper writes the English greeting as "Hi".)
+
+_ALL_KNOWN = (set(OBJECT_KEYS) | PEOPLE_WORDS | MY | WHERE | FIND | HELP | SOS_ALWAYS | WHAT | THIS | HOW_MANY
+              | CHANGED | TELL | REMEMBER | DESCRIBE | SEE | AROUND | STOP | QUIET | READ | SLOW | FAST | WHO
+              | CAME | AM_I | IS | FILLER | set().union(*QUALIFIERS.values()))
+
+# Short phrases Whisper invents on silence in Hindi (like "thank you" in English).
+HINDI_JUNK = {_key(w) for w in ("धन्यवाद", "शुक्रिया", "सब्सक्राइब", "dhanyavaad", "dhanyavad", "shukriya")}
+
+
+def is_junk(text):
+    """True for a Hindi transcript that is only a silence hallucination."""
+    toks = [_key(t) for t in tokens(text)]
+    return bool(toks) and all(t in HINDI_JUNK for t in toks)
+
+
+# ----------------------------------------------------------------------
+# Detection
+# ----------------------------------------------------------------------
+def detect_language(text):
+    if has_devanagari(text):
+        return LANG_HI
+    if any(_key(t) in HINGLISH_MARKERS for t in tokens(text)):
+        return LANG_HINGLISH
+    return LANG_EN
+
+
+def detect_mode_switch(text):
+    """'hindi mode' / 'switch to english mode' / 'हिंदी में बोलो' -> 'hindi' / 'english' / ...
+
+    Needs a language word AND a mode word, and a short sentence, so
+    "read the english book" or "where is my hindi book" never switch."""
+    toks = [_key(t) for t in tokens(text)]
+    if not toks or len(toks) > 6:
+        return None
+    if not any(t in MODE_WORDS for t in toks) and "speak in" not in (text or "").lower() \
+            and "talk in" not in (text or "").lower():
+        return None
+    found = [lang for lang, words in MODE_LANGS.items() if any(t in words for t in toks)]
+    return found[0] if len(found) == 1 else None
+
+
+# ----------------------------------------------------------------------
+# Rewriting
+# ----------------------------------------------------------------------
+def _object(toks):
+    """('my bottle' style English words, has_my) for the first object word, else (None, has_my)."""
+    has_my = any(t in MY for t in toks)
+    for i, t in enumerate(toks):
+        if t in OBJECT_KEYS:
+            word = OBJECT_KEYS[t]
+            # "paani ki botal" / "dawai ki botal": qualifier 1-2 words before the object
+            for q, keys in QUALIFIERS.items():
+                if any(p in keys for p in toks[max(0, i - 2):i]):
+                    word = f"{q} {word}"
+            return word, has_my
+    for q, keys in QUALIFIERS.items():   # "meri dawai kahan hai"
+        if any(t in keys for t in toks) and q == "medicine":
+            return "medicine", has_my
+    return None, has_my
+
+
+def _unknown_roman_word(raw_tokens):
+    """A single word SENSE has no Hindi meaning for (likely a name: 'Sneha'), else None."""
+    left = [t for t in raw_tokens if _key(t) not in _ALL_KNOWN]
+    if len(left) == 1 and left[0].isascii() and left[0].isalpha() and len(left[0]) >= 2:
+        return left[0].lower()
+    return None
+
+
+def _rewrite(raw_tokens):
+    """Hindi/Hinglish tokens -> English command, or None when unsure."""
+    toks = [_key(t) for t in raw_tokens]
+    has = lambda words: any(t in words for t in toks)   # noqa: E731
+    obj, has_my = _object(toks)
+    the = "my" if has_my else "the"
+    name = _unknown_roman_word(raw_tokens)
+
+    # 1. Emergency first: safety words never wait behind anything else.
+    if has(SOS_ALWAYS):
+        return "i need help"
+    if has(HELP):
+        if has(READ):
+            return "read this"
+        if obj and obj not in ("stairs",):
+            return f"find {the} {obj}"            # "phone dhundne mein madad karo"
+        if has(FIND) or has(WHERE):
+            return None                           # "help me find ..." without an object: ask again
+        return "i need help"                      # "meri madad karo" / "mujhe madad chahiye"
+
+    # 2. Stop guidance / be quiet
+    if has(QUIET):
+        return "be quiet"
+    if has(STOP):
+        return "stop looking"
+
+    # 3. Find
+    if has(FIND):
+        if obj:
+            return f"find {the} {obj}"
+        if name:
+            return f"find {name}"
+        return None
+
+    if has(READ):
+        return "read this"
+
+    # 4. How many
+    if has(HOW_MANY):
+        if obj:
+            return f"how many {PLURAL.get(obj.split()[-1], obj)}"
+        return "how many people"
+
+    if has(CHANGED):
+        return "what changed"
+
+    if has(WHO):
+        return "who was here" if has(CAME) else "who is here"
+
+    # 5. Teach: "ye meri botal hai" / "mera phone yaad rakhna" / "ye Sneha hai"
+    if has(THIS) and not has(WHAT) and not has(WHERE) and not has(DESCRIBE) and has(IS):
+        if obj and has_my:
+            return f"this is my {obj}"
+        if name and not obj:
+            return f"this is {name}"
+    if has(REMEMBER):
+        if obj and has_my:
+            return f"this is my {obj}"
+        return None
+
+    # 6. Where
+    if has(WHERE):
+        if has(AM_I):
+            return "where am i"
+        if obj:
+            return f"where is {the} {obj}"
+        if name:
+            return f"where is {name}"
+        return None
+
+    # 7. Describe / what is this / what do you see
+    if has(DESCRIBE) and (has(THIS) or has(TELL)):
+        return "describe this"
+    if has(WHAT) and has(THIS):
+        return "what is this"
+    if (has(WHAT) or has(TELL)) and (has(SEE) or has(AROUND)):
+        return "what do you see"
+    if has(SLOW):
+        return "speak slower"
+    if has(FAST):
+        return "speak faster"
+
+    # 8. "mera phone batao" = where is my phone
+    if has(TELL) and obj:
+        return f"where is {the} {obj}"
+    return None
+
+
+def normalise(text):
+    """Main entry point. Never raises; on any error the text passes through unchanged."""
+    original = text if isinstance(text, str) else ""
+    try:
+        mode = detect_mode_switch(original)
+        if mode:
+            return Result(f"{mode} mode", MODE, detect_language(original), mode)
+        language = detect_language(original)
+        if language == LANG_EN:
+            return Result(original, PASSTHROUGH, LANG_EN)
+        english = _rewrite(tokens(original))
+        if english is None:
+            return Result(original, AMBIGUOUS, language)
+        return Result(english, TRANSLATED, language)
+    except Exception:   # noqa: BLE001  (multilingual failure must never block a command)
+        return Result(original, PASSTHROUGH, LANG_EN)
