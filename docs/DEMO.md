@@ -16,10 +16,11 @@ Every step works offline. A longer 5-minute version is at the end.
       seconds: the terminal shows a line like `📍 blue phone: on the table, to
       the left of the green plant`.
 - [ ] **Don't** teach the phone or the bottle as "my phone" / "my bottle" for
-      this demo. After a restart SENSE only says "looks like yours" about a
-      taught item until you teach it again (so it never calls someone else's
-      phone yours), and then it can't compare its place. Plain "the phone" is
-      recognised again after the restart by its look.
+      this demo. After a restart SENSE only calls a taught item "a phone that
+      looks like yours" until you teach it again (so it never calls someone
+      else's phone yours). It still notices, but says the softer *"This
+      morning, your phone was next to the plant. A phone that looks like yours
+      is now ..."*. Plain "the phone" gets the clear "was moved" sentence.
 - [ ] Press **q** to quit. SENSE remembers everything in the database.
 - [ ] Wi-Fi off. Volume up.
 

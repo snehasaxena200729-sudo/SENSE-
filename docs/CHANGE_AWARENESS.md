@@ -58,11 +58,17 @@ when a sighted friend would agree (`changes/rules.py`):
 
 **Your own items after a restart.** On purpose, SENSE does not call a phone
 "your phone" after a restart until you teach it again (personal/: it could be
-someone else's). Until then it is "the blue phone", which has no remembered
-place yet, so a move of a taught item is noticed after a restart only once you
-have taught it again, or while SENSE keeps running (look away for 2+ minutes,
-come back). Plain items ("the blue phone") are recognised again by their look,
-so they work across restarts.
+someone else's). It is "a phone that looks like yours". So for a taught item
+SENSE compares the look-alike's place with YOUR phone's place from before, and
+says only what it knows:
+
+> "This morning, your phone was next to the green plant. A phone that looks
+> like yours is now on the table, on your right. If it is yours, say: this is my phone."
+
+This needs exactly one taught item it looks like, and that item not in view.
+It is not logged as a move (it may be another phone), so "what changed?" does
+not list it. While SENSE keeps running (look away 2+ minutes, come back), your
+taught items are recognised and reported as moved like everything else.
 
 Chairs now get a whereabouts anchor too ("where is the chair?" → "next to the
 bed"), but never a surface: a chair is not *on* the table.
@@ -91,8 +97,8 @@ multilingual_tts.py   the Hindi / Hinglish sentence
 ## Tests
 
 ```
-python -m pytest changes/tests        # 30 tests: time words, rules, two-run end-to-end, Hindi
-python tools/change_awareness_e2e.py  # the REAL sense_master.py loop, quit and restart, 4 scenarios
+python -m pytest changes/tests        # 33 tests: time words, rules, two-run end-to-end, Hindi
+python tools/change_awareness_e2e.py  # the REAL sense_master.py loop, quit and restart, 5 scenarios
 ```
 
 `change_awareness_e2e.py` needs no camera or photos: synthetic clips with

@@ -111,11 +111,11 @@ class WhereaboutsTracker:
             return
         unchanged = stored and (stored.get("surface"), self._stored_landmark(stored)) == content
         room_id = self._room()
-        if not unchanged and stored and self.on_place is not None:
+        if not unchanged and self.on_place is not None:
             decided["room_id"] = room_id
             try:
-                self.on_place(name, category, stored, decided, tuple(obs["box"]), self._frame,
-                              self._frame_w, now, obs.get("zone"))
+                self.on_place(name, category, stored or None, decided, tuple(obs["box"]), self._frame,
+                              self._frame_w, now, obs.get("zone"), tid=obs.get("tid"))
             except Exception as e:      # change awareness must never stop the anchor being saved
                 print(f"📍 Whereabouts change hook error (ignored): {e!r}")
         self.store.save({

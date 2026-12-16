@@ -18,6 +18,7 @@ Like whereabouts/, an error here is printed once and SENSE carries on.
 """
 
 import functools
+import re
 import time
 
 import answers
@@ -30,6 +31,14 @@ from .timewords import since_words
 
 # Things you can walk into: a moved one gets "Careful," in front.
 TRIP_CATEGORIES = {"chair", "table", "couch", "bench", "suitcase", "bicycle", "plant", "bed"}
+
+
+def _earlier(when):
+    """'since this morning' -> 'this morning'; 'in the last 20 minutes' -> '20 minutes ago'."""
+    if when.startswith("since "):
+        return when[6:]
+    m = re.match(r"in the last (.+)$", when)
+    return f"{m.group(1)} ago" if m else when
 
 
 def _safe(fn):
@@ -47,7 +56,8 @@ def _safe(fn):
 
 class ChangeWatch:
     def __init__(self, session_id, log_event=None, announce=None, spoken_name=None,
-                 is_personal=None, cfg=None, wcfg=None, clock=time.time):
+                 is_personal=None, anchor_of=None, looks_like=None, cfg=None, wcfg=None,
+                 clock=time.time):
         self.session_id = session_id
         self.cfg = cfg or ChangeConfig()
         self.wcfg = wcfg or WhereaboutsConfig()
@@ -55,6 +65,11 @@ class ChangeWatch:
         self.announce = announce or (lambda name, text: None)
         self.spoken_name = spoken_name or wphrasing.thing_name
         self.is_personal = is_personal or (lambda name: name.lower().startswith("my "))
+        # After a restart your taught phone is only "a phone that looks like
+        # yours" (personal/), with no place of its own yet. These two let the
+        # watch compare it with YOUR phone's place from before.
+        self.anchor_of = anchor_of or (lambda name: None)          # name -> stored place
+        self.looks_like = looks_like or (lambda tid: set())        # track id -> {"my phone"}
         self.clock = clock
         self._said = {}          # name -> time of the last change said
         self._baseline = {}      # name -> (place from before this look, when it was taken)
@@ -63,9 +78,14 @@ class ChangeWatch:
 
     # ------------------------------------------------------------------
     @_safe
-    def on_anchor(self, name, category, old, new, item_box, frame, frame_w, now=None, zone=None):
+    def on_anchor(self, name, category, old, new, item_box, frame, frame_w, now=None, zone=None, tid=None):
         now = self.clock() if now is None else now
         name = name.lower()
+        yours = None
+        if name not in self._baseline and not self._usable(old, now):
+            yours = self._yours_for(name, tid, frame, now)
+            if yours is not None:
+                old = yours[1]
         # Compare with the place from BEFORE (the baseline), not with the last
         # save: the first look after a restart often sees too little (the bed
         # not detected yet), and whereabouts saves that "no anchor" at once.
@@ -77,11 +97,14 @@ class ChangeWatch:
             if not old or not rules.unwatched(old.get("seen_at"), old.get("session_id"),
                                               self.session_id, now, self.cfg):
                 return None
-            base = self._baseline[name] = (old, now)
-        old = base[0]
+            base = self._baseline[name] = (old, now, yours[0] if yours else None)
+        old, yours_name = base[0], base[2]
+        if yours_name and yours_name in frame:
+            self._baseline.pop(name, None)        # your own one is in view too: this is another one
+            return None
         if old.get("room_id") and new.get("room_id") and old["room_id"] != new["room_id"]:
             return None          # another room: on_room decides (often a different chair)
-        if rules.ambiguous(name, category, frame, self.is_personal(name)):
+        if rules.ambiguous(name, category, frame, self.is_personal(name) or bool(yours_name)):
             return None
         old_place = wphrasing.relation_text(old)
         new_place = wphrasing.relation_text(new)
@@ -100,7 +123,24 @@ class ChangeWatch:
             if rules.same_place(old, new):
                 self._baseline.pop(name, None)    # seen where it was: nothing to say
             return None
+        if yours_name:
+            return self._report_lookalike(name, yours_name, category, old["seen_at"], old_place, new_place, now)
         return self._report(name, category, old["seen_at"], old_place, new_place, now)
+
+    def _usable(self, old, now):
+        return bool(old) and rules.unwatched(old.get("seen_at"), old.get("session_id"),
+                                             self.session_id, now, self.cfg)
+
+    def _yours_for(self, name, tid, frame, now):
+        """(your item's name, its place from before) when this thing looks like
+        exactly one of your taught items, and that item is not in view."""
+        if tid is None or self.is_personal(name):
+            return None
+        mine = [n.lower() for n in (self.looks_like(tid) or ())]
+        if len(mine) != 1 or mine[0] in frame:
+            return None
+        anchor = self.anchor_of(mine[0])
+        return (mine[0], anchor) if self._usable(anchor, now) else None
 
     @_safe
     def on_room(self, name, category, prev_room, cur_room, now=None, zone=None):
@@ -143,6 +183,25 @@ class ChangeWatch:
         self.log_event(now, name, "MOVED", zone_words, None, self.session_id, None,
                        f"from {old_place}" if old_place else None)
         self.announce(name, text)
+        return text
+
+    def _report_lookalike(self, name, yours, category, since_ts, old_place, new_place, now):
+        """Honest wording: we know where YOUR phone was, and that a phone that
+        looks like it is somewhere else now. We don't claim it is the same one."""
+        self._baseline.pop(name, None)
+        if now - self._said.get(yours, -1e9) < self.cfg.repeat_s:
+            return None
+        self._said[yours] = now
+        when = since_words(since_ts, now)
+        kind = (self.spoken_name(name).split() or ["it"])[-1]       # "the blue phone" -> "phone"
+        earlier = _earlier(when)
+        text = (f"{earlier[0].upper() + earlier[1:]}, {self.spoken_name(yours)} was {old_place}. "
+                f"A {kind} that looks like yours is now {new_place or 'somewhere else'}. "
+                f"If it is yours, say: this is my {kind}.")
+        self.changes.append({"name": yours, "ts": now, "since": since_ts, "from": old_place,
+                             "to": new_place, "text": text, "lookalike": name})
+        print(f"🔄 LOOKS MOVED: '{yours}' was {old_place}; '{name}' (looks like it) is {new_place}")
+        self.announce(yours, text)
         return text
 
     def forget(self, name):

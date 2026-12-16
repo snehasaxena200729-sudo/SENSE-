@@ -30,6 +30,7 @@ from fake_yolo import MARKERS              # noqa: E402
 W, H, FPS = 1280, 720, 15
 C = {cls: bgr for bgr, cls in MARKERS.items()}
 PHONE, TABLE, PLANT, BOTTLE = 67, 60, 58, 39
+TEACH = []
 
 
 def room(objects, seed=3):
@@ -71,7 +72,7 @@ def main():
     if os.path.exists(db):
         os.remove(db)
     open(db, "w").close()
-    r1 = run(os.path.join(out, "run1.mp4"), n1, db, os.path.join(out, "run1.json"))
+    r1 = run(os.path.join(out, "run1.mp4"), n1, db, os.path.join(out, "run1.json"), TEACH)
     ask_where = 6 * FPS + pan + 4 * FPS
     r2 = run(os.path.join(out, "run2.mp4"), n2, db, os.path.join(out, "run2.json"),
              [("where is the bottle", ask_where), ("what changed today", n2 - 10)])

@@ -15,7 +15,9 @@ Scenarios (each: run 1, quit, run 2 with the same memory):
   2. the phone was next to the plant, now at the far end of the table
      (the move in docs/DEMO.md)                            -> "... it was next to the green plant ..."
   3. the chair was next to the bed, now it is far from it -> "Careful, the chair ..."
-  4. nothing moved                                         -> nothing about a move
+  4. "my phone" (taught) moved: after a restart SENSE only says it "looks
+     like yours", so it says where YOUR phone was and where the look-alike is
+  5. nothing moved                                         -> nothing about a move
 """
 import argparse
 import json
@@ -78,6 +80,11 @@ SCENARIOS = {
         scene((BED, (500, 300, 1150, 700)), (CHAIR, (40, 380, 180, 700))),
         lambda said: any(s.startswith("Careful, the") and "chair" in s and "moved" in s
                          and "next to the" in s and "bed" in s for s in said)),
+    "taught 'my phone' moved: after a restart it only 'looks like yours'": (
+        scene((TABLE, (100, 380, 1200, 700)), (PLANT, (520, 330, 620, 480)), (PHONE, (450, 440, 510, 480))),
+        scene((TABLE, (100, 380, 1200, 700)), (PLANT, (520, 330, 620, 480)), (PHONE, (1000, 440, 1060, 480))),
+        lambda said: any("your phone was next to the green plant" in s and "looks like yours" in s for s in said),
+        [("this is my phone", 60)]),
     "nothing moved": (
         scene((TABLE, (200, 380, 1000, 700)), (PLANT, (520, 330, 620, 480)), (PHONE, (430, 440, 490, 480))),
         scene((TABLE, (200, 380, 1000, 700)), (PLANT, (520, 330, 620, 480)), (PHONE, (430, 440, 490, 480))),
@@ -94,7 +101,9 @@ def main():
     os.makedirs(out, exist_ok=True)
     n = int(a.seconds * FPS)
     failed = 0
-    for k, (label, (before, after, check)) in enumerate(SCENARIOS.items()):
+    for k, (label, spec) in enumerate(SCENARIOS.items()):
+        before, after, check = spec[:3]
+        teach = spec[3] if len(spec) > 3 else []
         p1, p2 = os.path.join(out, f"s{k}_run1.mp4"), os.path.join(out, f"s{k}_run2.mp4")
         write(p1, before, a.seconds)
         write(p2, after, a.seconds)
@@ -102,7 +111,7 @@ def main():
         if os.path.exists(db):
             os.remove(db)
         open(db, "w").close()
-        r1 = run(p1, n, db, os.path.join(out, f"s{k}_run1.json"))
+        r1 = run(p1, n, db, os.path.join(out, f"s{k}_run1.json"), teach)
         r2 = run(p2, n, db, os.path.join(out, f"s{k}_run2.json"), [("what changed today", n - 20)])
         said = [t for _, t in r2["spoken"] if not t.startswith("[asked:")]
         ok = r1["error"] is None and r2["error"] is None and check(said)
