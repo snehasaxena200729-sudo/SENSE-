@@ -508,13 +508,15 @@ def clip(args):
         return 1
     res = score_clip(frames, args.expect, args.item, sig_of)
     print(f"\n{args.video}: {res['frames']} frames")
-    print(f"   {args.expect} found in ............... {res['found']:6.2f} % of frames")
-    print(f"   detector class right ............ {res['raw_right']:6.2f} % of those")
-    print(f"   SENSE held class right .......... {res['held_right']:6.2f} % of those")
+    def line(label, text):
+        print(f"   {label} {'.' * max(3, 34 - len(label))} {text}")
+    line(f"{args.expect} found in", f"{res['found']:6.2f} % of frames")
+    line("detector class right", f"{res['raw_right']:6.2f} % of those")
+    line("SENSE held class right", f"{res['held_right']:6.2f} % of those")
     if args.item:
         v = res["item_named"]
-        print(f"   \"{args.item}\" named ............... " +
-              (f"{v:6.2f} % of frames after teaching" if v is not None else "never taught (no clear frame)"))
+        line(f'"{args.item}" named', f"{v:6.2f} % of frames after teaching" if v is not None
+             else "never taught (no clear frame)")
     return 0
 
 
