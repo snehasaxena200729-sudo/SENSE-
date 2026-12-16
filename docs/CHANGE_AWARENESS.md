@@ -41,7 +41,9 @@ when a sighted friend would agree (`changes/rules.py`):
   of the picture. Both surfaces must be seen.
 * **Away from a landmark** only when that landmark (bed, table, laptop, TV, a
   rarely moving thing) is in the same picture, clearly apart. Out of view says
-  nothing. Left ↔ right swaps are ignored: walking round the table swaps them too.
+  nothing. If its colour name came out differently after a restart ("green
+  plant" / "gray plant"), the one thing of that kind in the picture is used;
+  two of them says nothing. Left ↔ right swaps are ignored: walking round the table swaps them too.
 * **Which one?** If another thing of the same kind is in the picture ("the
   chair" could be either chair), nothing is said. Your own taught items
   ("my bottle") are recognised by their look, so they are exempt.
