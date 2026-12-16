@@ -1094,15 +1094,14 @@ def answer_changes(current_time, user_text=""):
     """'What changed?' - events since the last time you asked (max 30 minutes back).
 
     'What changed since this morning / yesterday / I was away?' (changes/) looks
-    back to that time instead, and then reports only moves: over hours, the
-    'appeared' and 'disappeared' of every glance around the room are noise."""
+    back to that time instead, and reports what is still true at the end:
+    things moved, and things that disappeared and were not seen again. Over
+    hours, 'appeared' and 'out of view' of every glance around are noise."""
     global last_changes_query
     asked = changes.parse_since(user_text, current_time)
     if asked is not None:
         asked_since, since_words = asked
-        events_list = [ev for ev in memory_db.get_events_since(asked_since)
-                       if ev["type"] == "MOVED"
-                       or (ev["type"] == "RETURNED" and ev.get("detail"))]
+        events_list = changes.changes_in_period(memory_db.get_events_since(asked_since))
     else:
         since = current_time - 1800
         if last_changes_query is not None:

@@ -93,6 +93,21 @@ class IntentTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+class PeriodTests(unittest.TestCase):
+    def test_changes_in_period(self):
+        from changes import changes_in_period
+        evs = [{"ts": 1, "name": "bottle", "type": "GONE", "zone": "on your left"},
+               {"ts": 2, "name": "cup", "type": "GONE", "zone": "on your left"},
+               {"ts": 3, "name": "cup", "type": "RETURNED", "zone": "on your left"},          # back, same place
+               {"ts": 4, "name": "chair", "type": "MOVED", "zone": "next to the table", "detail": "from x"},
+               {"ts": 5, "name": "chair", "type": "OUT_OF_VIEW", "zone": "next to the table"},  # turned away
+               {"ts": 6, "name": "phone", "type": "APPEARED", "zone": "on your right"},
+               {"ts": 7, "name": "remote", "type": "GONE", "zone": "ahead"},
+               {"ts": 8, "name": "remote", "type": "RETURNED", "zone": "on the couch", "detail": "from ahead"}]
+        out = [(e["name"], e["type"]) for e in changes_in_period(evs)]
+        self.assertEqual(out, [("bottle", "GONE"), ("chair", "MOVED"), ("remote", "MOVED")])
+
+
 class HindiQuestionTests(unittest.TestCase):
     """'subah se kya badla?' reaches the same answer as 'what changed since this morning?'"""
 
@@ -108,6 +123,8 @@ class HindiQuestionTests(unittest.TestCase):
             self.assertEqual(m.normalise(said).text, english, said)
             self.assertEqual(answers.classify_intent(english), "CHANGES")
         self.assertEqual(parse_since("what changed since last night", EVENING)[1], "since last night")
+        # "where did my phone get moved to?" is still a where-question
+        self.assertEqual(m.normalise("mera phone kahan hataya").text, "where is my phone")
 
 
 class RuleTests(unittest.TestCase):
@@ -318,17 +335,58 @@ class EndToEndTests(unittest.TestCase):
         self.feed(self.chair_scene((40, 330, 180, 690), bed_box=(800, 250, 1270, 700)), EVENING)
         self.assertEqual(self.said, [])
 
+    def see_room(self, name, category, rooms, t0, prev, step=1.0):
+        """Like sense_master: each second, on_room with the stored room, then the
+        stored room is overwritten with the current one. rooms: list of (id, name)."""
+        said = []
+        for k, (rid, rname) in enumerate(rooms):
+            t = t0 + k * step
+            out = self.watch.on_room(name, category, prev, {"id": rid, "name": rname}, t)
+            if out:
+                said.append(out)
+            prev = {"room_id": rid, "room_name": rname, "seen_at": t, "session_id": "run2"}
+        return said
+
     def test_room_change(self):
         prev = {"room_id": 1, "room_name": "kitchen", "seen_at": MORNING, "session_id": "run1"}
-        text = self.watch.on_room("my bottle", "bottle", prev, {"id": 2, "name": "my room"}, EVENING)
-        self.assertEqual(text, "Your bottle has been moved since this morning: "
-                               "it was in the kitchen, now it is here in your room.")
+        said = self.see_room("my bottle", "bottle", [(2, "my room")] * 10, EVENING, prev)
+        self.assertEqual(said, ["Your bottle has been moved since this morning: "
+                                "it was in the kitchen, now it is here in your room."])
         self.assertEqual(self.logged[-1][3], "in your room")
         self.assertEqual(self.logged[-1][7], "from in the kitchen")
-        # said once, not again a second later
-        self.assertIsNone(self.watch.on_room("my bottle", "bottle", prev, {"id": 2, "name": "my room"}, EVENING + 1))
-        # a generic chair in another room is another chair
-        self.assertIsNone(self.watch.on_room("chair", "chair", prev, {"id": 2, "name": "my room"}, EVENING))
+        # said once, not again
+        self.assertEqual(self.see_room("my bottle", "bottle", [(2, "my room")] * 10, EVENING + 20,
+                                       dict(prev, session_id="run1")), [])
+
+    def test_room_wrong_first_guess_says_nothing(self):
+        """Right after a start the room guess is 'kitchen' for a moment, then
+        settles on the bedroom where the laptop always was."""
+        prev = {"room_id": 2, "room_name": "bedroom", "seen_at": MORNING, "session_id": "run1"}
+        said = self.see_room("laptop", "laptop", [(1, "kitchen")] * 3 + [(2, "bedroom")] * 12, EVENING, prev)
+        self.assertEqual(said, [])
+
+    def test_room_carried_within_a_run_says_nothing(self):
+        self.start_run("run2")
+        prev = {"room_id": 1, "room_name": "kitchen", "seen_at": EVENING - 300, "session_id": "run2"}
+        self.assertEqual(self.see_room("my phone", "phone", [(2, "my room")] * 12, EVENING, prev), [])
+
+    def test_room_generic_chair_is_another_chair(self):
+        prev = {"room_id": 1, "room_name": "kitchen", "seen_at": MORNING, "session_id": "run1"}
+        self.assertEqual(self.see_room("chair", "chair", [(2, "my room")] * 12, EVENING, prev), [])
+
+    def test_numbered_names_are_not_spoken(self):
+        self.feed({"Phone 2": obs(phone_at(500, 445), "phone"), "Table": obs(TABLE, "table")}, MORNING)
+        self.start_run("run2")
+        self.feed({"Phone 2": obs(phone_at(600, 520), "phone"), "Bed": obs(BED, "bed")}, EVENING)
+        self.assertTrue(self.said and self.said[0].startswith("The phone has been moved"), self.said)
+
+    def test_no_new_place_still_logs_a_zone(self):
+        bed = (500, 250, 1100, 700)
+        self.feed(self.chair_scene((300, 330, 480, 690), bed_box=bed), MORNING)
+        self.start_run("run2")
+        chair = obs((40, 330, 180, 690), "chair", zone=None)
+        self.feed({"Chair": chair, "Bed": obs(bed, "bed")}, EVENING)
+        self.assertEqual(self.logged[0][3], "somewhere else")      # "Now it is somewhere else."
 
     def test_errors_never_escape(self):
         self.assertIsNone(self.watch.on_room("phone", "phone", {"room_id": 1}, None, EVENING))

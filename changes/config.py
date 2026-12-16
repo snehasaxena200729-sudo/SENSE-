@@ -20,6 +20,13 @@ class ChangeConfig:
     # look is compared with it, until one confirms or contradicts it.
     baseline_hold_s: float = 60.0
 
+    # The room you are in must be the same for this long before an item's
+    # room is compared (a guess right after a start can be wrong for a moment).
+    room_settle_s: float = 8.0
+    # Within one run, an item in another room was most likely carried there by
+    # you, so it is only news after this long (or across a restart).
+    room_min_gap_s: float = 1800.0
+
     # Moving to another ROOM is only believed for things there is usually just
     # one of. "the chair" in the kitchen and "the chair" in the bedroom are
     # almost always two different chairs, not one chair that was carried.
