@@ -136,10 +136,11 @@ def refresh_people():
     # No command words here: on silence Whisper can echo this prompt back, and an
     # echoed "forget" / "rename" was obeyed as a real command (it deleted memory).
     whisper_prompt = ", ".join(hint_names + ["water bottle", "medicine bottle", "phone",
-                                            "laptop"]) + "."
+                                            "laptop"] + PLACE_HINTS) + "."
 
 
 whisper_prompt = ""
+PLACE_HINTS = []             # floor-plan place names (set once the home map is on): nouns only
 refresh_people()
 if face_ident is not None:
     print(f"🙂 Face recognition on. People enrolled by face: {list(known_people) or 'none yet'}")
@@ -331,6 +332,11 @@ except Exception as e:
 try:  # optional home map (mapping/ package): rooms you name by voice. SENSE runs exactly as before without it.
     import mapping
     home_map = mapping.create(SESSION_ID)
+    # Help Whisper spell the places in the floor plan ("balcony door" was misheard
+    # 5 or 6 times on Sneha's Mac). Nouns only; directions ignore an echoed list.
+    PLACE_HINTS[:] = getattr(home_map, "whisper_hints", lambda: [])()
+    if PLACE_HINTS:
+        refresh_people()
 except Exception as e:
     home_map = None
     print(f"🏠 Home map off ({e})")
