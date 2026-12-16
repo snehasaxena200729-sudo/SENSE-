@@ -15,6 +15,7 @@ class PersonalConfig:
     # still accepts the same cup under normal light changes (measured on the
     # cups, bottles and phones in tests/test_personal_items.py).
     match_min: float = 0.75
+    max_views: int = 5              # extra looks per item ("the other side of my phone")
     # After a restart there is no position to check, so the look has to be
     # even closer before we say "your cup" again.
     restart_match_min: float = 0.80

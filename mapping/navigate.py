@@ -55,14 +55,34 @@ _START_LEAD = re.compile(
 # heading often UNDER-reads a real turn) and held it for TURN_HOLD_S. Tested on
 # Sneha's Mac: waiting for the full 90 degrees was "very slow to notice turns".
 TURN_MIN_FRACTION = 0.5
-TURN_MIN_DEG = 28.0      # never less than this, so a small glance to the side is not a turn
+TURN_MIN_DEG = 25.0      # never less than this, so a small glance to the side (under ~20) is not a turn
 TURN_HOLD_S = 0.4
 MIN_STEP_S = 0.5         # never take a turn in the first half second of an instruction
+SETTLE_S = 1.2           # steady this long between turns: re-measure from here (drift)
+SETTLE_NEAR_DEG = 25.0   # ...only when within this of where you should be facing
+SETTLE_TOWARD_DEG = 8.0   # ...or this, if it is already turned toward the next turn
+SETTLE_STEADY_DEG = 10.0  # ...and every reading stayed this close to their average
 IDLE_END_S = 300.0       # guidance ends quietly after 5 minutes with no progress
+
+
+# Whisper sometimes writes short English answers in Devanagari ("ready" -> "रेडी",
+# Sneha's log 16 Dec). Spell the guidance words back in Roman letters.
+_DEVANAGARI_WORDS = {
+    "रेडी": "ready", "रेडि": "ready", "नेक्स्ट": "next", "नेक्स": "next",
+    "ओके": "okay", "ओकै": "okay", "डन": "done", "हाँ": "haan", "हां": "haan", "हा": "haan",
+    "आगे": "aage", "अगला": "agla", "स्टॉप": "stop", "स्टोप": "stop", "बस": "bas", "रुको": "ruko",
+    "रिपीट": "repeat", "दोबारा": "dobara", "फिर से": "phir se", "हो गया": "ho gaya",
+    "ठीक है": "theek hai", "पहुंच गई": "pahunch gayi", "पहुँच गई": "pahunch gayi",
+    "पहुंच गया": "pahunch gaya", "पहुँच गया": "pahunch gaya",
+}
 
 
 def clean(text):
     t = (text or "").lower().replace("’", "'")
+    if re.search(r"[\u0900-\u097f]", t):
+        t = " " + re.sub(r"[।॥,.!?]+", " ", t) + " "
+        for dev, rom in sorted(_DEVANAGARI_WORDS.items(), key=lambda kv: -len(kv[0])):
+            t = t.replace(f" {dev} ", f" {rom} ")     # whole words only ("यहाँ" is not "हा")
     t = re.sub(r"[^a-z0-9' ]+", " ", t)
     t = re.sub(r"\s+", " ", t).strip(" '")
     t = re.sub(r"^(?:sense|hey sense|okay sense|ok sense|please)\s+", "", t)
@@ -104,11 +124,13 @@ class Navigator:
         self.ref = 0.0                # heading when the current instruction was spoken
         self.target_i = 0
         self.hold_since = None
+        self.settle = None            # (since, heading) while you hold still between turns
         self.wrong_since = None
         self.warned_wrong = False
         self.step_at = 0.0
         self.last_activity = 0.0
         self.remaining = []           # steps per leg from the current one on
+        self.room_hint = None         # room SENSE recognised by sight while asking "where in it?"
 
     @property
     def busy(self):
@@ -126,9 +148,23 @@ class Navigator:
             self._pending_room = current_room
             return f"Which {goal.name}: {self._or([the(o) for o in goal.options])}?"
         self.goal = goal
+        self.room_hint = None
         if start is None and current_room:
             cur = self.plan.find(current_room)
             if cur is not None and cur.kind == "room":
+                if goal.kind == "room" and cur.name == goal.name:
+                    self.reset()
+                    return f"You are already in {the(goal.name)}."
+                spots = [p["name"] for p in self.plan.places.values()
+                         if self.plan.room_of(p["stand"]) == cur.name and p["stand"] != self._door(cur)]
+                if self._door(cur) and spots:
+                    # You may be on the bed, not at the door: ask where in the room
+                    # (Sneha, 16 Dec). Room words in the answer default to this room.
+                    self.state, self.room_hint = "where", cur.name
+                    spots.sort(key=lambda n: ("bed" not in n, "sofa" not in n))
+                    eg = ["the door", the(spots[0])]
+                    return (f"Okay, {the(goal.name)}. You seem to be in {the(cur.name)}. Where in it? "
+                            f"Say {self._or(eg)}.")
                 start = cur
         if start is None or start.kind == "ambiguous" or (start.kind == "room" and not self._door(start)):
             if goal.kind == "room" and start is not None and start.kind == "room" and start.name == goal.name:
@@ -136,7 +172,7 @@ class Navigator:
                 return f"You are already in {the(goal.name)}."
             self.state = "where"
             return (f"Okay, {the(goal.name)}. Where are you now? Say a place, "
-                    f"for example: the main gate, or the mandir.")
+                    f"for example: the main gate, your bed, or the kitchen.")
         return self._begin(start, heading, now)
 
     def _door(self, room_match):
@@ -247,6 +283,7 @@ class Navigator:
         self.ref = heading
         self.target_i = 0
         self.hold_since = None
+        self.settle = None
         self.wrong_since = None
         self.warned_wrong = False
         self.step_at = now
@@ -275,6 +312,11 @@ class Navigator:
             goal = self.plan.find(choice)
             return self.go(goal, self._pending_start, heading, now, self._pending_room)
         if self.state == "where":
+            if self.options:          # we asked "Which bed: my bed or parents' bed?"
+                choice = self.plan.pick(self.options, t)
+                if choice is not None:
+                    self.options = ()
+                    return self._begin(self.plan.find(choice), heading, now)
             start = self._heard_place(text, t)
             if start is None:
                 self.tries += 1
@@ -284,6 +326,11 @@ class Navigator:
                     return (f"Sorry, I don't know that place, so I stopped the directions to {the(goal.name)}. "
                             f"Ask again when you are at the main gate, the mandir, or a room door.")
                 return "Sorry, which place are you at? For example: the main gate, the mandir, or the kitchen."
+            if start.kind == "ambiguous" and self.room_hint:
+                mine = [o for o in start.options if self.plan.find(o) is not None
+                        and self.plan.find(o).room == self.room_hint]
+                if len(mine) == 1:            # "bed" while SENSE sees you are in your room
+                    start = self.plan.find(mine[0])
             if start.kind == "ambiguous":
                 self.options = start.options
                 return f"Which {start.name}: {self._or([the(o) for o in start.options])}?"
@@ -307,6 +354,9 @@ class Navigator:
         command, because we know the answer is a place: Whisper's 'Balcony, door',
         'the balkony door', a single word like 'balcony', or Hindi 'बालकनी'."""
         where = _START_LEAD.sub("", t).strip()
+        if self.room_hint and re.fullmatch(r"(?:the |at the |in the )?(?:door|doorway|entrance|darwaza|"
+                                           r"darwaze|room door)(?: of (?:the |my |this )?room)?", where):
+            return self.plan.find(self.room_hint)
         # Whisper can echo its hint list ("kitchen, mandir, pillar, ...") on silence:
         # three or more place names at once is not an answer, so never guess from it.
         named = {n for n in self.plan.names() if len(n) > 3 and re.search(r"\b%s\b" % re.escape(n), t)}
@@ -316,6 +366,9 @@ class Navigator:
             m = self.plan.find(cand)
             if m is not None:
                 return m
+        m = self._in_words(where)
+        if m is not None:
+            return m
         m = self.plan.find_loose(where)
         if m is not None:
             return m
@@ -328,12 +381,74 @@ class Navigator:
             pass
         return None
 
+    _FILLER = {"the", "a", "an", "my", "on", "in", "at", "near", "by", "of", "and", "i", "am", "im",
+               "i'm", "is", "sitting", "lying", "standing", "now", "right", "just", "here", "there"}
+    _KIND_RANK = {"place": 0, "ambiguous": 1, "room": 2}
+
+    def _in_words(self, where):
+        """A place named somewhere inside a longer answer: 'i am in the room on the bed'
+        -> bed (which bed?), 'sitting on my bed in my room' -> my bed. Longer names
+        win, then a place over a room (it says more exactly where you are)."""
+        words = where.split()
+        found = []
+        for n in range(min(4, len(words)), 0, -1):
+            for i in range(len(words) - n + 1):
+                gram = words[i:i + n]
+                if n == 1 and gram[0] in self._FILLER:
+                    continue
+                m = self.plan.find(" ".join(gram))
+                if m is None and i > 0 and words[i - 1] == "my":
+                    m = self.plan.find("my " + " ".join(gram))
+                if m is not None:
+                    rank = self._KIND_RANK.get(m.kind, 3)
+                    if m.kind == "ambiguous" and all(self.plan.find(o) is not None and
+                                                     self.plan.find(o).kind == "room" for o in m.options):
+                        rank = self._KIND_RANK["room"]     # "room": which room, less exact than "bed"
+                    found.append((-n, rank, i, m))
+        if not found:
+            return None
+        found.sort(key=lambda f: f[:3])
+        best = found[0][3]
+        # "in the hall on the sofa", "parents' room, on the bed": the room says which one
+        rooms = {f[3].name for f in found if f[3].kind == "room"} or (
+            {self.room_hint} if self.room_hint else set())
+        for f in found:
+            m = f[3]
+            if m.kind != "ambiguous" or not rooms or (best.kind == "place" and m is not best):
+                continue
+            pick = [o for o in m.options if self.plan.find(o) is not None
+                    and self.plan.find(o).kind == "place" and self.plan.find(o).room in rooms]
+            if len(pick) == 1:
+                return self.plan.find(pick[0])
+        return best
+
     def _advance(self, heading, now):
         step = self.steps[self.i]
         if step.arrive:
             return self._arrive()
         self.i += 1
         return self._start_step(heading, now)
+
+    def _resettle(self, heading, now, moved, prev, want):
+        """The camera heading drifts while you walk, and under-reads turns. While you
+        walk straight between turns (heading steady, near where it should be), quietly
+        move the reference so the next turn is measured from where you really face."""
+        # Never absorb part of the turn we are waiting for: only drift away from it
+        # (or a few degrees either way) is re-measured. Judged on the average reading,
+        # since one reading is noisy.
+        if self.settle is not None:
+            since, base, total, n = self.settle
+            if abs(wrap(heading - (base + total / n))) <= SETTLE_STEADY_DEG:
+                total, n = total + wrap(heading - base), n + 1
+                self.settle = (since, base, total, n)
+                if now - since >= SETTLE_S and n >= 3:
+                    mean = base + total / n
+                    off = wrap(moved + wrap(mean - heading))       # average distance from `prev`
+                    if abs(off) <= SETTLE_NEAR_DEG and not (off * want > 0 and abs(off) > SETTLE_TOWARD_DEG):
+                        self.ref = wrap(mean - prev)
+                    self.settle = None
+                return
+        self.settle = (now, heading, 0.0, 1)
 
     @staticmethod
     def _reached(prev, target, turned):
@@ -394,6 +509,7 @@ class Navigator:
         self.hold_since = None
         want = wrap(target - prev)
         moved = wrap(turned - prev)
+        self._resettle(heading, now, moved, prev, want)
         if abs(want) < 150 and moved * want < 0 and abs(moved) >= 45:
             if self.wrong_since is None:
                 self.wrong_since = now
