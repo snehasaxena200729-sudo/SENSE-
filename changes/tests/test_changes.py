@@ -104,6 +104,10 @@ class RuleTests(unittest.TestCase):
         chair = (1150, 300, 1270, 650)
         self.assertTrue(rules.left_landmark(old, chair, {"bed": ("bed", (0, 250, 500, 700))}, W, WCFG))
         self.assertFalse(rules.left_landmark(old, chair, {}, W, WCFG))                      # out of view
+        renamed = {"brown bed": ("bed", (0, 250, 500, 700))}          # same bed, new colour name
+        self.assertTrue(rules.left_landmark(old, chair, renamed, W, WCFG))
+        two = dict(renamed, **{"white bed": ("bed", (600, 250, 900, 700))})
+        self.assertFalse(rules.left_landmark(old, chair, two, W, WCFG))   # which bed? say nothing
         self.assertFalse(rules.left_landmark(old, chair, {"bed": ("bed", (900, 250, 1140, 700))}, W, WCFG))
         movable = {"landmark": "cup", "landmark_category": "cup"}
         self.assertFalse(rules.left_landmark(movable, chair, {"cup": ("cup", (0, 600, 50, 650))}, W, WCFG))

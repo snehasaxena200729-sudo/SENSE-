@@ -45,9 +45,17 @@ def left_landmark(old, item_box, frame, frame_w, wcfg):
     lm = (old or {}).get("landmark")
     if not lm or item_box is None or (old.get("landmark_category") not in wcfg.stable_landmarks):
         return False
-    if lm not in frame:
-        return False                        # out of view: says nothing
-    _, box = frame[lm]
+    if lm in frame:
+        _, box = frame[lm]
+    else:
+        # Colour names can come out differently after a restart ("green plant"
+        # one day, "gray plant" the next). One thing of the landmark's kind in
+        # the picture is taken to be it; none or several says nothing.
+        same_kind = [b for k, (cat, b) in frame.items()
+                     if cat == old.get("landmark_category") and tuple(b) != tuple(item_box)]
+        if len(same_kind) != 1:
+            return False                    # out of view (or which one?): says nothing
+        box = same_kind[0]
     if g.intersection(item_box, box) > 0:
         return False
     near = min(wcfg.max_gap_frame_fraction * frame_w,
