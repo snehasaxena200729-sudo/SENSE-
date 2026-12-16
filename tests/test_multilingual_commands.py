@@ -214,7 +214,7 @@ def _english_phrases():
                 "Hi, where is my phone?", "Hey Sense, what is in front of me?", "Thank you."}
     files = glob.glob(os.path.join(ROOT, "tests", "*.py")) + glob.glob(os.path.join(ROOT, "tools", "stress_*.py"))
     for path in files:
-        if os.path.basename(path).startswith(("test_multilingual_", "stress_multilingual")):  # Hindi on purpose
+        if os.path.basename(path).startswith(("test_multilingual_", "stress_multilingual", "stress_navigation")):  # Hindi on purpose
             continue
         try:
             with open(path, encoding="utf-8") as f:
@@ -228,6 +228,35 @@ def _english_phrases():
                         and sum(c.isalpha() for c in s) >= 0.7 * len(s.replace(" ", "")):
                     phrases.add(s)
     return sorted(phrases)
+
+
+class HomeDirections(unittest.TestCase):
+    """'kitchen le chalo' -> 'take me to kitchen' (mapping/navigate.py)."""
+    CASES = {
+        "kitchen le chalo": "take me to kitchen",
+        "mujhe kitchen le chalo": "take me to kitchen",
+        "रसोई में ले चलो": "take me to kitchen",
+        "मुझे किचन ले चलो": "take me to kitchen",
+        "mere kamre mein le chalo": "take me to my room",
+        "मम्मी पापा के कमरे में ले चलो": "take me to parents' room",
+        "मंदिर कैसे जाऊं": "take me to mandir",
+        "bathroom jana hai": "take me to washroom",
+        "मेरे बाथरूम ले चलो": "take me to my washroom",
+        "main gate par hoon": "i am at main gate",
+        "मैं मंदिर के पास हूँ": "i am at mandir",
+        "dobara bolo": "repeat",
+        "आगे": "next",
+    }
+
+    def test_directions(self):
+        for hi, en in self.CASES.items():
+            with self.subTest(hi):
+                self.assertEqual(norm(hi).text, en)
+
+    def test_safety_words_still_win(self):
+        self.assertEqual(norm("bachao kitchen le chalo").text, "i need help")
+        self.assertEqual(norm("ruko").text, "stop looking")
+        self.assertEqual(norm("मेरा फोन कहाँ है").text, "where is my phone")
 
 
 class EnglishIsUnchanged(unittest.TestCase):

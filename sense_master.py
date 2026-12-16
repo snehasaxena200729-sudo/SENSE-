@@ -678,6 +678,13 @@ def answer_voice_query(user_text):
             print(f"SOS error: {e}")
             speak("Emergency alert triggered, but I could not send it. If you can, call someone for help.")
         return
+    # Home directions (mapping/navigate.py) are running: "next", "repeat", "stop", "how many
+    # steps left" go to them first. Returns None when no directions are running.
+    guide_reply = home_map.guide(user_text, current_time, heading=cumulative_camera_heading) \
+        if home_map is not None else None
+    if guide_reply:
+        speak(guide_reply)
+        return
     ocr_reply = ocr.handle_command(user_text, current_time) if ocr is not None else None
     if ocr_reply:  # "read this" / "keep reading" / "stop reading"; anything else goes on below
         speak(ocr_reply)

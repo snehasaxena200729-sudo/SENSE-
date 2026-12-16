@@ -125,7 +125,7 @@ class Clock:
 def session_case(rng):
     clock = Clock()
     run = f"run{rng.randint(1, 3)}"
-    home = mapping.HomeMap(sqlite3.connect(":memory:"), run, clock=clock)
+    home = mapping.HomeMap(sqlite3.connect(":memory:"), run, clock=clock, plan=False)   # stress_navigation.py: plan
     rooms, current, declared_at = [], None, None
     for _ in range(rng.randint(3, 12)):
         clock.t += rng.choice([1, 30, 300, 1200, 2400])
