@@ -13,7 +13,8 @@ You can also ask: **"What changed since this morning?"**, "Has anything moved
 since yesterday?", "What changed while I was away?" →
 "Since this morning, one thing changed: the chair was moved, now to the left of the table."
 
-In Hindi or Hinglish mode the warning is spoken in Hindi
+In Hindi or Hinglish you can ask "**subah se kya badla?**", "कल से क्या बदला?",
+"kal raat se kuch hila?", "kya kuch khiska?". In Hindi or Hinglish mode the warning is spoken in Hindi
 ("सावधान, आज सुबह से कुर्सी अपनी जगह से हटाई गई है: पहले वह बिस्तर के पास थी, अब मेज़ की बाईं ओर है").
 
 ## What it adds
@@ -97,7 +98,7 @@ multilingual_tts.py   the Hindi / Hinglish sentence
 ## Tests
 
 ```
-python -m pytest changes/tests        # 34 tests: time words, rules, two-run end-to-end, Hindi
+python -m pytest changes/tests        # 35 tests: time words, rules, two-run end-to-end, Hindi
 python tools/change_awareness_e2e.py  # the REAL sense_master.py loop, quit and restart, 5 scenarios
 ```
 

@@ -141,6 +141,17 @@ WHAT = _keys("kya", "kyaa", "what", "क्या")
 THIS = _keys("ye", "yeh", "yah", "ise", "isko", "iska", "isme", "this", "यह", "ये", "इसे", "इसको", "इसका", "इस")
 HOW_MANY = _keys("kitne", "kitni", "kitna", "कितने", "कितनी", "कितना")
 CHANGED = _keys("badla", "badli", "badal", "badle", "बदला", "बदली", "बदल", "बदले")
+# change awareness (changes/): "kuch hila?" / "subah se kya badla?" / "कल से कुछ हटाया?"
+MOVED = _keys("hila", "hili", "hile", "khiska", "khiski", "khiske", "hataya", "hatayi", "hataye",
+              "हिला", "हिली", "हिले", "खिसका", "खिसकी", "खिसके", "हटाया", "हटाई", "हटाए")
+SINCE_WORDS = [  # checked in order: "kal raat" before "kal"
+    (_keys("raat", "रात"), _keys("kal", "कल"), "since last night"),
+    (_keys("subah", "सुबह"), None, "since this morning"),
+    (_keys("dopahar", "dopehar", "दोपहर"), None, "since this afternoon"),
+    (_keys("shaam", "sham", "शाम"), None, "since this evening"),
+    (_keys("kal", "कल"), None, "since yesterday"),
+    (_keys("aaj", "आज"), None, "today"),
+]
 TELL = _keys("batao", "bataiye", "bataye", "bata", "बताओ", "बताइए", "बताइये", "बता")
 REMEMBER = _keys("yaad", "याद")
 DESCRIBE = _keys("kaisa", "kaisi", "kaise", "कैसा", "कैसी", "कैसे")
@@ -237,11 +248,11 @@ HINGLISH_MARKERS = (_keys("kahan", "kahaan", "kaha", "kidhar", "hai", "hain", "m
                           "ruko", "bachao", "yeh", "apna", "apni", "kaun", "hoon", "padho", "dheere", "khojo",
                           "rakhna", "kijiye", "chabi", "kursi", "darwaza", "botal", "bistar", "joote",
                           "chashma", "mez", "seedhi", "chalo", "jao", "pahunchao", "rasoi", "kamra", "kamre",
-                          "dobara", "agla"))
+                          "dobara", "agla", "hila", "hili", "khiska", "khiski", "hataya", "subah", "raat"))
 # ('hai' is safe as a marker: Whisper writes the English greeting as "Hi".)
 
 _ALL_KNOWN = (set(OBJECT_KEYS) | PEOPLE_WORDS | MY | WHERE | FIND | HELP | SOS_ALWAYS | WHAT | THIS | HOW_MANY
-              | CHANGED | TELL | REMEMBER | DESCRIBE | SEE | AROUND | STOP | QUIET | READ | SLOW | FAST | WHO
+              | CHANGED | MOVED | set().union(*(w for w, _, _ in SINCE_WORDS)) | TELL | REMEMBER | DESCRIBE | SEE | AROUND | STOP | QUIET | READ | SLOW | FAST | WHO
               | CAME | AM_I | IS | FILLER | set().union(*QUALIFIERS.values())
               | GO | ROOM_WORD | PARENTS | AGAIN | NEXT | set().union(*PLACE_WORDS.values()))
 
@@ -446,7 +457,10 @@ def _rewrite(raw_tokens, known_names=None):
             return f"how many {PLURAL.get(obj.split()[-1], obj)}"
         return "how many people"
 
-    if has(CHANGED):
+    if has(CHANGED) or has(MOVED):
+        for words, also, since in SINCE_WORDS:
+            if has(words) and (also is None or has(also)):
+                return f"what changed {since}"
         return "what changed"
 
     if has(WHO):
