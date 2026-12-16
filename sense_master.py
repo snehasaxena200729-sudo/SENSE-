@@ -222,6 +222,7 @@ frame_count = 0
 
 from personal.matcher import CONFUSABLE as personal_matcher_confusable   # phone <-> remote
 from class_vote import ClassVote
+from ear_errors import EarErrors
 class_votes = ClassVote()                     # per-track class, held steady across frames
 
 ALLOWED_ITEMS = {
@@ -1427,6 +1428,7 @@ def listen_in_background(whisper_opts=None):
     global is_listening
     is_listening = True
     t0 = time.time()
+    stage = "mic"   # which step failed, for a clearer spoken message (ear_errors.py)
     try:
         subprocess.run(["killall", "say"], stderr=subprocess.DEVNULL)
         # Bug fix ("this is Sneha" heard as just the name): opening the Mac microphone
@@ -1448,6 +1450,8 @@ def listen_in_background(whisper_opts=None):
             audio = recognizer.listen(source, timeout=LISTEN_START_TIMEOUT_S,
                                       phrase_time_limit=LISTEN_MAX_PHRASE_S)
         t_rec = time.time()
+        stage = "transcribe"
+        ear_errors.ok()
         # Microphone is released before the (slower) transcription
         opts = whisper_opts or {"model": "tiny"}
         if "language" not in opts:            # English mode
@@ -1473,12 +1477,14 @@ def listen_in_background(whisper_opts=None):
             # Do NOT answer here: hand the text to the main thread.
             voice_queue.put(("text", text))
     except sr.WaitTimeoutError:
+        ear_errors.ok()   # the mic opened and listened: it works
         voice_queue.put(("error", "I didn't hear anything. Press space and speak after the beep."))
     except Exception as e:
-        print(f"Ear note: {e}")
-        voice_queue.put(("error", "Sorry, I had trouble hearing that."))
+        voice_queue.put(("error", ear_errors.sentence(stage, e)))
     finally:
         is_listening = False
+
+ear_errors = EarErrors()   # mic vs speech-recognition failures, with guidance
 
 hindi_whisper = language_config.WhisperCache()   # one model, loaded once (listener thread only)
 
