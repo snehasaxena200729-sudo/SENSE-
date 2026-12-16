@@ -9,8 +9,12 @@ class WhereaboutsConfig:
     # Items people misplace. These are SENSE category names (sense_master's
     # ALLOWED_ITEMS values); items you taught ("my bottle") carry their base
     # category, so they are included automatically.
+    # "chair" is here for change awareness (changes/): "the chair has been
+    # moved since this morning" compares where it stands next to the bed or
+    # the table. Furniture never gets a surface (a chair is not ON the table).
     item_categories: frozenset = frozenset(
-        {"phone", "remote", "cup", "bottle", "book", "laptop", "mouse", "bag"})
+        {"phone", "remote", "cup", "bottle", "book", "laptop", "mouse", "bag", "chair"})
+    no_surface_categories: frozenset = frozenset({"chair"})
 
     # Surfaces and the part of their box (from the top) where a resting item's
     # bottom edge can be. From a standing or sitting camera the top of a table
