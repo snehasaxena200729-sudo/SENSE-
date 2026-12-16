@@ -1,0 +1,287 @@
+"""Routine reminders: "remind me to take my medicine at 9 pm".
+
+Spoken by SENSE at the time, in the main loop (no thread). Rules:
+  * a reminder never talks over a safety warning, over SENSE speaking, or into
+    the open microphone: it waits (it is never dropped, unlike other news);
+  * "Reminder: take your medicine." is said again after 5 minutes, at most
+    twice more, until you say "done" / "got it" / "okay";
+  * "snooze" / "later" / "remind me again in 10 minutes" moves it;
+  * every day ("every day at 8 am", "roz subah 8 baje") comes back the next day;
+  * reminders live in sense_memory.db (table `reminders`) and survive restarts.
+    At start, one missed in the last 2 hours is said ("You missed a reminder
+    at 9 PM: ..."); older one-time ones are only marked missed.
+  * cancelling keeps the row (state "cancelled"): nothing is deleted.
+"""
+
+import re
+import time
+
+from . import parse as P
+
+RING_AGAIN_S = 300.0        # say it again after 5 minutes without "done"
+MAX_RINGS = 3
+ACK_WINDOW_S = 600.0        # "done" counts for 10 minutes after a reminder was said
+MISSED_SAY_S = 7200.0       # at start, say reminders missed in the last 2 hours
+SNOOZE_S = 600.0
+
+ACK = re.compile(r"^(?:ok|okay|ok done|okay done|done|i'?m done|i am done|got it|thanks|thank you|"
+                 r"thank you sense|yes|i did it|i have done it|did it|taken|i took it|i've taken it|"
+                 r"i have taken it|ho gaya|ho gayi|theek hai|thik hai|haan|accha|achha|le li|kar liya|"
+                 r"stop reminder|stop the reminder|stop reminding me)$")
+SNOOZE = re.compile(r"^(?:snooze|later|not now|remind me later|remind me again(?: later)?|baad mein|baad me)$")
+SNOOZE_IN = re.compile(r"^(?:snooze|remind me again|remind me)\s+(?:in|after)\s+(.+)$")
+LIST = re.compile(r"\b(?:(?:what|which) (?:are|is) my reminders?|list (?:my |all )?reminders|my reminders|"
+                  r"(?:do i have )?any reminders|show (?:my )?reminders|reminders|what reminders(?: do i have)?|"
+                  r"mere reminders?)\b")
+CANCEL = re.compile(r"^(?:please\s+)?(?:cancel|delete|remove|stop|clear|forget)\s+(?:the |my |all |all my |all the )?"
+                    r"(?:(.+?)\s+)?reminders?(?:\s+(?:for|about|to)\s+(.+))?$")
+CANCEL_ALL = re.compile(r"\ball (?:my |the )?reminders\b|\breminders all\b")
+
+_SCHEMA = """CREATE TABLE IF NOT EXISTS reminders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task TEXT NOT NULL,
+    due REAL NOT NULL,
+    repeat TEXT NOT NULL DEFAULT 'none',
+    state TEXT NOT NULL DEFAULT 'active',      -- active | done | cancelled | missed
+    rings INTEGER NOT NULL DEFAULT 0,
+    last_ring REAL,
+    created REAL NOT NULL
+)"""
+
+
+def _clean(text):
+    t = (text or "").lower().replace("’", "'")
+    t = re.sub(r"[^a-z0-9':. ]+", " ", t)
+    t = re.sub(r"\s+", " ", t).strip(" .")
+    t = re.sub(r"^(?:sense|hey sense|ok sense|okay sense)\s+", "", t)
+    return t
+
+
+class Reminders:
+    def __init__(self, conn, clock=time.time, localtime=time.localtime, mktime=time.mktime):
+        self.conn = conn
+        self.clock = clock
+        self.localtime, self.mktime = localtime, mktime
+        self.conn.execute(_SCHEMA)
+        self.conn.commit()
+        self.asking = None           # task waiting for "when?"
+        self.last_rung = None        # (id, time) of the reminder said last
+        self._next_due = None        # cache: earliest due among active rows
+
+    # ------------------------------------------------------------ storage
+    def _rows(self, where="state = 'active'", args=()):
+        cur = self.conn.execute(f"SELECT id, task, due, repeat, rings, last_ring FROM reminders "
+                                f"WHERE {where} ORDER BY due", args)
+        return [dict(zip(("id", "task", "due", "repeat", "rings", "last_ring"), r)) for r in cur.fetchall()]
+
+    def active(self):
+        return self._rows()
+
+    def _add(self, task, due, repeat, now):
+        cur = self.conn.execute("INSERT INTO reminders (task, due, repeat, created) VALUES (?, ?, ?, ?)",
+                                (task, float(due), repeat, float(now)))
+        self.conn.commit()
+        self._next_due = None
+        return cur.lastrowid
+
+    def _set(self, rid, **cols):
+        sets = ", ".join(f"{k} = ?" for k in cols)
+        self.conn.execute(f"UPDATE reminders SET {sets} WHERE id = ?", (*cols.values(), rid))
+        self.conn.commit()
+        self._next_due = None
+
+    def _finish(self, row, now, state="done"):
+        """One-time: done/missed. Every day: the same time tomorrow (or the next one after now)."""
+        if row["repeat"] == "daily" and state != "cancelled":
+            nxt = row["due"]
+            while nxt <= now + 30:
+                nxt += 86400
+            self._set(row["id"], due=nxt, rings=0, last_ring=None)
+        else:
+            self._set(row["id"], state=state)
+
+    # ------------------------------------------------------------ voice
+    def handle(self, text, now=None, requests_only=False):
+        """The reply for a reminder sentence, or None (not about reminders).
+        requests_only: only 'remind me ...' (used before the Hindi/Hinglish rewrite,
+        so a romanised 'roz 8 baje dawai ki yaad dilana' is read as said)."""
+        now = self.clock() if now is None else now
+        t = _clean(text)
+        if not t:
+            return None
+        if requests_only:
+            if self.asking is None and P.is_reminder_request(t) and not CANCEL.match(t) \
+                    and not (LIST.search(t) and not P.is_reminder_request(t.replace("reminders", ""))):
+                return self.handle(text, now)
+            return None
+        ringing = self.last_rung is not None and now - self.last_rung[1] <= ACK_WINDOW_S
+        if ringing and ACK.match(t):
+            row = self._by_id(self.last_rung[0])
+            self.last_rung = None
+            if row is not None and row["rings"] > 0:
+                self._finish(row, now)
+                return "Okay." + (f" I'll remind you again tomorrow {P.clock_words(row['due'], self.localtime)}."
+                                  if row["repeat"] == "daily" else "")
+            return "Okay."
+        if ringing and (SNOOZE.match(t) or SNOOZE_IN.match(t)):
+            row = self._by_id(self.last_rung[0])
+            self.last_rung = None
+            if row is None:
+                return None
+            delay = SNOOZE_S
+            m = SNOOZE_IN.match(t)
+            if m:
+                due, _, _ = P.parse_when("in " + m.group(1), now, self.localtime, self.mktime)
+                if due:
+                    delay = max(60.0, due - now)
+            if row["repeat"] == "daily":       # a snoozed daily one: a one-time copy, the daily stays
+                self._finish(row, now)
+                self._add(row["task"], now + delay, "none", now)
+            else:
+                self._set(row["id"], due=now + delay, rings=0, last_ring=None)
+            return f"Okay, I'll remind you {P.say_time(now + delay, now, self.localtime)}."
+        if self.asking is not None:
+            due, repeat, _ = P.parse_when(t, now, self.localtime, self.mktime)
+            task, self.asking = self.asking, None
+            if due is not None:
+                return self._confirm(task, due, repeat, now)
+            if P.is_reminder_request(t):
+                pass                            # a new request: handled below
+            else:
+                return None                     # not a time: the sentence goes on as usual
+        if CANCEL.match(t) and re.search(r"\breminders?\b", t):
+            return self._cancel(t, now)
+        if LIST.search(t) and not P.is_reminder_request(t.replace("reminders", "")):
+            return self._list(now)
+        req = P.parse(t, now, self.localtime, self.mktime)
+        if req is None:
+            return None
+        if not req.task:
+            return "What should I remind you about? Say for example: remind me to take my medicine at 9 PM."
+        if req.due is None:
+            self.asking = req.task
+            return f"When should I remind you to {req.task}? Say for example: at 9 PM, or in 10 minutes."
+        return self._confirm(req.task, req.due, req.repeat, now)
+
+    def _confirm(self, task, due, repeat, now):
+        self._add(task, due, repeat, now)
+        when = P.say_time(due, now, self.localtime)
+        if repeat == "daily":
+            return f"Okay. Every day at {P.clock_words(due, self.localtime)}, I'll remind you to {task}."
+        return f"Okay. I'll remind you to {task} {when}."
+
+    def _by_id(self, rid):
+        rows = self._rows("id = ?", (rid,))
+        return rows[0] if rows else None
+
+    def _list(self, now):
+        rows = self.active()
+        if not rows:
+            return "You have no reminders."
+        parts = []
+        for r in rows[:5]:
+            when = (f"every day at {P.clock_words(r['due'], self.localtime)}" if r["repeat"] == "daily"
+                    else P.say_time(r["due"], now, self.localtime))
+            parts.append(f"{r['task']}, {when}")
+        more = f" And {len(rows) - 5} more." if len(rows) > 5 else ""
+        n = len(rows)
+        return f"You have {n} reminder{'s' if n != 1 else ''}: " + "; ".join(parts) + "." + more
+
+    def _cancel(self, t, now):
+        rows = self.active()
+        if not rows:
+            return "You have no reminders."
+        if CANCEL_ALL.search(t):
+            for r in rows:
+                self._set(r["id"], state="cancelled")
+            return f"Okay, I cancelled all {len(rows)} reminders." if len(rows) > 1 else "Okay, I cancelled your reminder."
+        m = CANCEL.match(t)
+        words = " ".join(g for g in m.groups() if g) if m else ""
+        words = set(P.you(words).split()) - {"the", "my", "your", "a", "to", "reminder", "reminders", "for", "about"}
+        if not words:
+            if len(rows) == 1:
+                self._set(rows[0]["id"], state="cancelled")
+                return f"Okay, I cancelled the reminder to {rows[0]['task']}."
+            return "Which reminder? Say for example: cancel the " + rows[0]["task"].split()[-1] + " reminder."
+        scored = sorted(((len(words & set(r["task"].split())), r) for r in rows), key=lambda x: -x[0])
+        if scored[0][0] == 0:
+            return "I couldn't find that reminder. Say: what are my reminders."
+        if len(scored) > 1 and scored[1][0] == scored[0][0]:
+            return "More than one reminder matches. Say: what are my reminders, then cancel one by its words."
+        r = scored[0][1]
+        self._set(r["id"], state="cancelled")
+        return f"Okay, I cancelled the reminder to {r['task']}."
+
+    # ------------------------------------------------------------ time passing
+    def startup(self, now=None):
+        """Call once at start. Returns a sentence for a recently missed reminder, or None."""
+        now = self.clock() if now is None else now
+        said = []
+        for r in self.active():
+            if r["due"] > now:
+                continue
+            if r["repeat"] == "daily":
+                if now - r["due"] <= MISSED_SAY_S:
+                    said.append(r)
+                self._finish(r, now)
+            elif now - r["due"] <= MISSED_SAY_S:
+                said.append(r)
+                self._set(r["id"], state="missed")
+            else:
+                self._set(r["id"], state="missed")
+        if not said:
+            return None
+        r = said[-1]
+        extra = f" and {len(said) - 1} more" if len(said) > 1 else ""
+        return (f"You missed a reminder at {P.clock_words(r['due'], self.localtime)}: {r['task']}{extra}. "
+                f"Say: what are my reminders.")
+
+    def tick(self, now=None, can_speak=True):
+        """Call every frame. Returns the sentence to say now, or None."""
+        now = self.clock() if now is None else now
+        if self._next_due is None:
+            rows = self.active()
+            nxt = [r["due"] if not r["last_ring"] else max(r["due"], r["last_ring"] + RING_AGAIN_S) for r in rows]
+            self._next_due = min(nxt) if nxt else float("inf")
+        if now < self._next_due or not can_speak:
+            return None
+        for r in self.active():
+            if r["due"] > now:
+                continue
+            if r["last_ring"] is not None and now - r["last_ring"] < RING_AGAIN_S:
+                continue
+            if r["rings"] >= MAX_RINGS:
+                self._finish(r, now)
+                continue
+            self._set(r["id"], rings=r["rings"] + 1, last_ring=now)
+            self.last_rung = (r["id"], now)
+            again = " Say done when you have." if r["rings"] == 0 else ""
+            print(f"⏰ Reminder {r['id']} (ring {r['rings'] + 1}): {r['task']}")
+            return f"Reminder: {r['task']}.{again}"
+        self._next_due = None
+        return None
+
+
+class _Disabled:
+    def handle(self, *a, **k):
+        return None
+
+    def tick(self, *a, **k):
+        return None
+
+    def startup(self, *a, **k):
+        return None
+
+
+def create(conn=None):
+    """Reminders on memory_db's connection; never raises (SENSE runs without them)."""
+    try:
+        if conn is None:
+            import memory_db
+            conn = memory_db._get_conn()
+        r = Reminders(conn)
+        print(f"⏰ Reminders on ({len(r.active())} active).")
+        return r
+    except Exception as e:  # noqa: BLE001
+        print(f"⏰ Reminders off ({e!r})")
+        return _Disabled()
