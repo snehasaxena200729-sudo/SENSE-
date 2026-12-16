@@ -457,7 +457,8 @@ def _rewrite(raw_tokens, known_names=None):
             return f"how many {PLURAL.get(obj.split()[-1], obj)}"
         return "how many people"
 
-    if has(CHANGED) or has(MOVED):
+    # "mera phone kahan hataya?" is still "where is my phone?", not "what changed?"
+    if has(CHANGED) or (has(MOVED) and not has(WHERE)):
         for words, also, since in SINCE_WORDS:
             if has(words) and (also is None or has(also)):
                 return f"what changed {since}"

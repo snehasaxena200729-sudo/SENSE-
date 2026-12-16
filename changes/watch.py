@@ -33,6 +33,11 @@ from .timewords import since_words
 TRIP_CATEGORIES = {"chair", "table", "couch", "bench", "suitcase", "bicycle", "plant", "bed"}
 
 
+def _unnumbered(name):
+    """identity.py numbers a second look-alike ("chair 2"); the number is never spoken."""
+    return re.sub(r"\s+\d+$", "", name)
+
+
 def _earlier(when):
     """'since this morning' -> 'this morning'; 'in the last 20 minutes' -> '20 minutes ago'."""
     if when.startswith("since "):
@@ -75,6 +80,8 @@ class ChangeWatch:
         self.clock = clock
         self._said = {}          # name -> time of the last change said
         self._baseline = {}      # name -> (place from before this look, when it was taken)
+        self._room_base = {}     # name -> its room from before (mapping/), until the room is steady
+        self._room_now = None    # (room id you are in, since when)
         self._errors = set()
         self.changes = []        # every change this run (for tests and the terminal)
 
@@ -129,6 +136,14 @@ class ChangeWatch:
             return self._report_lookalike(name, yours_name, category, old["seen_at"], old_place, new_place, now)
         return self._report(name, category, old["seen_at"], old_place, new_place, now)
 
+    def _room_unwatched(self, prev_room, now):
+        """Another room is only news across a restart, or after a long time:
+        within a run you have most likely carried it there yourself."""
+        if prev_room.get("seen_at") is None:
+            return False
+        return prev_room.get("session_id") != self.session_id or \
+            now - prev_room["seen_at"] >= self.cfg.room_min_gap_s
+
     def _usable(self, old, now):
         return bool(old) and rules.unwatched(old.get("seen_at"), old.get("session_id"),
                                              self.session_id, now, self.cfg)
@@ -146,11 +161,27 @@ class ChangeWatch:
 
     @_safe
     def on_room(self, name, category, prev_room, cur_room, now=None, zone=None):
+        """prev_room: the item's stored room (mapping/ObjectRooms.get) BEFORE this
+        sighting is written; cur_room: the room SENSE believes you are in."""
         now = self.clock() if now is None else now
         name = name.lower()
-        if not prev_room or not rules.unwatched(prev_room.get("seen_at"), prev_room.get("session_id"),
-                                                self.session_id, now, self.cfg):
+        # The room you are in must be steady first: right after a start the
+        # room guess can be wrong for a moment, and the caller overwrites the
+        # item's room every second, so the place from before is kept here.
+        cur_id = (cur_room or {}).get("id")
+        if cur_id is None:
             return None
+        if self._room_now is None or self._room_now[0] != cur_id:
+            self._room_now = (cur_id, now)
+        base = self._room_base.get(name)
+        if base is None:
+            if not prev_room or not self._room_unwatched(prev_room, now):
+                return None
+            base = self._room_base[name] = prev_room
+        if now - self._room_now[1] < self.cfg.room_settle_s:
+            return None                           # wait: is that really the room?
+        self._room_base.pop(name, None)
+        prev_room = base
         if not rules.room_change(prev_room, cur_room, category, self.is_personal(name), self.cfg):
             return None
         old_place = "in " + answers.spoken_room(prev_room.get("room_name"))
@@ -165,7 +196,7 @@ class ChangeWatch:
         self._said[name] = now
         when = since_words(since_ts, now)
         verb = "has been moved" if when.startswith("since") else "was moved"
-        subject = self.spoken_name(name)
+        subject = self.spoken_name(_unnumbered(name))
         # one sentence (a colon, not a full stop), so multilingual_tts.py can
         # translate it as a whole and match "it" to the thing's gender in Hindi
         text = f"{subject} {verb} {when}"
@@ -181,7 +212,8 @@ class ChangeWatch:
         self.changes.append({"name": name, "ts": now, "since": since_ts, "from": old_place,
                              "to": new_place, "text": text})
         print(f"🔄 CHANGED: '{name}' {old_place or '?'} -> {new_place or '?'} ({when})")
-        zone_words = (new_place or "").replace("here in ", "in ") or None
+        # "where was it before?" says "Now it is <zone>": never leave it empty
+        zone_words = (new_place or "").replace("here in ", "in ") or "somewhere else"
         self.log_event(now, name, "MOVED", zone_words, None, self.session_id, None,
                        f"from {old_place}" if old_place else None)
         self.announce(name, text, category in TRIP_CATEGORIES)
@@ -195,7 +227,7 @@ class ChangeWatch:
             return None
         self._said[yours] = now
         when = since_words(since_ts, now)
-        kind = (self.spoken_name(name).split() or ["it"])[-1]       # "the blue phone" -> "phone"
+        kind = category or "thing"                                 # "phone", never "phone 2"
         earlier = _earlier(when)
         text = (f"{earlier[0].upper() + earlier[1:]}, {self.spoken_name(yours)} was {old_place}. "
                 f"A {kind} that looks like yours is now {new_place or 'somewhere else'}. "
@@ -209,6 +241,7 @@ class ChangeWatch:
     def forget(self, name):
         self._said.pop(name.lower(), None)
         self._baseline.pop(name.lower(), None)
+        self._room_base.pop(name.lower(), None)
 
 
 def create(session_id, **kw):

@@ -16,7 +16,7 @@ Never opens the camera, never starts a thread, never calls the network.
 """
 
 from .config import ChangeConfig
-from .timewords import parse_since, since_words
+from .timewords import changes_in_period, parse_since, since_words
 from .watch import ChangeWatch, create
 
-__all__ = ["ChangeConfig", "ChangeWatch", "create", "parse_since", "since_words"]
+__all__ = ["ChangeConfig", "ChangeWatch", "changes_in_period", "create", "parse_since", "since_words"]

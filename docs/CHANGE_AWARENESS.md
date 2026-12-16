@@ -9,7 +9,8 @@ before you looked away, or before SENSE was restarted, it tells you:
 > "Your bottle has been moved since yesterday evening: it was in the kitchen,
 > now it is here in your room."
 
-You can also ask: **"What changed since this morning?"**, "Has anything moved
+You can also ask: **"What changed since this morning?"** (moves, and things that
+disappeared and were not seen again), "Has anything moved
 since yesterday?", "What changed while I was away?" →
 "Since this morning, one thing changed: the chair was moved, now to the left of the table."
 
@@ -49,7 +50,10 @@ when a sighted friend would agree (`changes/rules.py`):
   chair" could be either chair), nothing is said. Your own taught items
   ("my bottle") are recognised by their look, so they are exempt.
 * **Another room** is only believed for things there is usually one of (phone,
-  laptop, remote, bag, mouse) and your own items. The chair in the kitchen and
+  laptop, remote, bag, mouse) and your own items; only across a restart or
+  after 30 minutes (within a run you most likely carried it yourself); and only
+  once the room you are in has been the same for 8 seconds (a guess right
+  after a start can be wrong for a moment). The chair in the kitchen and
   the chair in the bedroom are two chairs, so furniture is only ever compared
   within one room.
 * Each thing is announced at most once every 10 minutes.
@@ -102,7 +106,7 @@ multilingual_tts.py   the Hindi / Hinglish sentence
 ## Tests
 
 ```
-python -m pytest changes/tests        # 35 tests: time words, rules, two-run end-to-end, Hindi
+python -m pytest changes/tests        # 42 tests: time words, rules, two-run end-to-end, Hindi
 python tools/change_awareness_e2e.py  # the REAL sense_master.py loop, quit and restart, 5 scenarios
 ```
 

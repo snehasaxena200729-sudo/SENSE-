@@ -84,3 +84,25 @@ def parse_since(text, now):
                 words = words.replace("this ", "yesterday ")
             return ts, words
     return None
+
+
+def changes_in_period(events):
+    """The changes worth telling for "what changed since this morning?".
+
+    events: the events table since then, oldest first. Per item, what is
+    still true at the end of the period:
+      * moved (MOVED, or came back somewhere else)  -> the last move
+      * disappeared (GONE) and not seen again       -> GONE
+    "Out of view" (you turned away) and plain sightings are not changes, and
+    a thing that disappeared and then came back in the same place is no news.
+    """
+    state = {}
+    for ev in events:
+        kind, name = ev["type"], ev["name"]
+        if kind == "MOVED" or (kind == "RETURNED" and ev.get("detail")):
+            state[name] = dict(ev, type="MOVED")
+        elif kind == "GONE":
+            state[name] = ev
+        elif kind in ("RETURNED", "APPEARED") and state.get(name, {}).get("type") == "GONE":
+            del state[name]           # it came back where it was
+    return sorted(state.values(), key=lambda e: e["ts"])
