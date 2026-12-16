@@ -633,6 +633,56 @@ def _moved(m, lang):
     return out if lang == HINDI else out[0].upper() + out[1:]
 
 
+# ---- "looks like yours" (changes/watch.py, a taught item after a restart) --
+_EARLIER = {"this morning": ("आज सुबह", "aaj subah"), "this afternoon": ("आज दोपहर", "aaj dopahar"),
+            "this evening": ("आज शाम", "aaj shaam"), "earlier tonight": ("आज रात", "aaj raat"),
+            "last night": ("कल रात", "kal raat"), "yesterday morning": ("कल सुबह", "kal subah"),
+            "yesterday afternoon": ("कल दोपहर", "kal dopahar"), "yesterday evening": ("कल शाम", "kal shaam")}
+
+
+def _earlier(text, lang):
+    t = (text or "").strip().lower()
+    if t in _EARLIER:
+        return _EARLIER[t][_ix(lang)]
+    if t in _WEEKDAYS:
+        day = _WEEKDAYS[t][_ix(lang)]
+        return f"{day} को" if lang == HINDI else f"{day} ko"
+    return _time_ago(t, lang)
+
+
+def _was_earlier(m, lang):      # "This morning, your phone was next to the green plant"
+    noun, g = _noun(m["obj"], lang)
+    when, place = _earlier(m["when"], lang), _spot(m["place"], lang)
+    if None in (noun, when, place):
+        return None
+    if lang == HINDI:
+        was = {"m": "था", "f": "थी", "mp": "थे", "fp": "थीं"}[g]
+    else:
+        was = {"m": "tha", "f": "thi", "mp": "the", "fp": "thin"}[g]
+    out = f"{when} {noun} {place} {was}"
+    return out if lang == HINDI else out[0].upper() + out[1:]
+
+
+def _looks_like_yours(m, lang):  # "A phone that looks like yours is now on the table, on your right"
+    noun, g = _noun(m["kind"], lang)
+    place = _spot(m["place"], lang)
+    if None in (noun, place):
+        return None
+    fem = g in ("f", "fp")
+    if lang == HINDI:
+        return f"{'आपकी' if fem else 'आपके'} {noun} {'जैसी' if fem else 'जैसा'} एक {noun} अब {place} है"
+    return f"{'Aapki' if fem else 'Aapke'} {noun} {'jaisi' if fem else 'jaisa'} ek {noun} ab {place} hai"
+
+
+def _if_yours(m, lang):         # "If it is yours, say: this is my phone" (the command stays English)
+    noun, g = _noun(m["kind"], lang)
+    if noun is None:
+        return None
+    own = ("आपकी" if g in ("f", "fp") else "आपका") if lang == HINDI else ("aapki" if g in ("f", "fp") else "aapka")
+    return (f"अगर यह {own} {noun} है, तो बोलिए: this is my {m['kind']}" if lang == HINDI
+            else f"Agar yeh {own} {noun} hai, to boliye: this is my {m['kind']}")
+
+
 # ---- "what changed?" answers (answers.summarise_changes) -----------------
 _PERIOD = {"today": ("आज", "aaj"), "this week": ("इस हफ़्ते", "is hafte"),
            "in the last day": ("पिछले एक दिन में", "pichhle ek din mein"),
@@ -702,6 +752,9 @@ PATTERNS = [
     (re.compile(r"^(?:(?P<since>[a-z ]+?), )?(?P<head>one|\d+) things? changed: (?P<items>.+?)"
                 r"(?:, and (?P<more>\d+) more)?$"), _changes),
     (re.compile(r"^nothing has changed that i noticed (?P<since>.+)$"), _nothing_since),
+    (re.compile(r"^(?P<when>[a-z0-9 ]+?), (?P<obj>(?:your|my) .+?) was (?P<place>.+)$"), _was_earlier),
+    (re.compile(r"^a (?P<kind>[a-z ]+?) that looks like yours is now (?P<place>.+)$"), _looks_like_yours),
+    (re.compile(r"^if it is yours, say: this is my (?P<kind>[a-z ]+)$"), _if_yours),
     (re.compile(r"^(?P<careful>careful, )?(?P<obj>.+?) (?:has been|was) moved (?P<when>since [a-z ]+|in the last \d+ \w+)"
                 r"(?:: (?:it was (?P<old>.+?), now it is (?P<new>.+)|it is no longer (?P<gone>.+)))?$"), _moved),
     (re.compile(rf"^careful, (?P<obj>.+?) (?P<dir>{_DIR_RE}), (?P<dist>.+)$"), _careful),

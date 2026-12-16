@@ -97,7 +97,7 @@ multilingual_tts.py   the Hindi / Hinglish sentence
 ## Tests
 
 ```
-python -m pytest changes/tests        # 33 tests: time words, rules, two-run end-to-end, Hindi
+python -m pytest changes/tests        # 34 tests: time words, rules, two-run end-to-end, Hindi
 python tools/change_awareness_e2e.py  # the REAL sense_master.py loop, quit and restart, 5 scenarios
 ```
 
