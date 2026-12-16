@@ -83,14 +83,17 @@ python -m pytest changes/tests        # 27 tests: time words, rules, two-run end
 
 ## Mac test (5 minutes)
 
-1. Phone on the table with the laptop beside it (gap of a hand or less). Run
-   `python sense_master.py`, hold the camera still on them for 3 s. The terminal
-   shows a line like `📍 phone: on the table, to the left of the laptop`.
-2. Quit (q). Move the phone to the far end of the table (laptop still in the
+The MacBook is the camera, so it can't be the landmark: use a potted plant, a
+TV or a chair, something that rarely moves.
+
+1. Phone on the table with a potted plant beside it (a hand's width apart or
+   less). Run `python sense_master.py`, hold the camera still on them for 3 s.
+   The terminal shows a line like `📍 phone: on the table, to the left of the green plant`.
+2. Quit (q). Move the phone well away from the plant (plant still in the
    picture), or onto the bed. Start SENSE again and point at it for 3 s.
-   → "The phone was moved in the last 2 minutes: it was next to the laptop, now it is ..."
+   → "The phone was moved in the last 2 minutes: it was next to the green plant, now it is ..."
    and a `🔄 CHANGED:` line in the terminal.
 3. Ask **"What changed today?"** → "Today, one thing changed: the phone was moved, ..."
-4. Quit, put nothing back, start again: nothing is said about the phone (it is where it was last time).
+4. Quit, change nothing, start again: nothing is said about the phone (it is where it was last time).
 5. A chair: stand it next to the bed, show it for 3 s, quit, move it away from
    the bed (bed still in view), start again → "Careful, the chair has been moved ...".
