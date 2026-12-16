@@ -62,7 +62,7 @@ cp ~/sense_memory_backup.db sense_memory.db
 | "This is my water bottle" | Teaches a personal item |
 | "This is Sneha" | Learns Sneha's **face** (look at the camera for about 2 seconds). Everyone else stays "a person" |
 | "Rename my bottle to my medicine" / "Change my bottle to medicine" | Renames a taught item or person; it keeps its look, place and history |
-| "Help me" / "Emergency" / "SOS" | Records an alert, keeps one snapshot and sends it to the guardian by **Telegram or SMS** (set up in the dashboard). Says honestly whether it was sent. See `docs/GUARDIAN_DASHBOARD.md` |
+| "Help" / "Help me" / "Emergency" / "SOS" | Records an alert, keeps one snapshot and sends it to the guardian by **Telegram or SMS** (set up in the dashboard). Says honestly whether it was sent. See `docs/GUARDIAN_DASHBOARD.md` |
 | "Forget my bottle" / "Forget Sneha" | Deletes the profile, memory and history (privacy) |
 | "Be quiet" / "Normal mode" / "Talk more" | Changes the alert level (saved between runs) |
 | "Speak slower" / "Speak faster" | Changes the speech rate (saved between runs) |

@@ -1416,12 +1416,16 @@ def listen_in_background(whisper_opts=None):
         t_rec = time.time()
         # Microphone is released before the (slower) transcription
         opts = whisper_opts or {"model": "tiny"}
-        if "language" not in opts:            # English: exactly the call used before
+        if "language" not in opts:            # English mode
             language_config.release_other_models(recognizer, opts["model"])   # after Hindi mode
             hindi_whisper.clear()
+            # English mode means English: without a language Whisper guessed the language
+            # itself, and on Sneha's Mac (16 Dec) it wrote English speech in Devanagari
+            # ("किषन, काब है?"). Hindi is only listened for in Hindi / Hinglish mode.
             text = recognizer.recognize_whisper(
                 audio,
                 model=opts["model"],
+                language="english",
                 initial_prompt=whisper_prompt
             ).strip()
         else:                                 # Hindi / Hinglish (language_config.py)
