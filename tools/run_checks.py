@@ -304,6 +304,21 @@ def main():
     results.append(("Home directions stress test", r.returncode == 0,
                     [] if r.returncode == 0 else tail[-15:], tail[-1] if tail else "?"))
 
+    print("== Reminders tests (reminders/tests/)")
+    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "reminders/tests", "-t", "."],
+                       cwd=ROOT, capture_output=True, text=True)
+    tail = (r.stderr or r.stdout).strip().splitlines()
+    summary = next((l for l in reversed(tail) if l.startswith("Ran ")), "?")
+    results.append(("reminders tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
+                    summary + " " + (tail[-1] if tail else "")))
+
+    print("== Reminders: 10,000-case stress test (tools/stress_reminders.py)")
+    r = subprocess.run([sys.executable, os.path.join("tools", "stress_reminders.py")], cwd=ROOT,
+                       capture_output=True, text=True)
+    tail = (r.stdout or r.stderr).strip().splitlines()
+    results.append(("reminders stress test", r.returncode == 0,
+                    [] if r.returncode == 0 else tail[-15:], tail[-1] if tail else "?"))
+
     print("== Hindi / Hinglish: 10,000-case stress test (tools/stress_multilingual.py)")
     r = subprocess.run([sys.executable, os.path.join("tools", "stress_multilingual.py")], cwd=ROOT,
                        capture_output=True, text=True)
