@@ -43,8 +43,8 @@ The dashboard has a **Reminders** page:
 
 ## Limits
 
-- The list of reminders ("what are my reminders?") and the missed-reminder
-  sentence are spoken in English, also in Hindi mode.
+- The list of reminders ("what are my reminders?", "मेरे रिमाइंडर") is spoken
+  in English, also in Hindi mode. Every other reminder sentence is in Hindi.
 - Only "every day" repeats (not "every Monday").
 - The reminder is spoken, not shown, so SENSE must be running. Use the phone's
   own alarm for anything critical, such as a medicine that must not be missed.
