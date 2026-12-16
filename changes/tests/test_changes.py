@@ -265,6 +265,24 @@ class HindiTests(unittest.TestCase):
                          "पिछले 25 मिनट में फोन अपनी जगह से हटाया गया है: पहले वह मेज़ पर था, "
                          "अब यहाँ आपके कमरे में है।")
 
+    def test_what_changed_answer(self):
+        import multilingual_tts as m
+        evs = [{"name": "the chair", "type": "MOVED", "zone": "to the left of the table", "ts": 2},
+               {"name": "the white cup", "type": "GONE", "zone": "on your left", "ts": 1}]
+        text = answers.summarise_changes(evs, since="since this morning")
+        self.assertEqual(m.translate(text, m.HINDI),
+                         "आज सुबह से 2 बदलाव हुए: कुर्सी हटाई गई, अब मेज़ की बाईं ओर; सफ़ेद कप गायब हो गया।")
+        self.assertEqual(m.translate(answers.summarise_changes(evs[:1]), m.HINGLISH),
+                         "Ek badlaav hua: kursi hatayi gayi, ab table ke baayin taraf.")
+        self.assertEqual(m.translate(answers.summarise_changes([], since="since yesterday"), m.HINDI),
+                         "कल से मैंने कोई बदलाव नहीं देखा।")
+
+    def test_colour_names(self):
+        import multilingual_tts as m
+        self.assertEqual(m.translate("I can see your blue bottle on your left.", m.HINDI),
+                         "आपकी नीली बोतल आपकी बाईं ओर है।")
+        self.assertEqual(m._noun("the black chair 2", m.HINGLISH), ("kaali kursi", "f"))
+
     def test_unknown_part_stays_english(self):
         import multilingual_tts as m
         self.assertIsNone(m.translate("The blue widget has been moved since Monday.", m.HINDI))

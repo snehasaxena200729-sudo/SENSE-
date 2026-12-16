@@ -78,7 +78,7 @@ multilingual_tts.py   the Hindi / Hinglish sentence
 ## Tests
 
 ```
-python -m pytest changes/tests        # 25 tests: time words, rules, two-run end-to-end, Hindi
+python -m pytest changes/tests        # 27 tests: time words, rules, two-run end-to-end, Hindi
 ```
 
 ## Mac test (5 minutes)

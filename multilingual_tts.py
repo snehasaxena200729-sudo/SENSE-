@@ -243,6 +243,25 @@ REASONS = {
 # ----------------------------------------------------------------------
 # Small translators (each returns None when it does not know a part)
 # ----------------------------------------------------------------------
+# Colour words SENSE uses in names (sense_master colour reader, interactive/text.py).
+# (Hindi (m, f, oblique/plural m), Hinglish (m, f, oblique/plural m))
+COLOURS = {
+    "red": (("लाल",) * 3, ("laal",) * 3),
+    "white": (("सफ़ेद",) * 3, ("safed",) * 3),
+    "black": (("काला", "काली", "काले"), ("kaala", "kaali", "kaale")),
+    "gray": (("स्लेटी",) * 3, ("sleti",) * 3),
+    "grey": (("स्लेटी",) * 3, ("sleti",) * 3),
+    "blue": (("नीला", "नीली", "नीले"), ("neela", "neeli", "neele")),
+    "green": (("हरा", "हरी", "हरे"), ("hara", "hari", "hare")),
+    "yellow": (("पीला", "पीली", "पीले"), ("peela", "peeli", "peele")),
+    "orange": (("नारंगी",) * 3, ("narangi",) * 3),
+    "purple": (("बैंगनी",) * 3, ("baingani",) * 3),
+    "cyan": (("आसमानी",) * 3, ("aasmaani",) * 3),
+    "brown": (("भूरा", "भूरी", "भूरे"), ("bhoora", "bhoori", "bhoore")),
+    "pink": (("गुलाबी",) * 3, ("gulaabi",) * 3),
+}
+
+
 def _ix(lang):
     return 0 if lang == HINDI else 1
 
@@ -262,12 +281,23 @@ def _noun(phrase, lang, oblique=False):
                 break
     if phrase and phrase.strip().lower().startswith(("a ", "an ")) and p == "person":
         return ("एक व्यक्ति", "ek vyakti")[_ix(lang)], "m"
+    # identity.py names things by colour, and numbers a second one:
+    # "the white bottle", "the chair 2". The number is never spoken.
+    p = re.sub(r"\s+\d+$", "", p)
+    colour = None
+    first, _, rest = p.partition(" ")
+    if rest and first in COLOURS and rest in NOUNS:
+        colour, p = COLOURS[first], rest
     entry = NOUNS.get(p)
     if entry is None:
         return None, None
     word, gender = entry[_ix(lang)], entry[2]
     if oblique:
         word = (OBLIQUE_HI if lang == HINDI else OBLIQUE_HINGLISH).get(word, word)
+    if colour:
+        forms = colour[0] if lang == HINDI else colour[1]
+        adj = forms[1] if gender in ("f", "fp") else forms[2] if (oblique or gender == "mp") else forms[0]
+        word = f"{adj} {word}"
     if poss:
         if lang == HINDI:
             own = {"m": "आपके" if oblique else "आपका", "f": "आपकी", "mp": "आपके", "fp": "आपकी"}[gender]
@@ -603,7 +633,75 @@ def _moved(m, lang):
     return out if lang == HINDI else out[0].upper() + out[1:]
 
 
+# ---- "what changed?" answers (answers.summarise_changes) -----------------
+_PERIOD = {"today": ("आज", "aaj"), "this week": ("इस हफ़्ते", "is hafte"),
+           "in the last day": ("पिछले एक दिन में", "pichhle ek din mein"),
+           "in the last hour": ("पिछले एक घंटे में", "pichhle ek ghante mein")}
+
+
+def _period(text, lang):
+    t = (text or "").strip().lower()
+    return _PERIOD[t][_ix(lang)] if t in _PERIOD else _since(t, lang)
+
+
+def _change_item(text, lang):
+    """'the chair was moved, now next to the table' / 'your bottle disappeared' / ..."""
+    hi = lang == HINDI
+    m = re.match(r"^(?P<obj>.+?) (?P<what>was moved|disappeared|came back|appeared)(?:,? (?:now )?(?P<place>.+))?$", text)
+    if not m:
+        return None
+    noun, g = _noun(m["obj"], lang)
+    if noun is None:
+        return None
+    fem = g in ("f", "fp")
+    verbs = {"was moved": ("हटाई गई" if fem else "हटाया गया", "hatayi gayi" if fem else "hataya gaya"),
+             "disappeared": ("गायब हो गई" if fem else "गायब हो गया", "gayab ho gayi" if fem else "gayab ho gaya"),
+             "came back": ("वापस आ गई" if fem else "वापस आ गया", "wapas aa gayi" if fem else "wapas aa gaya"),
+             "appeared": ("दिखी" if fem else "दिखा", "dikhi" if fem else "dikha")}
+    verb = verbs[m["what"]][_ix(lang)]
+    if not m["place"]:
+        return f"{noun} {verb}"
+    place = _spot(m["place"], lang)
+    if place is None:
+        return None
+    if m["what"] == "was moved":
+        return f"{noun} {verb}, अब {place}" if hi else f"{noun} {verb}, ab {place}"
+    return f"{place} {noun} {verb}"
+
+
+def _changes(m, lang):
+    hi = lang == HINDI
+    lead = ""
+    if m["since"]:
+        lead = _period(m["since"], lang)
+        if lead is None:
+            return None
+        lead += " "
+    n = 1 if m["head"] == "one" else int(m["head"])
+    if n == 1:
+        head = "एक बदलाव हुआ" if hi else "ek badlaav hua"
+    else:
+        head = f"{n} बदलाव हुए" if hi else f"{n} badlaav hue"
+    items = [_change_item(p.strip(), lang) for p in m["items"].split("; ")]
+    if None in items:
+        return None
+    out = lead + head + ": " + "; ".join(items)
+    if m["more"]:
+        out += f", और {m['more']} बदलाव" if hi else f", aur {m['more']} badlaav"
+    return out[0].upper() + out[1:]
+
+
+def _nothing_since(m, lang):
+    when = _period(m["since"], lang)
+    if when is None:
+        return None
+    return f"{when} मैंने कोई बदलाव नहीं देखा" if lang == HINDI else f"{when[0].upper() + when[1:]} maine koi badlaav nahin dekha"
+
+
 PATTERNS = [
+    (re.compile(r"^(?:(?P<since>[a-z ]+?), )?(?P<head>one|\d+) things? changed: (?P<items>.+?)"
+                r"(?:, and (?P<more>\d+) more)?$"), _changes),
+    (re.compile(r"^nothing has changed that i noticed (?P<since>.+)$"), _nothing_since),
     (re.compile(r"^(?P<careful>careful, )?(?P<obj>.+?) (?:has been|was) moved (?P<when>since [a-z ]+|in the last \d+ \w+)"
                 r"(?:: (?:it was (?P<old>.+?), now it is (?P<new>.+)|it is no longer (?P<gone>.+)))?$"), _moved),
     (re.compile(rf"^careful, (?P<obj>.+?) (?P<dir>{_DIR_RE}), (?P<dist>.+)$"), _careful),
