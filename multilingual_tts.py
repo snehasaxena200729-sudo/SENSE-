@@ -166,6 +166,8 @@ FIXED = {
     "okay": ("ठीक है", "Theek hai"),
     "say done when you have": ("हो जाए तो 'हो गया' कहिए", "Ho jaaye to 'ho gaya' kahiye"),
     "you have no reminders": ("आपका कोई रिमाइंडर नहीं है", "Aapka koi reminder nahin hai"),
+    "say: what are my reminders": ("सुनने के लिए कहिए: मेरे रिमाइंडर", "Sunne ke liye kahiye: mere reminders"),
+    "okay, i cancelled your reminder": ("ठीक है, मैंने आपका रिमाइंडर रद्द कर दिया", "Theek hai, maine aapka reminder cancel kar diya"),
     # safety (spec, section 5)
     "obstacle ahead": ("आगे बाधा है", "Aage rukawat hai"),
     "person detected": ("सामने एक व्यक्ति है", "Saamne ek vyakti hai"),
@@ -574,7 +576,36 @@ def _remind_snooze(m, lang):    # "Okay, I'll remind you in 10 minutes"
             else f"Theek hai, main aapko {when} phir yaad dilaungi")
 
 
+def _remind_cancelled(m, lang):  # "Okay, I cancelled the reminder to take your medicine"
+    return (f"ठीक है, मैंने {m['task']} वाला रिमाइंडर रद्द कर दिया" if lang == HINDI
+            else f"Theek hai, maine {m['task']} wala reminder cancel kar diya")
+
+
+def _remind_guardian(m, lang):  # "Your guardian added a reminder: X, every day at 9 PM"
+    if m["daily"]:
+        cm = re.match(_CLOCK + "$", m["daily"])
+        when = ("रोज़ " if lang == HINDI else "Roz ") + _clock_hi(cm, lang) if cm else None
+    else:
+        when = _when_hi(m["when"], lang)
+    if when is None:
+        return None
+    return (f"आपके गार्डियन ने एक रिमाइंडर जोड़ा है: {when}, {m['task']}" if lang == HINDI
+            else f"Aapke guardian ne ek reminder joda hai: {when}, {m['task']}")
+
+
+def _remind_missed(m, lang):    # "You missed a reminder at 9 PM: take your medicine"
+    cm = re.match(_CLOCK + "$", m["clock"])
+    if cm is None:
+        return None
+    return (f"{_clock_hi(cm, lang)} का एक रिमाइंडर छूट गया: {m['task']}" if lang == HINDI
+            else f"{_clock_hi(cm, lang)} ka ek reminder chhoot gaya: {m['task']}")
+
+
 PATTERNS = [
+    (re.compile(r"^okay, i cancelled the reminder to (?P<task>.+)$"), _remind_cancelled),
+    (re.compile(r"^your guardian added a reminder: (?P<task>.+), (?:every day at (?P<daily>.+)|(?P<when>(?:in \d+ minutes?|"
+                r"(?:tomorrow )?at \d{1,2}(?::\d{2})? [ap]m)))$"), _remind_guardian),
+    (re.compile(r"^you missed a reminder at (?P<clock>\d{1,2}(?::\d{2})? [ap]m): (?P<task>[^.]+)$"), _remind_missed),
     (re.compile(r"^i'll remind you to (?P<task>.+?) (?P<when>in \d+ minutes?|(?:tomorrow )?at \d{1,2}(?::\d{2})? [ap]m)$"),
      _remind_once),
     (re.compile(r"^every day at " + _CLOCK + r", i'll remind you to (?P<task>.+)$"), _remind_daily),

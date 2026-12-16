@@ -62,6 +62,7 @@ DEVANAGARI_WORDS = {
     "एक": "ek", "दो": "do", "तीन": "teen", "चार": "char", "पांच": "paanch", "पाँच": "paanch", "छह": "chhe",
     "सात": "saat", "आठ": "aath", "नौ": "nau", "दस": "das", "ग्यारह": "gyarah", "बारह": "barah",
     "पंद्रह": "15", "बीस": "20", "तीस": "30",
+    "मेरे": "mere", "रिमाइंडर": "reminder", "रिमाइंडर्स": "reminders", "रद्द": "cancel",
 }
 _DEV_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 _DEV = re.compile("[\u0900-\u097f]")
