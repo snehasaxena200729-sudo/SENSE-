@@ -151,7 +151,7 @@ class EndToEndTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.conn = sqlite3.connect(os.path.join(self.dir, "mem.db"))
-        self.said, self.logged = [], []
+        self.said, self.logged, self.careful = [], [], []
         self.start_run("run1")
 
     def tearDown(self):
@@ -160,7 +160,8 @@ class EndToEndTests(unittest.TestCase):
     def start_run(self, session, room=None):
         self.tr = WhereaboutsTracker(self.conn, session)
         self.watch = ChangeWatch(session, log_event=lambda *a: self.logged.append(a),
-                                 announce=lambda name, text: self.said.append(text))
+                                 announce=lambda name, text, careful=False: (self.said.append(text),
+                                                                             self.careful.append(careful)))
         self.tr.on_place = self.watch.on_anchor
         self.tr.room_fn = (lambda: room) if room is not None else None
 
@@ -264,6 +265,7 @@ class EndToEndTests(unittest.TestCase):
         self.feed(self.chair_scene((40, 330, 180, 690), bed_box=(800, 250, 1270, 700),
                                    table_box=(180, 380, 420, 690)), EVENING)
         self.assertEqual(len(self.said), 1)
+        self.assertEqual(self.careful, [True])        # an obstacle in a new place: said even in quiet mode
         self.assertTrue(self.said[0].startswith("Careful, the chair has been moved since this morning: "
                                                 "it was next to the bed, now it is to the left of the table."), self.said[0])
 
