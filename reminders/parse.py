@@ -49,6 +49,36 @@ _DAILY = re.compile(r"\b(every ?day|daily|each day|every (?:morning|evening|nigh
                     r"har din|har roz|everyday)\b")
 
 
+# Hindi in Devanagari: the reminder words are spelled in Roman letters first, so one
+# set of rules reads both ("मुझे 9 बजे दवाई की याद दिलाना" -> "mujhe 9 baje दवाई ki yaad dilana").
+# The task words stay as said.
+DEVANAGARI_WORDS = {
+    "याद": "yaad", "दिलाना": "dilana", "दिलाओ": "dilao", "दिलाइए": "dilaiye", "दिलाइये": "dilaiye",
+    "दिलाएं": "dilayen", "दिलाएँ": "dilayen", "दिला": "dila", "दिलाना।": "dilana",
+    "बजे": "baje", "सुबह": "subah", "सवेरे": "savere", "दोपहर": "dopahar", "शाम": "shaam", "रात": "raat",
+    "रोज": "roz", "रोज़": "roz", "रोजाना": "rozana", "रोज़ाना": "rozana", "हर": "har", "दिन": "din",
+    "कल": "kal", "मिनट": "minute", "घंटे": "ghante", "घंटा": "ghanta", "घण्टे": "ghante", "बाद": "baad",
+    "में": "mein", "मुझे": "mujhe", "की": "ki", "के": "ke", "का": "ka", "को": "ko", "आधे": "aadhe",
+    "एक": "ek", "दो": "do", "तीन": "teen", "चार": "char", "पांच": "paanch", "पाँच": "paanch", "छह": "chhe",
+    "सात": "saat", "आठ": "aath", "नौ": "nau", "दस": "das", "ग्यारह": "gyarah", "बारह": "barah",
+    "पंद्रह": "15", "बीस": "20", "तीस": "30",
+}
+_DEV_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+_DEV = re.compile("[\u0900-\u097f]")
+
+
+def romanise(text):
+    """Reminder words in Devanagari -> Roman letters; other words unchanged."""
+    if not _DEV.search(text or ""):
+        return text
+    t = text.translate(_DEV_DIGITS)
+    out = []
+    for w in re.split(r"(\s+)", t):
+        core = w.strip("।॥,.!?")
+        out.append(w.replace(core, DEVANAGARI_WORDS[core]) if core in DEVANAGARI_WORDS else w)
+    return "".join(out)
+
+
 @dataclass
 class Request:
     task: str                 # "take your medicine" (spoken back to the user)
@@ -62,7 +92,7 @@ def _num(tok):
 
 
 def is_reminder_request(text):
-    t = (text or "").lower()
+    t = romanise(text or "").lower()
     return bool(REMIND.search(t)) and not re.search(r"\b(?:cancel|delete|remove|stop|list|what are|any)\b.*\breminders?\b", t)
 
 
@@ -206,7 +236,7 @@ def parse(text, now, localtime=time.localtime, mktime=time.mktime):
     """A Request for 'remind me ...', or None when this is not a reminder request."""
     if not is_reminder_request(text):
         return None
-    t = re.sub(r"\s+", " ", (text or "").lower().replace("’", "'")).strip(" .!?,")
+    t = re.sub(r"\s+", " ", romanise(text or "").lower().replace("’", "'")).strip(" .!?,।")
     due, repeat, spans = parse_when(t, now, localtime, mktime)
     task = t
     for a, b in sorted(spans, reverse=True):
@@ -214,7 +244,7 @@ def parse(text, now, localtime=time.localtime, mktime=time.mktime):
     task = _LEAD.sub("", task)
     task = REMIND.sub(" ", task)
     task = re.sub(r"\b(?:at|in|on|by|ko|baje|me|mein)\s*$", "", task.strip())
-    task = re.sub(r"[,.!?]", " ", task)
+    task = re.sub(r"[,.!?।]", " ", task)
     task = re.sub(r"\s+", " ", task).strip()
     for _ in range(4):
         new = _FILLER.sub("", task).strip()

@@ -15,7 +15,8 @@
 | "Remind me tomorrow at 7 to call papa" | Tomorrow |
 | "Remind me every day at 8 AM to take my tablet", "every evening at 6" | Every day |
 | "Remind me to call mom" | SENSE asks "When should I remind you?"; answer "at 9 PM" or "in 10 minutes" |
-| Hinglish, romanised: "9 baje dawai lene ki yaad dilana", "10 minute baad paani peene ki yaad dilao", "roz subah 8 baje dawai ki yaad dilana", "kal subah 7 baje ..." | The same (subah = morning, shaam/raat = evening/night, roz = every day, kal = tomorrow) |
+| Hinglish: "9 baje dawai lene ki yaad dilana", "10 minute baad paani peene ki yaad dilao", "roz subah 8 baje dawai ki yaad dilana", "kal subah 7 baje ..." | The same (subah = morning, shaam/raat = evening/night, roz = every day, kal = tomorrow) |
+| Hindi: "मुझे 9 बजे दवाई की याद दिलाना", "रोज़ सुबह 8 बजे दवाई लेने की याद दिलाना", "10 मिनट बाद पानी पीने की याद दिलाओ", "हो गया" | The same. In Hindi or Hinglish mode SENSE answers in Hindi with Lekha: "ठीक है। मैं आपको रात 9 बजे दवाई की याद दिलाऊँगी।", "याद दिला रही हूँ: दवाई। हो जाए तो 'हो गया' कहिए।" |
 | "What are my reminders?" | Lists them (up to 5) |
 | "Cancel the medicine reminder", "Cancel reminder" (when there is one), "Cancel all reminders" | Cancels. The record is kept in the database (marked cancelled), nothing is deleted |
 | While a reminder is being said: "done", "okay", "got it", "I took it", "ho gaya" | Stops it. An every-day reminder comes back tomorrow |
@@ -35,15 +36,15 @@
 
 ## Limits
 
-- Hindi in Devanagari script ("मुझे 9 बजे दवाई की याद दिलाना") is not understood
-  yet. Use the romanised words, or English.
+- The list of reminders ("what are my reminders?") and the missed-reminder
+  sentence are spoken in English, also in Hindi mode.
 - Only "every day" repeats (not "every Monday").
 - The reminder is spoken, not shown, so SENSE must be running. Use the phone's
   own alarm for anything critical, such as a medicine that must not be missed.
 
 ## Tests
 
-    python -m unittest reminders.tests.test_reminders     # 16 tests
+    python -m unittest reminders.tests.test_reminders     # 19 tests
     python tools/stress_reminders.py                      # 10,000 random cases
 
 The stress test covers:

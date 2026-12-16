@@ -162,6 +162,10 @@ _DIR_RE = "|".join(sorted((re.escape(d) for d in DIRS), key=len, reverse=True))
 
 # Whole sentences (lower case, no final full stop) -> (Hindi, Hinglish)
 FIXED = {
+    # routine reminders (reminders/)
+    "okay": ("ठीक है", "Theek hai"),
+    "say done when you have": ("हो जाए तो 'हो गया' कहिए", "Ho jaaye to 'ho gaya' kahiye"),
+    "you have no reminders": ("आपका कोई रिमाइंडर नहीं है", "Aapka koi reminder nahin hai"),
     # safety (spec, section 5)
     "obstacle ahead": ("आगे बाधा है", "Aage rukawat hai"),
     "person detected": ("सामने एक व्यक्ति है", "Saamne ek vyakti hai"),
@@ -517,7 +521,65 @@ def _now_in_room(m, lang):      # "You are currently in the kitchen"
     return f"आप अभी {room} में हैं" if lang == HINDI else f"Aap abhi {room} mein hain"
 
 
+# Routine reminders (reminders/): the task is said as the user said it (Hindi or English).
+_CLOCK = r"(?P<h>\d{1,2})(?::(?P<m>\d{2}))? (?P<ap>am|pm)"
+
+
+def _clock_hi(m, lang):
+    """'9 pm' -> 'रात 9 बजे' / 'raat 9 baje'."""
+    h, mins, ap = int(m["h"]), m["m"], m["ap"]
+    h24 = h % 12 + (12 if ap == "pm" else 0)
+    part = ("सुबह", "subah") if 4 <= h24 < 12 else ("दोपहर", "dopahar") if 12 <= h24 < 16 else \
+        ("शाम", "shaam") if 16 <= h24 < 19 else ("रात", "raat")
+    t = f"{h}:{mins}" if mins else f"{h}"
+    return f"{part[_ix(lang)]} {t} {'बजे' if lang == HINDI else 'baje'}"
+
+
+_WHEN = re.compile(r"^(?:in (?P<n>\d+) minutes?|(?P<tom>tomorrow )?at " + _CLOCK + r")$")
+
+
+def _when_hi(when, lang):
+    m = _WHEN.match(when)
+    if not m:
+        return None
+    if m["n"]:
+        return f"{m['n']} मिनट बाद" if lang == HINDI else f"{m['n']} minute baad"
+    day = ("कल ", "kal ")[_ix(lang)] if m["tom"] else ""
+    return day + _clock_hi(m, lang)
+
+
+def _remind_once(m, lang):      # "I'll remind you to take your medicine at 9 PM"
+    when = _when_hi(m["when"], lang)
+    if when is None:
+        return None
+    task = m["task"]
+    return (f"मैं आपको {when} {task} की याद दिलाऊँगी" if lang == HINDI
+            else f"Main aapko {when} {task} ki yaad dilaungi")
+
+
+def _remind_daily(m, lang):     # "Every day at 8 AM, I'll remind you to take your tablet"
+    return (f"रोज़ {_clock_hi(m, lang)} मैं आपको {m['task']} की याद दिलाऊँगी" if lang == HINDI
+            else f"Roz {_clock_hi(m, lang)} main aapko {m['task']} ki yaad dilaungi")
+
+
+def _remind_now(m, lang):       # "Reminder: take your medicine"
+    return f"याद दिला रही हूँ: {m['task']}" if lang == HINDI else f"Yaad dila rahi hoon: {m['task']}"
+
+
+def _remind_snooze(m, lang):    # "Okay, I'll remind you in 10 minutes"
+    when = _when_hi(m["when"], lang)
+    if when is None:
+        return None
+    return (f"ठीक है, मैं आपको {when} फिर याद दिलाऊँगी" if lang == HINDI
+            else f"Theek hai, main aapko {when} phir yaad dilaungi")
+
+
 PATTERNS = [
+    (re.compile(r"^i'll remind you to (?P<task>.+?) (?P<when>in \d+ minutes?|(?:tomorrow )?at \d{1,2}(?::\d{2})? [ap]m)$"),
+     _remind_once),
+    (re.compile(r"^every day at " + _CLOCK + r", i'll remind you to (?P<task>.+)$"), _remind_daily),
+    (re.compile(r"^reminder: (?P<task>.+)$"), _remind_now),
+    (re.compile(r"^okay, i'll remind you (?P<when>.+)$"), _remind_snooze),
     (re.compile(rf"^careful, (?P<obj>.+?) (?P<dir>{_DIR_RE}), (?P<dist>.+)$"), _careful),
     (re.compile(r"^careful, (?P<obj>.+?) right in front of you$"), _careful_front),
     (re.compile(r"^door detected very close (?P<dir>.+?), less than about (?P<n>\d+) feet away$"), _door_very_close),
