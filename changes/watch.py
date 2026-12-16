@@ -1,0 +1,148 @@
+"""
+watch.py - ChangeWatch, the only class sense_master.py talks to.
+
+    on_anchor(name, category, old, new, item_box, frame, frame_w, now, zone)
+        called by whereabouts/ each time it confirms a new place for an item
+        (old = the place stored before, new = what was just voted).
+    on_room(name, category, prev_room, cur_room, now, zone)
+        called just before SENSE writes which room an item is in.
+
+Either returns the sentence it said (or None). A change is logged to the
+events table as a MOVED event, so "what changed?", "where was my phone
+before?" and the dashboard pick it up with no extra code:
+
+    zone   = the new place  ("on the bed", "in your room")
+    detail = "from " + the old place ("from on the table", "from in the kitchen")
+
+Like whereabouts/, an error here is printed once and SENSE carries on.
+"""
+
+import functools
+import time
+
+import answers
+from whereabouts import WhereaboutsConfig
+from whereabouts import phrasing as wphrasing
+
+from . import rules
+from .config import ChangeConfig
+from .timewords import since_words
+
+# Things you can walk into: a moved one gets "Careful," in front.
+TRIP_CATEGORIES = {"chair", "table", "couch", "bench", "suitcase", "bicycle", "plant", "bed"}
+
+
+def _safe(fn):
+    @functools.wraps(fn)
+    def inner(self, *a, **kw):
+        try:
+            return fn(self, *a, **kw)
+        except Exception as e:          # never let this feature break SENSE
+            if fn.__name__ not in self._errors:
+                self._errors.add(fn.__name__)
+                print(f"🔄 Change awareness {fn.__name__} error (ignored): {e!r}")
+            return None
+    return inner
+
+
+class ChangeWatch:
+    def __init__(self, session_id, log_event=None, announce=None, spoken_name=None,
+                 is_personal=None, cfg=None, wcfg=None, clock=time.time):
+        self.session_id = session_id
+        self.cfg = cfg or ChangeConfig()
+        self.wcfg = wcfg or WhereaboutsConfig()
+        self.log_event = log_event or (lambda *a, **kw: None)
+        self.announce = announce or (lambda name, text: None)
+        self.spoken_name = spoken_name or wphrasing.thing_name
+        self.is_personal = is_personal or (lambda name: name.lower().startswith("my "))
+        self.clock = clock
+        self._said = {}          # name -> time of the last change said
+        self._errors = set()
+        self.changes = []        # every change this run (for tests and the terminal)
+
+    # ------------------------------------------------------------------
+    @_safe
+    def on_anchor(self, name, category, old, new, item_box, frame, frame_w, now=None, zone=None):
+        now = self.clock() if now is None else now
+        name = name.lower()
+        if not old or not rules.unwatched(old.get("seen_at"), old.get("session_id"),
+                                          self.session_id, now, self.cfg):
+            return None
+        if old.get("room_id") and new.get("room_id") and old["room_id"] != new["room_id"]:
+            return None          # another room: on_room decides (often a different chair)
+        if rules.ambiguous(name, category, frame, self.is_personal(name)):
+            return None
+        old_place = wphrasing.relation_text(old)
+        new_place = wphrasing.relation_text(new)
+        surface = rules.surface_change(old, new)
+        if surface:
+            new_place = new_place or f"on the {surface[1]}"
+        elif rules.left_landmark(old, item_box, frame, frame_w, self.wcfg):
+            # only the landmark part of the old place (the surface may be the same),
+            # and "next to": its left/right was seen from where you stood back then
+            old_place = wphrasing.relation_text({"landmark": old["landmark"], "relation": "next to"})
+            new_place = new_place if new.get("landmark") not in (None, old["landmark"]) else zone
+        else:
+            return None
+        return self._report(name, category, old["seen_at"], old_place, new_place, now)
+
+    @_safe
+    def on_room(self, name, category, prev_room, cur_room, now=None, zone=None):
+        now = self.clock() if now is None else now
+        name = name.lower()
+        if not prev_room or not rules.unwatched(prev_room.get("seen_at"), prev_room.get("session_id"),
+                                                self.session_id, now, self.cfg):
+            return None
+        if not rules.room_change(prev_room, cur_room, category, self.is_personal(name), self.cfg):
+            return None
+        old_place = "in " + answers.spoken_room(prev_room.get("room_name"))
+        new_place = "here in " + answers.spoken_room(cur_room.get("name"))
+        return self._report(name, category, prev_room["seen_at"], old_place, new_place, now)
+
+    # ------------------------------------------------------------------
+    def _report(self, name, category, since_ts, old_place, new_place, now):
+        if now - self._said.get(name, -1e9) < self.cfg.repeat_s:
+            return None
+        self._said[name] = now
+        when = since_words(since_ts, now)
+        verb = "has been moved" if when.startswith("since") else "was moved"
+        subject = self.spoken_name(name)
+        # one sentence (a colon, not a full stop), so multilingual_tts.py can
+        # translate it as a whole and match "it" to the thing's gender in Hindi
+        text = f"{subject} {verb} {when}"
+        if old_place and new_place:
+            text += f": it was {old_place}, now it is {new_place}."
+        elif old_place:
+            text += f": it is no longer {old_place}."
+        else:
+            text += "."
+        text = text[0].upper() + text[1:]
+        if category in TRIP_CATEGORIES:
+            text = "Careful, " + text[0].lower() + text[1:]
+        self.changes.append({"name": name, "ts": now, "since": since_ts, "from": old_place,
+                             "to": new_place, "text": text})
+        print(f"🔄 CHANGED: '{name}' {old_place or '?'} -> {new_place or '?'} ({when})")
+        zone_words = (new_place or "").replace("here in ", "in ") or None
+        self.log_event(now, name, "MOVED", zone_words, None, self.session_id, None,
+                       f"from {old_place}" if old_place else None)
+        self.announce(name, text)
+        return text
+
+    def forget(self, name):
+        self._said.pop(name.lower(), None)
+
+
+def create(session_id, **kw):
+    """Make the watch; never raises (falls back to a watch that does nothing)."""
+    try:
+        watch = ChangeWatch(session_id, **kw)
+        print("🔄 Change awareness on (notices things moved while you were away).")
+        return watch
+    except Exception as e:
+        print(f"🔄 Change awareness off ({e!r})")
+
+        class _Off:
+            def on_anchor(self, *a, **kw):
+                return None
+            on_room = forget = on_anchor
+        return _Off()

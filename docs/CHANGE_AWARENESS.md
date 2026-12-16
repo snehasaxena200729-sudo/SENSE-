@@ -1,0 +1,96 @@
+# Change awareness: "your chair has been moved since this morning"
+
+When SENSE sees one of your things in a different place from where it was
+before you looked away, or before SENSE was restarted, it tells you:
+
+> "Careful, the chair has been moved since this morning: it was next to the
+> bed, now it is to the left of the table."
+>
+> "Your bottle has been moved since yesterday evening: it was in the kitchen,
+> now it is here in your room."
+
+You can also ask: **"What changed since this morning?"**, "Has anything moved
+since yesterday?", "What changed while I was away?" →
+"Since this morning, one thing changed: the chair was moved, now to the left of the table."
+
+In Hindi or Hinglish mode the warning is spoken in Hindi
+("सावधान, आज सुबह से कुर्सी अपनी जगह से हटाई गई है: पहले वह बिस्तर के पास थी, अब मेज़ की बाईं ओर है").
+
+## What it adds
+
+SENSE already said "the cup was moved" when it **watched** the cup move
+(`events.py`). It could not notice a move that happened while you were away:
+turn angles restart at zero every run, so the old and new positions could not
+be compared. Change awareness compares things that stay true after a restart:
+
+| Kind of move | Example | Built on |
+| --- | --- | --- |
+| Onto other furniture | table → bed | `whereabouts/` surface ("on the table"), voted 3 of 5 |
+| Away from its landmark | the chair is no longer next to the bed | `whereabouts/` landmark, checked in the **same picture** |
+| Into another room | kitchen → your room | `mapping/` room recognition |
+
+## Not crying wolf
+
+A blind user will believe "your chair was moved", so a difference only counts
+when a sighted friend would agree (`changes/rules.py`):
+
+* **Only while unwatched.** The old place is from an earlier run, or was last
+  confirmed at least 2 minutes ago. Moves SENSE saw happen are left to the
+  existing "was moved" event, so nothing is said twice.
+* **On the table → nothing under it** is not a move: the table may just be out
+  of the picture. Both surfaces must be seen.
+* **Away from a landmark** only when that landmark (bed, table, laptop, TV, a
+  rarely moving thing) is in the same picture, clearly apart. Out of view says
+  nothing. Left ↔ right swaps are ignored: walking round the table swaps them too.
+* **Which one?** If another thing of the same kind is in the picture ("the
+  chair" could be either chair), nothing is said. Your own taught items
+  ("my bottle") are recognised by their look, so they are exempt.
+* **Another room** is only believed for things there is usually one of (phone,
+  laptop, remote, bag, mouse) and your own items. The chair in the kitchen and
+  the chair in the bedroom are two chairs, so furniture is only ever compared
+  within one room.
+* Each thing is announced at most once every 10 minutes.
+
+Chairs now get a whereabouts anchor too ("where is the chair?" → "next to the
+bed"), but never a surface: a chair is not *on* the table.
+
+## Where it is stored
+
+Nothing new to set up. A change is written to the existing `events` table as a
+`MOVED` event, with `zone` = the new place and `detail` = "from" the old place.
+So "what changed?", "where was my phone before?" and the dashboard's activity
+list ("Chair moved (to the left of the table, from next to the bed)") show it
+with no extra code. `item_anchors` gains a `room_id` column (added if missing;
+nothing is reset).
+
+## Files
+
+```
+changes/config.py     thresholds (min gap 120 s, repeat 600 s, room categories)
+changes/timewords.py  "since this morning", "in the last 20 minutes"; parses "since yesterday"
+changes/rules.py      when a difference counts (pure functions)
+changes/watch.py      ChangeWatch: logs the change and says it
+whereabouts/tracker.py  calls ChangeWatch.on_anchor when it confirms a new place
+sense_master.py       creates the watch; calls on_room before writing an item's room
+multilingual_tts.py   the Hindi / Hinglish sentence
+```
+
+## Tests
+
+```
+python -m pytest changes/tests        # 25 tests: time words, rules, two-run end-to-end, Hindi
+```
+
+## Mac test (5 minutes)
+
+1. Phone on the table with the laptop beside it (gap of a hand or less). Run
+   `python sense_master.py`, hold the camera still on them for 3 s. The terminal
+   shows a line like `📍 phone: on the table, to the left of the laptop`.
+2. Quit (q). Move the phone to the far end of the table (laptop still in the
+   picture), or onto the bed. Start SENSE again and point at it for 3 s.
+   → "The phone was moved in the last 2 minutes: it was next to the laptop, now it is ..."
+   and a `🔄 CHANGED:` line in the terminal.
+3. Ask **"What changed today?"** → "Today, one thing changed: the phone was moved, ..."
+4. Quit, put nothing back, start again: nothing is said about the phone (it is where it was last time).
+5. A chair: stand it next to the bed, show it for 3 s, quit, move it away from
+   the bed (bed still in view), start again → "Careful, the chair has been moved ...".

@@ -7,7 +7,9 @@ const EVENT_WORDS = { APPEARED: 'appeared', MOVED: 'moved', GONE: 'is gone', OUT
 export function eventLine(e) {
   const what = title(e.name || 'Something');
   const verb = EVENT_WORDS[e.event] || String(e.event || '').toLowerCase().replace(/_/g, ' ');
-  return `${what} ${verb}${e.zone ? ` (${e.zone})` : ''}`;
+  // change awareness: "Chair moved (next to the table, from next to the bed)"
+  const where = [e.zone, e.event === 'MOVED' ? e.detail : null].filter(Boolean).join(', ');
+  return `${what} ${verb}${where ? ` (${where})` : ''}`;
 }
 
 export default function overview(el) {
