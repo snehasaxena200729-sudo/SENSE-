@@ -9,6 +9,7 @@ Run 2 (on stage, after a judge moved the phone along the table):
     the camera looks at the table          -> "The blue phone was moved ..."
     turns about 90 degrees away            -> "where is the bottle?" answered from memory
                                               with "on the table" and a turn hint
+    walks toward a chair                   -> one "Careful, a chair ..." warning
     "what changed today?"                  -> the phone move
 tools/fake_yolo.py stands in for YOLO (coloured boxes); everything after
 detection is SENSE's own code. Camera, microphone, voice and real objects are
@@ -29,7 +30,7 @@ from fake_yolo import MARKERS              # noqa: E402
 
 W, H, FPS = 1280, 720, 15
 C = {cls: bgr for bgr, cls in MARKERS.items()}
-PHONE, TABLE, PLANT, BOTTLE = 67, 60, 58, 39
+PHONE, TABLE, PLANT, BOTTLE, CHAIR = 67, 60, 58, 39, 56
 TEACH = []
 
 
@@ -41,6 +42,24 @@ def room(objects, seed=3):
     for cls, (x1, y1, x2, y2) in objects:
         img[y1:y2, x1:x2] = C[cls]
     return img
+
+
+def walk_to_chair(wall, seconds=8):
+    """1:10 - walking toward a chair from about 5 m to 1 m: it grows as 1/distance
+    and the room around it zooms a little."""
+    frames, n = [], int(seconds * FPS)
+    for i in range(n + 2 * FPS):
+        d = 5 - 4 * min(i, n) / n
+        s = 1 + 0.15 * (5 / d - 1)
+        f = cv2.resize(wall, None, fx=s, fy=s)
+        oy, ox = (f.shape[0] - H) // 2, (f.shape[1] - W) // 2
+        f = f[oy:oy + H, ox:ox + W].copy()
+        ch = int(min(700, 160 * 5 / d))
+        cw = int(ch * 0.6)
+        x1, y2 = W // 2 - cw // 2, min(H, 420 + int(ch * 0.55))
+        f[max(0, y2 - ch):y2, x1:x1 + cw] = C[CHAIR]
+        frames.append(f)
+    return frames
 
 
 def write(path, frames):
@@ -66,7 +85,10 @@ def main():
     for i in range(pan):
         x = int(turn * (0.5 - 0.5 * np.cos(np.pi * i / pan)))
         frames.append(after[:, x:x + W].copy())
-    frames += [after[:, int(turn):int(turn) + W].copy()] * (8 * FPS)
+    wall = after[:, int(turn):int(turn) + W].copy()
+    frames += [wall] * (8 * FPS)
+    walk_start = len(frames)
+    frames += walk_to_chair(wall)
     n2 = write(os.path.join(out, "run2.mp4"), frames)
     db = os.path.join(out, "memory.db")
     if os.path.exists(db):
@@ -89,6 +111,8 @@ def main():
         ("0:50 'where is the bottle?' says 'on the table'", "on the table" in where),
         ("0:50 ... and how to turn to face it", "turn about" in where and "to your left" in where),
         ("'what changed today?' names the phone", "phone was moved" in answer.get("what changed today", "")),
+        ("1:10 one chair warning while walking toward it",
+         sum(1 for f, t in said if f >= walk_start and t.startswith("Careful, a chair")) == 1),
     ]
     for f, t in said:
         print(f"   [{f}] {t}")
