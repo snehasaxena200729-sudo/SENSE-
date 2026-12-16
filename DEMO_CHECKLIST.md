@@ -121,7 +121,7 @@ SENSE only updates its memory while the camera is still ("CAM MOVING" in red = i
   "What changed?" must **not** say the bottle disappeared.
 
 ### E2. Moved while you were away (1 min, the strongest "wow" moment)
-- [ ] Before the demo: phone on the table **next to a potted plant** (or a TV or a chair: something that rarely moves; not this MacBook, it is the camera). SENSE running, camera still on them for 3 s. Quit SENSE (q).
+- [ ] Before the demo: phone on the table **next to a potted plant** (or a TV or a chair: something that rarely moves; not this MacBook, it is the camera). SENSE running, camera still on them for 3 s. Quit SENSE (q). Don't teach it as "my phone": after a restart a taught item is only "looks like yours" until taught again.
 - [ ] In front of the judges: move the phone **away from the plant** (plant still in view), or onto the bed. Start SENSE, point at the table, hold still 3 s.
 - [ ] → "The phone was moved in the last ... minutes: it was next to the plant, now it is ..."
 - [ ] Say **"What changed today?"** → "Today, one thing changed: the phone was moved, ..."

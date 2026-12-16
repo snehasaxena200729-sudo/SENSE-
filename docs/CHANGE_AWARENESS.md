@@ -56,6 +56,14 @@ when a sighted friend would agree (`changes/rules.py`):
   a moment later). The place from before is kept for up to a minute and each
   new look is compared with it, until one confirms or contradicts it.
 
+**Your own items after a restart.** On purpose, SENSE does not call a phone
+"your phone" after a restart until you teach it again (personal/: it could be
+someone else's). Until then it is "the blue phone", which has no remembered
+place yet, so a move of a taught item is noticed after a restart only once you
+have taught it again, or while SENSE keeps running (look away for 2+ minutes,
+come back). Plain items ("the blue phone") are recognised again by their look,
+so they work across restarts.
+
 Chairs now get a whereabouts anchor too ("where is the chair?" → "next to the
 bed"), but never a surface: a chair is not *on* the table.
 
