@@ -350,11 +350,25 @@ except Exception as e:
 # this morning." Compares where things are now with where they were before you
 # looked away or restarted SENSE. SENSE runs exactly as before if it can't start.
 import changes
+
+
+def _looks_like_yours(tid):
+    """Your taught items this track looks like but could not be confirmed as
+    (after a restart, personal/ never calls it 'yours' until taught again)."""
+    try:
+        ts = personal_items.matcher.tracks.get(tid) if personal_items.enabled else None
+        return set(ts.lookalike_of) if ts is not None else set()
+    except Exception:
+        return set()
+
+
 change_watch = changes.create(
     SESSION_ID, log_event=memory_db.log_event,
     announce=lambda name, text: notifier.push(P2, name.lower() + ":changed", text),
     spoken_name=lambda n: spoken_name(n),
-    is_personal=lambda n: n.lower() in known_objects or n.lower().startswith("my "))
+    is_personal=lambda n: n.lower() in known_objects or n.lower().startswith("my "),
+    anchor_of=lambda n: item_whereabouts.store.get(n) if getattr(item_whereabouts, "enabled", False) else None,
+    looks_like=_looks_like_yours)
 item_whereabouts.on_place = change_watch.on_anchor
 if home_map is not None:
     item_whereabouts.room_fn = lambda: (home_map.current_room(time.time()) or {}).get("id")
@@ -1903,6 +1917,7 @@ while True:
                         "zone": zone, "world_angle": obs_angle,
                         "x": center_x, "y": center_y, "dist_feet": dist_feet,
                         "box": (x1, y1, x2, y2), "category": winner_name,   # for whereabouts/
+                        "tid": tid,                                          # for changes/ ("looks like yours")
                     }
 
             # Visual Rendering

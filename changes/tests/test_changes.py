@@ -194,6 +194,41 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(self.said, ["The phone has been moved since this morning: it was next to the plant, "
                                      "now it is on the table, on your right."])
 
+    def test_your_phone_after_restart_looks_like_yours(self):
+        """After a restart personal/ only says 'looks like yours'. The watch
+        compares with YOUR phone's place, and says so without claiming it."""
+        self.feed({"My Phone": obs(phone_at(500, 445), "phone"), "Table": obs(TABLE, "table")}, MORNING)
+        self.start_run("run2")
+        self.watch.anchor_of = self.tr.store.get
+        self.watch.looks_like = lambda tid: {"my phone"} if tid == 7 else set()
+        moved = obs(phone_at(600, 520), "phone")
+        moved["tid"] = 7
+        self.feed({"Blue Phone": moved, "Bed": obs(BED, "bed")}, EVENING)
+        self.assertEqual(self.said, ["This morning, your phone was on the table. A phone that looks like yours "
+                                     "is now on the bed. If it is yours, say: this is my phone."])
+        self.assertEqual(self.logged, [])            # not a confirmed move: not in "what changed?"
+
+    def test_looks_like_yours_but_yours_is_in_view(self):
+        self.feed({"My Phone": obs(phone_at(500, 445), "phone"), "Table": obs(TABLE, "table")}, MORNING)
+        self.start_run("run2")
+        self.watch.anchor_of = self.tr.store.get
+        self.watch.looks_like = lambda tid: {"my phone"}
+        moved = obs(phone_at(600, 520), "phone")
+        moved["tid"] = 7
+        self.feed({"Blue Phone": moved, "My Phone": obs(phone_at(900, 520), "phone"), "Bed": obs(BED, "bed")}, EVENING)
+        # your own phone (recognised, also on the bed now) is reported; the look-alike is not
+        self.assertFalse(any("looks like yours" in t for t in self.said), self.said)
+
+    def test_looks_like_two_of_yours_says_nothing(self):
+        self.feed({"My Phone": obs(phone_at(500, 445), "phone"), "Table": obs(TABLE, "table")}, MORNING)
+        self.start_run("run2")
+        self.watch.anchor_of = self.tr.store.get
+        self.watch.looks_like = lambda tid: {"my phone", "my old phone"}
+        moved = obs(phone_at(600, 520), "phone")
+        moved["tid"] = 7
+        self.feed({"Blue Phone": moved, "Bed": obs(BED, "bed")}, EVENING)
+        self.assertEqual(self.said, [])
+
     def chair_scene(self, chair_box, bed_box=None, table_box=None, extra=None):
         scene = {"Chair": obs(chair_box, "chair")}
         if bed_box:
