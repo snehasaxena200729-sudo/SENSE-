@@ -25,9 +25,9 @@ Every step works offline. A longer 5-minute version is at the end.
 - [ ] Wi-Fi off. Volume up.
 
 Rehearsed through the real SENSE loop, with the restart, by
-`python tools/demo_rehearsal.py` (synthetic clips, no camera): the 0:30, 0:50
-and "what changed today?" lines come out as written. The camera, voice and the chair
-warning still need your real test.
+`python tools/demo_rehearsal.py` (synthetic clips, no camera): the 0:30, 0:50,
+1:10 (one chair warning) and "what changed today?" lines come out as written.
+The camera, microphone and voice still need your real test.
 
 ## The 2 minutes
 
