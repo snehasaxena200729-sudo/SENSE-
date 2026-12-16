@@ -288,7 +288,9 @@ class HomeMap:
         if " from " in heard:
             heard, src = heard.split(" from ", 1)
             start = self.plan.find(src)
-        exclude = set(self.cfg.not_rooms) | {n.lower() for n in known_names}
+        # bare "sofa" / "cupboard" stay with SENSE's find-the-object guidance, like "bed"
+        # (they are only start answers: "where are you now?" "on the sofa")
+        exclude = set(self.cfg.not_rooms) | {"sofa", "cupboard"} | {n.lower() for n in known_names}
         goal = self.plan.find(heard, exclude=exclude)
         if goal is None:
             return None

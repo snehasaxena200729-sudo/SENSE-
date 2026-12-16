@@ -78,7 +78,7 @@ class Item:
 
     def __init__(self, name, category, taught_sig, instance_id, created_at,
                  adapted_sig=None, lookalikes=None, world_angle=None, session_id=None,
-                 last_seen=None):
+                 last_seen=None, views=None):
         self.name = name                     # "my cup"
         self.category = category             # "cup"
         self.instance_id = instance_id       # "cup-1731772800" - never reused
@@ -86,6 +86,7 @@ class Item:
         self.adapted_sig = adapted_sig if adapted_sig is not None else (
             taught_sig.copy() if taught_sig is not None else None)
         self.lookalikes = list(lookalikes or [])   # [Lookalike]
+        self.views = list(views or [])       # extra taught looks: "this is the other side of my phone"
         self.world_angle = world_angle
         self.session_id = session_id
         self.last_seen = last_seen
@@ -98,7 +99,12 @@ class Item:
         # adapted_sig starts as the taught look and becomes the average of the
         # sightings we were sure about: one frame's colours are noisy (a white
         # cup's correlation with itself jumps between ~0.5 and ~0.98)
-        return histogram_similarity(sig, self.adapted_sig if self.adapted_sig is not None else self.taught_sig)
+        main = histogram_similarity(sig, self.adapted_sig if self.adapted_sig is not None else self.taught_sig)
+        if not self.views:
+            return main
+        # taught from several sides: the best matching side counts
+        sims = [s for s in [main] + [histogram_similarity(sig, v) for v in self.views] if s is not None]
+        return max(sims) if sims else None
 
     def decoy_similarity(self, sig):
         sims = [histogram_similarity(sig, l.sig) for l in self.lookalikes]
@@ -137,6 +143,10 @@ class TrackState:
         return np.mean(np.stack(self.sigs), axis=0).astype(np.float32)
 
 
+# Pairs of detector classes that look alike and swap from frame to frame.
+CONFUSABLE = {"phone": "remote", "remote": "phone"}
+
+
 class PersonalMatcher:
     def __init__(self, session_id, cfg=None):
         self.cfg = cfg or PersonalConfig()
@@ -153,8 +163,48 @@ class PersonalMatcher:
     def categories(self):
         return {it.category for it in self.items.values()}
 
+    def kind(self, category):
+        """The category to use for a detection. YOLO often flips a phone and a TV remote
+        from frame to frame (Sneha's Mac, 16 Dec: 'my phone' became a remote and back).
+        If you have only one of the two as a personal item, a detection of the other
+        counts as it; the look check (colour signature) still decides if it is yours."""
+        cats = self.categories()
+        if category in cats:
+            return category
+        partner = CONFUSABLE.get(category)
+        if partner is not None and partner in cats:
+            return partner
+        return category
+
     def add_item(self, item):
         self.items[item.name] = item
+
+    def add_view(self, name, sig, tid=None):
+        """'This is the other side of my phone': remember one more look of an item
+        that is already taught, so it is recognised from that side too.
+        Returns the number of looks it now has, or None if the item is unknown."""
+        item = self.items.get(name)
+        if item is None or sig is None:
+            return None
+        ts = self.tracks.get(tid)
+        if ts is not None and len(ts.sigs) >= self.cfg.min_samples:
+            sig = ts.mean_sig()
+        sig = np.asarray(sig, np.float32).copy()
+        item.views.append(sig)
+        del item.views[:-self.cfg.max_views]
+        # a look-alike that matches the new side is probably this very item
+        item.lookalikes = [l for l in item.lookalikes
+                           if (histogram_similarity(l.sig, sig) or 0) < self.cfg.match_min]
+        if ts is not None and ts.category == item.category:
+            for other in self.tracks.values():
+                if other.locked == name and other is not ts:
+                    other.locked = None
+                    other.votes.clear()
+            ts.locked, ts.doubt = name, 0
+            ts.votes.clear()
+            ts.lookalike_of.discard(name)
+        self.dirty.add(name)
+        return 1 + len(item.views)
 
     def teach(self, name, category, sig, tid, world_angle, now, other_sigs=()):
         """'This is my cup': bind the name to the instance on track `tid`.
@@ -231,6 +281,7 @@ class PersonalMatcher:
 
         Records this sighting as evidence; new associations are decided in
         end_frame(), so they appear one frame later (~50 ms)."""
+        category = self.kind(category)
         if category not in self.categories():
             self.tracks.pop(tid, None)   # e.g. the detector now calls it a bottle
             return None

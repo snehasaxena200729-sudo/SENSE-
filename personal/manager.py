@@ -62,7 +62,7 @@ class PersonalItems:
 
     # -------------------------------------------------------------- seeing
     def has_category(self, category):
-        return self.enabled and category in self.matcher.categories()
+        return self.enabled and self.matcher.kind(category) in self.matcher.categories()
 
     @_safe()
     def label(self, tid, category, sig, world_angle, now, stable):
@@ -116,6 +116,16 @@ class PersonalItems:
         return item
 
     @_safe()
+    def add_view(self, name, sig, tid=None, now=None):
+        """'This is the other side of my phone'. Returns how many looks it has, or None."""
+        n = self.matcher.add_view(name.lower(), sig, tid)
+        if n is not None:
+            self.store.save(self.matcher.items[name.lower()])
+            self.matcher.dirty.discard(name.lower())
+            print(f"🔐 '{name}' now has {n} looks")
+        return n
+
+    @_safe()
     def forget(self, name):
         self.matcher.forget(name.lower())
         self.store.forget(name)
@@ -148,7 +158,7 @@ class _Disabled:
     def label(self, *a, **kw):
         return None
 
-    end_frame = teach = forget = rename = query = flush = label
+    end_frame = teach = forget = rename = query = flush = add_view = label
 
     def pick_teach_target(self, candidates):
         ranked = sorted(candidates, key=lambda c: -c[1])
