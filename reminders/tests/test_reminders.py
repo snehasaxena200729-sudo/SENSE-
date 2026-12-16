@@ -61,6 +61,24 @@ class ParseTests(unittest.TestCase):
         self.check("10 minute baad paani peene ki yaad dilao", "paani peene", NOW + 600)
         self.check("yaad dilana kal subah 7 baje mandir jaana", "mandir jaana", at(7, day=17))
 
+    def test_hindi_script(self):
+        self.check("मुझे 9 बजे दवाई की याद दिलाना", "दवाई", at(21))
+        self.check("रोज़ सुबह 8 बजे दवाई लेने की याद दिलाना", "दवाई लेने", at(8, day=17), "daily")
+        self.check("10 मिनट बाद पानी पीने की याद दिलाओ।", "पानी पीने", NOW + 600)
+        self.check("कल सुबह ७ बजे मंदिर जाने की याद दिलाइए", "मंदिर जाने", at(7, day=17))
+        self.assertIsNone(parse("मेरा फोन कहाँ है", NOW))
+
+    def test_hindi_replies(self):
+        from multilingual_tts import translate
+        self.assertEqual(translate("Okay. I'll remind you to दवाई at 9 PM.", "hindi"),
+                         "ठीक है। मैं आपको रात 9 बजे दवाई की याद दिलाऊँगी।")
+        self.assertEqual(translate("Okay. Every day at 8 AM, I'll remind you to दवाई लेने.", "hindi"),
+                         "ठीक है। रोज़ सुबह 8 बजे मैं आपको दवाई लेने की याद दिलाऊँगी।")
+        self.assertEqual(translate("Reminder: दवाई. Say done when you have.", "hindi"),
+                         "याद दिला रही हूँ: दवाई। हो जाए तो 'हो गया' कहिए।")
+        self.assertIn("10 मिनट बाद", translate("Okay, I'll remind you in 10 minutes.", "hindi"))
+        self.assertIsNone(translate("You have 2 reminders: a, at 9 PM; b, at 10 PM.", "hindi"))  # English then
+
     def test_no_time_and_not_a_reminder(self):
         self.check("remind me to call mom", "call mom", None)
         self.check("remind me to look at a book", "look at a book", None)     # "at a" is not 1 o'clock
@@ -159,6 +177,11 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(self.r.handle("okay"), "Okay.")
         self.clock.t += 2000
         self.assertIsNone(self.r.handle("okay"))
+
+    def test_done_in_hindi(self):
+        self.r.handle("मुझे 1 मिनट बाद दवाई की याद दिलाना")
+        self.ring_all(NOW + 61)
+        self.assertEqual(self.r.handle("हो गया"), "Okay.")
 
     def test_requests_only_mode(self):
         self.assertIsNone(self.r.handle("what are my reminders", requests_only=True))

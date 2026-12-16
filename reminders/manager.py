@@ -24,11 +24,12 @@ ACK_WINDOW_S = 600.0        # "done" counts for 10 minutes after a reminder was 
 MISSED_SAY_S = 7200.0       # at start, say reminders missed in the last 2 hours
 SNOOZE_S = 600.0
 
-ACK = re.compile(r"^(?:ok|okay|ok done|okay done|done|i'?m done|i am done|got it|thanks|thank you|"
+ACK = re.compile(r"^(?:ok|okay|हो गया|हो गई|ठीक है|हाँ|हां|ले ली|कर लिया|ok done|okay done|done|i'?m done|i am done|got it|thanks|thank you|"
                  r"thank you sense|yes|i did it|i have done it|did it|taken|i took it|i've taken it|"
                  r"i have taken it|ho gaya|ho gayi|theek hai|thik hai|haan|accha|achha|le li|kar liya|"
                  r"stop reminder|stop the reminder|stop reminding me)$")
-SNOOZE = re.compile(r"^(?:snooze|later|not now|remind me later|remind me again(?: later)?|baad mein|baad me)$")
+SNOOZE = re.compile(r"^(?:snooze|later|not now|remind me later|remind me again(?: later)?|baad mein|baad me|"
+                    r"बाद में|baad mein yaad dilana)$")
 SNOOZE_IN = re.compile(r"^(?:snooze|remind me again|remind me)\s+(?:in|after)\s+(.+)$")
 LIST = re.compile(r"\b(?:(?:what|which) (?:are|is) my reminders?|list (?:my |all )?reminders|my reminders|"
                   r"(?:do i have )?any reminders|show (?:my )?reminders|reminders|what reminders(?: do i have)?|"
@@ -50,8 +51,8 @@ _SCHEMA = """CREATE TABLE IF NOT EXISTS reminders (
 
 
 def _clean(text):
-    t = (text or "").lower().replace("’", "'")
-    t = re.sub(r"[^a-z0-9':. ]+", " ", t)
+    t = P.romanise(text or "").lower().replace("’", "'")
+    t = re.sub(r"[^a-z0-9':. \u0900-\u097f]+", " ", t)
     t = re.sub(r"\s+", " ", t).strip(" .")
     t = re.sub(r"^(?:sense|hey sense|ok sense|okay sense)\s+", "", t)
     return t
