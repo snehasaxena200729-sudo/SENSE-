@@ -53,6 +53,10 @@ when a sighted friend would agree (`changes/rules.py`):
   the chair in the bedroom are two chairs, so furniture is only ever compared
   within one room.
 * Each thing is announced at most once every 10 minutes.
+* A moved chair (or table, couch, bench, suitcase, bicycle, plant, bed) is an
+  obstacle in a new place, so it gets "Careful," and safety priority: it is
+  said even in quiet mode. Other moves are said in normal mode, like your
+  items' other news.
 * After a restart the first look often sees too little (furniture is detected
   a moment later). The place from before is kept for up to a minute and each
   new look is compared with it, until one confirms or contradicts it.

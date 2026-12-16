@@ -62,7 +62,9 @@ class ChangeWatch:
         self.cfg = cfg or ChangeConfig()
         self.wcfg = wcfg or WhereaboutsConfig()
         self.log_event = log_event or (lambda *a, **kw: None)
-        self.announce = announce or (lambda name, text: None)
+        # announce(name, text, careful): careful=True for things you can walk
+        # into (a moved chair), which SENSE says even in quiet mode
+        self.announce = announce or (lambda name, text, careful=False: None)
         self.spoken_name = spoken_name or wphrasing.thing_name
         self.is_personal = is_personal or (lambda name: name.lower().startswith("my "))
         # After a restart your taught phone is only "a phone that looks like
@@ -182,7 +184,7 @@ class ChangeWatch:
         zone_words = (new_place or "").replace("here in ", "in ") or None
         self.log_event(now, name, "MOVED", zone_words, None, self.session_id, None,
                        f"from {old_place}" if old_place else None)
-        self.announce(name, text)
+        self.announce(name, text, category in TRIP_CATEGORIES)
         return text
 
     def _report_lookalike(self, name, yours, category, since_ts, old_place, new_place, now):
@@ -201,7 +203,7 @@ class ChangeWatch:
         self.changes.append({"name": yours, "ts": now, "since": since_ts, "from": old_place,
                              "to": new_place, "text": text, "lookalike": name})
         print(f"🔄 LOOKS MOVED: '{yours}' was {old_place}; '{name}' (looks like it) is {new_place}")
-        self.announce(yours, text)
+        self.announce(yours, text, False)
         return text
 
     def forget(self, name):

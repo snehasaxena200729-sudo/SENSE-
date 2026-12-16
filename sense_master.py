@@ -364,7 +364,8 @@ def _looks_like_yours(tid):
 
 change_watch = changes.create(
     SESSION_ID, log_event=memory_db.log_event,
-    announce=lambda name, text: notifier.push(P2, name.lower() + ":changed", text),
+    # a moved chair is an obstacle in a new place: safety priority, said even in quiet mode
+    announce=lambda name, text, careful=False: notifier.push(P1 if careful else P2, name.lower() + ":changed", text),
     spoken_name=lambda n: spoken_name(n),
     is_personal=lambda n: n.lower() in known_objects or n.lower().startswith("my "),
     anchor_of=lambda n: item_whereabouts.store.get(n) if getattr(item_whereabouts, "enabled", False) else None,
