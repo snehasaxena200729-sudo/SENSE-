@@ -250,6 +250,15 @@ class HomeMap:
             return R.go(cmd.room, known, cur["name"] if cur else None)
         return None
 
+    def whisper_hints(self):
+        """Place names from the floor plan, for Whisper's spelling hints (nouns only)."""
+        if self.plan is None:
+            return []
+        names = [r["name"] for r in self.plan.rooms.values() if r.get("door")]
+        names += [p["name"] for p in self.plan.places.values()
+                  if not p["name"].startswith(("my ", "parents'"))]
+        return [n for n in names if n != "my room"][:12]
+
     @_safe
     def guide(self, text, now=None, heading=0.0):
         """While directions are running: 'next', 'repeat', 'stop', 'how many steps left',
@@ -257,7 +266,10 @@ class HomeMap:
         if self.nav is None or not self.nav.busy or self.teach is not None:
             return None
         now = self.clock() if now is None else now
-        return self.nav.control(text, heading, now)
+        reply = self.nav.control(text, heading, now)
+        print(f"🏠 Directions ({self.nav.state or 'ended'}) heard '{text}' -> "
+              + (f"'{reply[:60]}'" if reply else "not for directions, passed on"))
+        return reply
 
     def _navigate(self, t, now, known_names, heading):
         """'take me to the kitchen' / '... the stove from the main gate', using the floor plan."""

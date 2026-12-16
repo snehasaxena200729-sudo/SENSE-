@@ -52,8 +52,14 @@ class PlanTests(unittest.TestCase):
         # Sneha: "approx 11 12 steps from main door to kitchen door"
         gate = self.plan.find("main gate")
         r = self.plan.route(gate.stand, "kitchen_door", start_facing=0)
-        self.assertEqual(r.total_steps, 12)
-        self.assertEqual([l.dir for l in r.legs], [0, 90])     # straight on, then right
+        self.assertEqual(r.total_steps, 11)
+        self.assertEqual([l.dir for l in r.legs], [0, 45])     # straight on to the pillar, then half right
+
+    def test_pillar_to_kitchen_is_half_right(self):
+        # Sneha: "from the pillar kitchen is 45 degree right and then 7 8 steps straight"
+        p = self.plan.find("pillar")
+        r = self.plan.route(p.stand, "kitchen_door", start_facing=p.facing)
+        self.assertEqual([(l.dir, l.steps) for l in r.legs], [(45, 7)])
 
     def test_sketch_distances(self):
         p = self.plan
@@ -157,32 +163,34 @@ class NavigatorTests(unittest.TestCase):
 
     def test_gate_to_kitchen(self):
         first = self.go("kitchen", "main gate")
-        self.assertEqual(first, "Okay, the kitchen, about 13 steps away. Stand with your back to the main gate. "
-                                "Say ready when you are there.")
+        self.assertEqual(first, "Okay, the kitchen, about 12 steps away. Stand with your back to the main gate. "
+                                "Then say ready.")
         self.assertEqual(self.feed([(0.5, 90), (2.0, 90), (3.0, 90)]), [])   # getting into place: no cues
         first = self.ready()
-        self.assertIn("Walk straight about 6 steps", first)
-        self.assertIn("pillar is on your right", first)
-        self.assertTrue(first.endswith("Then turn right."))
-        cues = self.feed([(0.5, 0), (2.0, 0), (4.0, 85), (4.3, 88), (4.8, 91)])
+        self.assertEqual(first, "Okay. Walk straight about 4 steps, to the pillar. "
+                                "Then turn about 45 degrees to your right.")
+        # the camera often under-reads a turn: 30 of the 45 degrees, held, is enough
+        cues = self.feed([(0.5, 0), (2.0, 0), (4.0, 30), (4.3, 31), (4.6, 32)])
         self.assertEqual(len(cues), 1)
-        self.assertIn("Now walk about 7 steps, through the kitchen door", cues[0])
-        self.assertIn("Say I'm here", cues[0])
-        self.assertEqual(self.nav.control("how many steps left", 90, 5), "About 7 steps left to the kitchen.")
-        self.assertEqual(self.nav.control("I'm here", 90, 9), "You have arrived in the kitchen.")
+        self.assertEqual(cues[0], "Good. Now walk about 7 steps, through the kitchen door. "
+                                  "Then turn about 45 degrees to your right.")
+        cues = self.feed([(5.0, 30), (6.0, 30), (8.0, 62), (8.3, 62), (8.6, 62)])
+        self.assertEqual(cues, ["Good. Now walk 1 step. That is the kitchen. Then say I'm here."])
+        self.assertEqual(self.nav.control("how many steps left", 62, 9), "1 step left to the kitchen.")
+        self.assertEqual(self.nav.control("I'm here", 62, 9), "You have arrived in the kitchen.")
         self.assertFalse(self.nav.busy)
 
     def test_a_wobble_is_not_a_turn(self):
         self.go("kitchen", "main gate")
         self.ready()
-        self.assertEqual(self.feed([(2.0, 80), (2.3, 10), (2.6, 85), (2.9, 5)]), [])
+        self.assertEqual(self.feed([(2.0, 40), (2.3, 5), (2.6, 42), (2.9, 5), (3.2, 20), (3.5, 20)]), [])
         self.assertEqual(self.nav.i, 1)
 
     def test_no_turn_taken_in_the_first_second(self):
         self.go("kitchen", "main gate", heading=0.0, now=5.0)
         self.ready(0.0, 10.0)
-        self.assertEqual(self.feed([(10.1, 90), (10.5, 90), (10.9, 90)]), [])
-        self.assertEqual(len(self.feed([(11.2, 90), (11.9, 90)])), 1)
+        self.assertEqual(self.feed([(10.1, 45), (10.3, 45), (10.45, 45)]), [])
+        self.assertEqual(len(self.feed([(10.6, 45), (11.1, 45)])), 1)
 
     def test_wrong_way_warned_once(self):
         self.go("kitchen", "main gate")
@@ -196,7 +204,7 @@ class NavigatorTests(unittest.TestCase):
         # that begins with a turn must see that turn before the next one counts
         first = self.go("parents' room", "mandir")            # facing the mandir: turn right first
         self.assertIn("Stand facing the mandir.", first)
-        self.assertTrue(self.ready().startswith("Okay. Turn right. Then walk 2 steps. Then turn left."))
+        self.assertEqual(self.ready(), "Okay. Turn right. Then walk 2 steps, to the hall sofa. Then turn left.")
         step = self.nav.steps[1]
         self.assertEqual(step.targets, [90.0, 0.0])
         self.assertEqual(self.feed([(2.0, 0), (2.7, 0), (3.4, 0)]), [])    # not turned yet: nothing
@@ -222,9 +230,10 @@ class NavigatorTests(unittest.TestCase):
         self.assertIn(self.nav.control("say that again", 0, 1), first)
         self.assertIn("Okay. Walk straight", self.nav.control("I'm ready", 0, 2))
         nxt = self.nav.control("next", 0, 2)
-        self.assertIn("Good. Now walk", nxt)
-        self.assertIn("The stove will be on your right", nxt)
-        self.assertIn("kitchen cupboard is on your left", nxt)
+        self.assertIn("Good. Now walk about 7 steps, through the kitchen door", nxt)
+        last = self.nav.control("next", 0, 2)
+        self.assertIn("The stove will be on your right", last)
+        self.assertIn("kitchen cupboard is on your left", last)
         self.assertEqual(self.nav.control("stop", 0, 3), "Okay, I stopped the directions to the stove.")
         self.assertFalse(self.nav.busy)
         self.assertIsNone(self.nav.control("next", 0, 4))                   # idle: not ours
@@ -260,6 +269,22 @@ class NavigatorTests(unittest.TestCase):
         self.assertIn("Where in the hall", self.nav.control("in the hall", 0, 1))
         self.assertIn("about 6 steps", self.nav.control("near the mandir", 0, 2))
 
+    def test_where_answer_is_forgiving(self):
+        # Sneha's Mac: "take me to the kitchen" -> "where are you now?" -> "balcony door"
+        for answer in ("balcony door", "Balcony, door.", "the balkony door", "balcony", "Bulkony dor",
+                       "I'm at the balcony door", "बालकनी", "बालकनी के दरवाज़े पर", "balcony ke darwaze par"):
+            with self.subTest(answer):
+                self.go("kitchen")
+                reply = self.nav.control(answer, 0, 1)
+                self.assertIsNotNone(reply)
+                self.assertIn("Stand facing the balcony door", reply)
+        for answer, place in (("mandeer", "Stand facing the mandir"), ("मंदिर के पास", "Stand facing the mandir"),
+                              ("the piller", "Stand next to the pillar, with it on your right")):
+            self.go("kitchen")
+            self.assertIn(place, self.nav.control(answer, 0, 1))
+        self.go("kitchen")
+        self.assertIn("Sorry, which place", self.nav.control("door", 0, 1))      # too vague to guess
+
     def test_from_the_room_you_are_in(self):
         first = self.go("kitchen", current_room="my room")
         self.assertIn("Go to the door of your room and stand in the doorway, facing out of the room.", first)
@@ -276,6 +301,7 @@ class NavigatorTests(unittest.TestCase):
         self.go("kitchen", "main gate")
         self.ready()
         self.assertIsNone(self.nav.observe(0, 1, room_seen="kitchen"))     # not on the last leg yet
+        self.nav.control("next", 90, 1)
         self.nav.control("next", 90, 1)
         self.assertEqual(self.nav.observe(90, 2, room_seen="Kitchen"), "Yes, this looks like the kitchen. You have arrived.")
         self.assertFalse(self.nav.busy)
@@ -299,14 +325,15 @@ class HomeMapNavigationTests(unittest.TestCase):
 
     def test_take_me_to_kitchen_from_gate(self):
         reply = self.say("Take me to the kitchen from the main gate.")
-        self.assertIn("about 13 steps", reply)      # 12 to the kitchen door, 1 more inside
+        self.assertIn("about 12 steps", reply)      # 11 to the kitchen door, 1 more inside
         self.assertIn("Walk straight", self.home.guide("ready", self.clock(), 0.0))
         self.clock.t += 2
         cue = None
         for k in range(4):
             self.clock.t += 0.4
-            cue = cue or self.home.observe(None, None, None, 90.0, False, self.clock(), can_speak=True)
+            cue = cue or self.home.observe(None, None, None, 45.0, False, self.clock(), can_speak=True)
         self.assertIn("Now walk about 7 steps, through the kitchen door", cue)
+        self.home.guide("next", self.clock(), 90.0)
         self.assertEqual(self.home.guide("I'm here", self.clock(), 90.0), "You have arrived in the kitchen.")
 
     def test_cue_waits_until_sense_may_speak(self):
@@ -315,9 +342,9 @@ class HomeMapNavigationTests(unittest.TestCase):
         self.clock.t += 2
         for _ in range(4):
             self.clock.t += 0.4
-            self.assertIsNone(self.home.observe(None, None, None, 90.0, False, self.clock(), can_speak=False))
+            self.assertIsNone(self.home.observe(None, None, None, 45.0, False, self.clock(), can_speak=False))
         self.clock.t += 20                                      # a long alert: the cue is kept
-        self.assertIn("Now walk", self.home.observe(None, None, None, 90.0, False, self.clock(), can_speak=True))
+        self.assertIn("Now walk", self.home.observe(None, None, None, 45.0, False, self.clock(), can_speak=True))
 
     def test_other_wordings(self):
         for text in ("guide me to the mandir", "how do I get to my room", "I want to go to the kitchen",
