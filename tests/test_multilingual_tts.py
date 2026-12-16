@@ -516,7 +516,9 @@ class SenseMasterHooks(unittest.TestCase):
         english = body.split('if "language" not in opts:', 1)[1].split("else:", 1)[0]
         self.assertIn("recognizer.recognize_whisper(", english)
         self.assertIn("initial_prompt=whisper_prompt", english)
-        self.assertNotIn("language=", english)
+        # Sneha (16 Dec): English mode must listen in English only. Without a language
+        # Whisper guessed, and wrote her English speech in Devanagari.
+        self.assertIn('language="english"', english)
 
     def test_normalising_runs_before_sos_and_everything_else(self):
         body = _function("answer_voice_query")

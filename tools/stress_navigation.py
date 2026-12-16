@@ -79,6 +79,7 @@ EXISTING = ["take me to my phone", "take me to the door", "take me to the bed", 
             "take me to {thing}", "where is my phone", "where am i", "which rooms do you know",
             "this room is the study", "take me to the garage", "take me to the balcony room",
             "what is in front of me", "help me get to the door", "find my glasses", "take me to the fridge",
+            "where is my bed", "where is the kitchen sink", "where is the corner table", "where is the bed",
             "take me to the sink", "take me to the sofa", "how do i get to the terrace"]
 PEOPLE = ["sneha", "mummy", "papa", "rahul", "dadi"]
 THINGS = ["mandir", "stove", "pillar", "kitchen sink", "red bottle"]   # names a user gave to objects
