@@ -29,7 +29,8 @@ import os
 import re
 from dataclasses import dataclass, field
 
-DIRS = {"up": 0, "right": 90, "down": 180, "left": 270}
+DIRS = {"up": 0, "up-right": 45, "right": 90, "down-right": 135, "down": 180,
+        "down-left": 225, "left": 270, "up-left": 315}
 DIR_NAMES = {v: k for k, v in DIRS.items()}
 DEFAULT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "home_plan.json")
 
@@ -43,25 +44,33 @@ def wrap(deg):
 
 
 def turn_words(delta):
-    """'turn right' / 'turn left' / 'turn around' / None (straight on)."""
+    """'turn right' / 'turn about 45 degrees to your left' / 'turn around' / None (straight on)."""
     d = wrap(delta)
-    if abs(d) < 30:
+    a = abs(d)
+    side = "right" if d > 0 else "left"
+    if a < 25:
         return None
-    if abs(d) >= 150:
+    if a >= 160:
         return "turn around"
-    if abs(d) < 60:
-        return "turn slightly " + ("right" if d > 0 else "left")
-    return "turn " + ("right" if d > 0 else "left")
+    if 70 <= a <= 110:
+        return "turn " + side
+    return f"turn about {int(round(a / 15.0) * 15)} degrees to your {side}"
 
 
 def side_words(delta):
     """Where something on side `delta` (relative to the way you face) is."""
     d = wrap(delta)
-    if abs(d) < 30:
+    a = abs(d)
+    side = "right" if d > 0 else "left"
+    if a < 25:
         return "in front of you"
-    if abs(d) >= 150:
+    if a >= 160:
         return "behind you"
-    return "on your right" if d > 0 else "on your left"
+    if a < 65:
+        return f"ahead on your {side}"
+    if a > 115:
+        return f"behind you on your {side}"
+    return f"on your {side}"
 
 
 def steps_words(n):
@@ -118,6 +127,7 @@ class Match:
     room: str = ""           # room the spot is in
     options: tuple = ()      # for "ambiguous": the candidate names
     back_to_it: bool = False
+    facing: object = None    # sketch direction you face when you START here (None: facing the thing)
 
 
 class FloorPlan:
@@ -149,6 +159,8 @@ class FloorPlan:
             self._check_spot(p.get("stand"), f"place {name}")
             if p.get("side") not in DIRS:
                 raise PlanError(f"place {name}: side must be one of {', '.join(DIRS)}")
+            if p.get("facing") is not None and p["facing"] not in DIRS:
+                raise PlanError(f"place {name}: facing must be one of {', '.join(DIRS)}")
             self.places[norm(name)] = dict(p, name=name)
         self.ambiguous = {norm(k): [norm(o) for o in v] for k, v in data.get("ambiguous", {}).items()}
         for word, opts in self.ambiguous.items():
@@ -260,7 +272,8 @@ class FloorPlan:
             return Match("room", r["name"], stand=r["stand"], room=r["name"])
         p = self.places[key]
         return Match("place", p["name"], stand=p["stand"], side=DIRS[p["side"]],
-                     room=self.room_of(p["stand"]), back_to_it=bool(p.get("back_to_it")))
+                     room=self.room_of(p["stand"]), back_to_it=bool(p.get("back_to_it")),
+                     facing=DIRS[p["facing"]] if p.get("facing") else None)
 
     def find(self, text, exclude=()):
         """Room or place for spoken words, a Match(kind="ambiguous") or None.
@@ -280,6 +293,31 @@ class FloorPlan:
         close = difflib.get_close_matches(_apostrophe_free(t), list(self._names), n=1, cutoff=0.85)
         if close and close[0] not in exclude:
             kind, key = self._names[close[0]]
+            return self._match_key(kind, key)
+        return None
+
+    def find_loose(self, text):
+        """For an answer we KNOW is a place: a close spelling of a whole name (0.75),
+        else the one name that a single distinctive heard word belongs to."""
+        t = _apostrophe_free(norm(text))
+        if not t:
+            return None
+        close = difflib.get_close_matches(t, list(self._names), n=1, cutoff=0.75)
+        if close:
+            kind, key = self._names[close[0]]
+            return self._match_key(kind, key)
+        generic = {"door", "room", "my", "the", "table", "near", "at", "in", "of", "and", "sofa", "bed",
+                   "cupboard", "washroom", "study", "parents", "hall", "main", "wood", "wooden"}
+        hits = set()
+        for w in t.split():
+            if len(w) < 4 or w in generic:
+                continue
+            for name, target in self._names.items():
+                words = name.split()
+                if any(difflib.SequenceMatcher(None, w, x).ratio() >= 0.8 for x in words if x not in generic):
+                    hits.add(target)
+        if len(hits) == 1:
+            kind, key = hits.pop()
             return self._match_key(kind, key)
         return None
 
@@ -330,7 +368,7 @@ class FloorPlan:
                 end = (a, facing)
                 break
             for b, deg, n in self.adj[a]:
-                c = cost + n + (TURN_COST if wrap(deg - facing) else 0)
+                c = cost + n + TURN_COST * abs(wrap(deg - facing)) / 90.0     # a half turn costs half
                 key = (b, deg)
                 if c < best.get(key, 1e9) - 1e-9:
                     best[key] = c

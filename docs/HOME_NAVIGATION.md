@@ -13,15 +13,15 @@ runs fully offline and adds no thread and no camera access.
      example "at the main gate", "near the mandir" or "in my room".
    - You can also say both at once: "take me to the stove from the main gate".
 2. SENSE tells you where to stand, for example "Stand with your back to the main
-   gate. Say ready when you are there." Get into place, then say **"ready"**.
+   gate. Then say ready." Get into place, then say **"ready"**.
    It waits for this because it can only track your turns from the moment you
    stand where it said.
 3. Then you get one straight stretch at a time:
-   > "Okay. Walk straight about 6 steps. After 4 steps, the pillar is on your right. Then turn right."
+   > "Okay. Walk straight about 4 steps, to the pillar. Then turn about 45 degrees to your right."
 
    Count your steps. When you turn, the camera notices it and SENSE gives the
    next stretch by itself:
-   > "Good. Now walk about 7 steps, through the kitchen door. Then you are in the kitchen. Say I'm here when you get there."
+   > "Good. Now walk about 7 steps, through the kitchen door. Then turn about 45 degrees to your right."
 4. Say **"I'm here"** at the end. If the destination is a room SENSE has learned
    by sight, it also confirms it on its own: "Yes, this looks like the kitchen."
 
@@ -68,7 +68,11 @@ translate completely.
 `mapping/home_plan.json` is a list of straight walks, in your own steps, with
 directions as on the sketch held with the hall on the left: **up** = towards the
 TV cabinet, **down** = towards the main gate, **right** = towards the bedrooms
-and kitchen, **left** = towards the balcony.
+and kitchen, **left** = towards the balcony. Half-way directions work too:
+**up-right**, **down-right**, **down-left**, **up-left** (45 degrees). For
+example, the walk from the pillar to the kitchen door, measured by Sneha:
+
+    ["hall_pillar", "up-right", 7, "kitchen_door"]
 
     ["gate", "up", 4, "hall_pillar"]
 
@@ -87,7 +91,7 @@ commands. To use a different file: `SENSE_HOME_PLAN=/path/plan.json`.
 
 | Distance | Source |
 | --- | --- |
-| Main gate to kitchen door: 12 steps | Sneha ("approx 11 12 steps") |
+| Main gate to kitchen door: 11 steps (4 to the pillar, then 7 half right) | Sneha ("approx 11 12 steps"; "from the pillar kitchen is 45 degree right and then 7 8 steps") |
 | Kitchen: door to cupboard 1, cupboard 4 long, door to sink 9, 3 wide | Sketch labels |
 | My room: door to mother's cupboard 10 | Sketch label |
 | Parents' room: door to study table 6, then to washroom door 6 | Sketch labels |
@@ -103,9 +107,13 @@ used yet: the Mac has no compass, so SENSE says left and right.
 - **Steps are yours to count.** The Mac has no step counter. A stretch ends
   when you turn or say "next".
 - **Turns come from the camera.** SENSE's heading comes from how the picture
-  moves. In the dark, or with the camera covered, it can miss a turn: say "next".
-  It needs a turn held for about half a second and never acts in the first
-  second of an instruction, so a quick glance to the side doesn't count.
+  moves, and it often reads a real turn as smaller than it was. So a turn counts
+  once the camera sees at least half of it (and at least 28 degrees) the right
+  way, held for 0.4 seconds. A small glance to the side doesn't count. In the
+  dark, or with the camera covered, it can miss a turn: say "next".
+- **Knowing you're in the kitchen by sight needs teaching first.** Stand in the
+  middle of the kitchen, say "this room is the kitchen", and turn slowly once
+  (see `docs/HOME_MAP.md`). Do the same for each room. Without that, say "I'm here".
 - **Not tested in the real house yet.** Everything below runs on a simulated
   walker. The first real walks will show which step counts to adjust.
 - Hazard warnings come first, as always. Direction cues wait until SENSE is not

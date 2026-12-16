@@ -26,7 +26,6 @@ Pure Python: no camera, Whisper or Mac needed.
 """
 
 import argparse
-import math
 import os
 import random
 import re
@@ -106,11 +105,12 @@ def pick_goal(rng):
 
 # ---------------------------------------------------------------- the walker
 class Walker:
-    """A person who does only what they hear. Position in sketch steps, facing in sketch degrees."""
+    """A person who does only what they hear. Tracked on the plan's walks (spot + facing),
+    so a plan whose distances don't add up like a perfect drawing still works."""
 
     def __init__(self, rng):
         self.rng = rng
-        self.pos = None
+        self.spot = None              # None once they walk where no walk goes (= lost)
         self.facing = None
         self.cam_offset = rng.uniform(-180, 180)       # SENSE's heading starts anywhere
         self.drift = 0.0
@@ -119,36 +119,50 @@ class Walker:
         return self.cam_offset + self.facing + self.drift + self.rng.gauss(0, 4)
 
     def place_at(self, spot, facing):
-        self.pos, self.facing = PLAN.pos[spot], facing
+        self.spot, self.facing = spot, facing
 
-    def walk(self, n):
-        r = math.radians(self.facing)
-        self.pos = (self.pos[0] + n * math.sin(r), self.pos[1] + n * math.cos(r))
+    def walk(self, n, stops=None):
+        """Walk n steps straight on, through spots on walks in this direction.
+        stops: dict filled with {steps so far: spot}."""
+        done = 0.0
+        while self.spot is not None and done < n - 1e-9:
+            nxt = [(b, k) for b, deg, k in PLAN.adj[self.spot] if deg == self.facing]
+            if not nxt:
+                self.spot = None
+                break
+            b, k = nxt[0]
+            done += k
+            self.spot = b
+            if stops is not None:
+                stops[round(done, 3)] = b
+        if abs(done - n) > 1e-6:
+            self.spot = None
         self.drift += self.rng.uniform(-6, 6)          # the camera heading drifts as you walk
 
     def turn(self, words):
-        d = {"turn right": 90, "turn left": -90, "turn around": 180,
-             "turn slightly right": 45, "turn slightly left": -45}[words]
+        m = re.match(r"turn about (\d+) degrees to your (right|left)", words)
+        if m:
+            d = int(m.group(1)) * (1 if m.group(2) == "right" else -1)
+        else:
+            d = {"turn right": 90, "turn left": -90, "turn around": 180}[words]
         self.facing = (self.facing + d) % 360
 
 
-def spot_at(pos):
-    for s, p in PLAN.pos.items():
-        if abs(p[0] - pos[0]) < 0.01 and abs(p[1] - pos[1]) < 0.01:
-            return s
-    return None
-
-
-SIDE = {"on your right": 90, "on your left": -90, "in front of you": 0, "behind you": 180}
+SIDE = {"on your right": 90, "on your left": -90, "in front of you": 0, "behind you": 180,
+        "ahead on your right": 45, "ahead on your left": -45,
+        "behind you on your right": 135, "behind you on your left": -135}
+_SIDES = "(ahead on your right|ahead on your left|behind you on your right|behind you on your left|" \
+         "on your right|on your left|in front of you|behind you)"
 _ANCHOR_BACK = re.compile(r"Stand with your back to (?:the |your )?(.+?)\.")
+_ANCHOR_NEXT = re.compile(r"Stand next to (?:the |your )?(.+?), with it " + _SIDES + r"\.")
 _ANCHOR_FACE = re.compile(r"Stand facing (?:the |your )?(.+?)\.")
 _ANCHOR_DOOR = re.compile(r"Go to the door of (?:the |your )?(.+?) and stand in the doorway, facing (into|out of) the room\.")
-_TOKENS = re.compile(r"(Stand with your back to [^.]+\.|Stand facing [^.]+\.|Go to the door of [^.]+\."
-                     r"|Turn (?:slightly )?(?:right|left)\.|Turn around\.|"
-                     r"(?:Then walk|Walk straight|Good\. Now walk) (?:about )?(\d+) steps?(?:, through [^.]+)?\.|"
-                     r"After (\d+) steps?, (?:the |your )?(.+?) is (on your right|on your left|in front of you|behind you)\.|"
-                     r"Then (turn (?:slightly )?(?:right|left)|turn around)\.|"
-                     r"(?:The |Your )?([^.]+?) will be (on your right|on your left|in front of you|behind you)\.)")
+_TOKENS = re.compile(r"(Stand with your back to [^.]+\.|Stand next to [^.]+\.|Stand facing [^.]+\.|Go to the door of [^.]+\."
+                     r"|Turn (?:right|left)\.|Turn around\.|Turn about \d+ degrees to your (?:right|left)\.|"
+                     r"(?:Then walk|Walk straight|Good\. Now walk) (?:about )?(\d+) steps?(?:, through [^.,]+)?(?:, to [^.]+)?\.|"
+                     r"After (\d+) steps?, (?:the |your )?(.+?) is " + _SIDES + r"\.|"
+                     r"Then (turn (?:right|left)|turn around|turn about \d+ degrees to your (?:right|left))\.|"
+                     r"(?:The |Your )?([^.]+?) will be " + _SIDES + r"\.)")
 
 
 def plan_name(spoken):
@@ -166,13 +180,16 @@ def plan_name(spoken):
 def follow(walker, text, problems, expect_turn_end=True):
     """Act out one spoken instruction. Returns the turn to make at the end (or None)."""
     pending_turn = None
-    walked_in_leg = 0.0
-    start_pos = None
+    stops = {}
     for m in _TOKENS.finditer(text):
         tok = m.group(0)
         if tok.startswith("Stand with your back"):
             pm = plan_name(_ANCHOR_BACK.match(tok).group(1))
             walker.place_at(pm.stand, (pm.side + 180) % 360)
+        elif tok.startswith("Stand next to"):
+            g = _ANCHOR_NEXT.match(tok)
+            pm = plan_name(g.group(1))
+            walker.place_at(pm.stand, (pm.side - SIDE[g.group(2)]) % 360)
         elif tok.startswith("Stand facing"):
             pm = plan_name(_ANCHOR_FACE.match(tok).group(1))
             walker.place_at(pm.stand, pm.side)
@@ -184,19 +201,18 @@ def follow(walker, text, problems, expect_turn_end=True):
         elif tok.startswith("Turn"):
             walker.turn(tok[:-1].lower())
         elif m.group(2):
-            n = int(m.group(2))
-            start_pos = walker.pos
-            walker.walk(n)
-            walked_in_leg = n
+            stops = {}
+            walker.walk(int(m.group(2)), stops)
+            lm = re.search(r", to (?:the |your )?([^.]+)\.", tok)
+            if lm and walker.spot is not None and plan_name(lm.group(1)).stand != walker.spot:
+                problems.append(f"'{tok}' but you are not at {lm.group(1)}")
         elif m.group(3):
             after, name, side = int(m.group(3)), m.group(4), m.group(5)
-            r = math.radians(walker.facing)
-            at = (start_pos[0] + after * math.sin(r), start_pos[1] + after * math.cos(r))
-            spot = spot_at(at)
+            spot = stops.get(round(float(after), 3))
             pm = plan_name(name)
             if spot is None or pm is None or pm.stand != spot:
                 problems.append(f"'{tok}' but after {after} steps you are not at {name}")
-            elif wrap(pm.side - walker.facing) != SIDE[side] and abs(wrap(pm.side - walker.facing) - SIDE[side]) > 30:
+            elif abs(wrap(wrap(pm.side - walker.facing) - SIDE[side])) > 30:
                 problems.append(f"'{tok}' but it is not {side}")
         elif m.group(6):
             pending_turn = m.group(6)
@@ -310,11 +326,11 @@ def case_walk(rng):
                 if early:
                     return False, f"spoke while walking straight: {early!r} {log}"
             if rng.random() < 0.3:                # a glance to the side first (a wobble)
-                walker.cam_offset += 35
+                walker.cam_offset += 18
                 for _ in range(2):
                     clock.t += 0.2
                     home.observe(None, None, None, walker.heading(), False, clock(), can_speak=True)
-                walker.cam_offset -= 35
+                walker.cam_offset -= 18
             walker.turn(turn)
             text = None
             for _ in range(30):
@@ -330,8 +346,8 @@ def case_walk(rng):
             return False, f"no next instruction {log}"
     if home.nav.busy:
         problems.append("still guiding after arrival")
-    if spot_at(walker.pos) != goal.stand:
-        problems.append(f"ended at {walker.pos} ({spot_at(walker.pos)}), goal {goal.stand}")
+    if walker.spot != goal.stand:
+        problems.append(f"ended at {walker.spot}, goal {goal.stand}")
     if problems:
         return False, f"{problems[:3]} {log}"
     return True, ""
