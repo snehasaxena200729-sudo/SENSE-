@@ -70,6 +70,10 @@ GO_ANY = re.compile(
     r"how do i get|how do i go|how can i get|how can i go|help me get|help me go|show me the way|"
     r"(?:i )?(?:want|wanna|need|would like) to go|let's go|lets go|give me directions|"
     r"directions|the way|way)\s+(?:back\s+)?(?:to|into|till)\s+(?P<n>.+)$")
+# "Where is the kitchen?" -> directions, but ONLY for floor-plan rooms and places whose
+# name holds no object word (manager._navigate). "Where is my phone / the door / my
+# bed / Sneha" stay with SENSE's existing WHERE answer.
+WHERE_PLACE = re.compile(r"^(?:where is|where's|wheres|which way is|which way to|where do i find)\s+(?P<n>.+)$")
 _RELEARN = re.compile(
     r"^(?:re ?learn|learn again|teach again|learn|teach)\s+(?P<n>this room|the room|this place|"
     r"(?:the\s+)?[a-z' ]+?)(?:\s+again)?$")
