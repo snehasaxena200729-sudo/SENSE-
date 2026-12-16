@@ -108,14 +108,14 @@ class ChangeWatch:
             return None          # another room: on_room decides (often a different chair)
         if rules.ambiguous(name, category, frame, self.is_personal(name) or bool(yours_name)):
             return None
-        old_place = wphrasing.relation_text(old)
+        # the old left/right was seen from where you stood back then: say "next to"
+        old_place = wphrasing.relation_text(dict(old, relation="next to") if old.get("landmark") else old)
         new_place = wphrasing.relation_text(new)
         surface = rules.surface_change(old, new)
         if surface:
             new_place = new_place or f"on the {surface[1]}"
         elif rules.left_landmark(old, item_box, frame, frame_w, self.wcfg):
-            # only the landmark part of the old place (the surface may be the same),
-            # and "next to": its left/right was seen from where you stood back then
+            # only the landmark part of the old place (the surface may be the same)
             old_place = wphrasing.relation_text({"landmark": old["landmark"], "relation": "next to"})
             if new.get("landmark") in (None, old["landmark"]):
                 # no new landmark: say what it stands on now (if seen) and its direction
