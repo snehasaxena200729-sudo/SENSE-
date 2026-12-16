@@ -9,6 +9,7 @@ import live from './views/live.js';
 import people from './views/people.js';
 import memory from './views/memory.js';
 import sos from './views/sos.js';
+import reminders from './views/reminders.js';
 import settings from './views/settings.js';
 
 const VIEWS = [
@@ -16,6 +17,7 @@ const VIEWS = [
   { id: 'live', label: 'Live Environment', icon: 'eye', view: live },
   { id: 'people', label: 'People & Identity', icon: 'users', view: people },
   { id: 'memory', label: 'Environmental Memory', icon: 'box', view: memory },
+  { id: 'reminders', label: 'Reminders', icon: 'bell', view: reminders },
   { id: 'sos', label: 'SOS & Emergency', icon: 'sos', view: sos, cls: 'nav-sos' },
   { id: 'settings', label: 'Settings', icon: 'settings', view: settings },
 ];

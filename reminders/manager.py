@@ -46,8 +46,12 @@ _SCHEMA = """CREATE TABLE IF NOT EXISTS reminders (
     state TEXT NOT NULL DEFAULT 'active',      -- active | done | cancelled | missed
     rings INTEGER NOT NULL DEFAULT 0,
     last_ring REAL,
-    created REAL NOT NULL
+    created REAL NOT NULL,
+    source TEXT NOT NULL DEFAULT 'voice',      -- voice | guardian (dashboard)
+    announced INTEGER NOT NULL DEFAULT 1       -- 0: a guardian's new reminder SENSE has not mentioned yet
 )"""
+_COLUMNS = {"source": "TEXT NOT NULL DEFAULT 'voice'", "announced": "INTEGER NOT NULL DEFAULT 1"}
+CHECK_EVERY_S = 5.0          # look for reminders added from the dashboard this often
 
 
 def _clean(text):
@@ -58,13 +62,23 @@ def _clean(text):
     return t
 
 
+def migrate(conn):
+    """Create the table, and add columns a copy from an earlier version lacks (additive)."""
+    conn.execute(_SCHEMA)
+    have = {r[1] for r in conn.execute("PRAGMA table_info(reminders)")}
+    for col, decl in _COLUMNS.items():
+        if col not in have:
+            conn.execute(f"ALTER TABLE reminders ADD COLUMN {col} {decl}")
+    conn.commit()
+
+
 class Reminders:
     def __init__(self, conn, clock=time.time, localtime=time.localtime, mktime=time.mktime):
         self.conn = conn
         self.clock = clock
         self.localtime, self.mktime = localtime, mktime
-        self.conn.execute(_SCHEMA)
-        self.conn.commit()
+        migrate(self.conn)
+        self._checked_at = -1e9
         self.asking = None           # task waiting for "when?"
         self.last_rung = None        # (id, time) of the reminder said last
         self._next_due = None        # cache: earliest due among active rows
@@ -78,9 +92,10 @@ class Reminders:
     def active(self):
         return self._rows()
 
-    def _add(self, task, due, repeat, now):
-        cur = self.conn.execute("INSERT INTO reminders (task, due, repeat, created) VALUES (?, ?, ?, ?)",
-                                (task, float(due), repeat, float(now)))
+    def _add(self, task, due, repeat, now, source="voice"):
+        cur = self.conn.execute("INSERT INTO reminders (task, due, repeat, created, source, announced) "
+                                "VALUES (?, ?, ?, ?, ?, ?)",
+                                (task, float(due), repeat, float(now), source, 0 if source == "guardian" else 1))
         self.conn.commit()
         self._next_due = None
         return cur.lastrowid
@@ -237,9 +252,47 @@ class Reminders:
         return (f"You missed a reminder at {P.clock_words(r['due'], self.localtime)}: {r['task']}{extra}. "
                 f"Say: what are my reminders.")
 
+    # ------------------------------------------------------------ dashboard
+    def add(self, task, due, repeat="none", now=None, source="guardian"):
+        """A reminder from the guardian dashboard. SENSE mentions it once."""
+        now = self.clock() if now is None else now
+        return self._add(task, due, repeat, now, source)
+
+    def cancel(self, rid):
+        row = self._by_id(rid)
+        if row is None:
+            return False
+        self._set(rid, state="cancelled")
+        return True
+
+    def recent(self, limit=20):
+        cur = self.conn.execute("SELECT id, task, due, repeat, state, source, created FROM reminders "
+                                "WHERE state != 'active' ORDER BY id DESC LIMIT ?", (int(limit),))
+        return [dict(zip(("id", "task", "due", "repeat", "state", "source", "created"), r)) for r in cur.fetchall()]
+
+    def _announce(self, now):
+        cur = self.conn.execute("SELECT id, task, due, repeat FROM reminders "
+                                "WHERE state = 'active' AND announced = 0 ORDER BY id LIMIT 1")
+        row = cur.fetchone()
+        if row is None:
+            return None
+        rid, task, due, repeat = row
+        self.conn.execute("UPDATE reminders SET announced = 1 WHERE id = ?", (rid,))
+        self.conn.commit()
+        when = (f"every day at {P.clock_words(due, self.localtime)}" if repeat == "daily"
+                else P.say_time(due, now, self.localtime))
+        return f"Your guardian added a reminder: {task}, {when}."
+
     def tick(self, now=None, can_speak=True):
         """Call every frame. Returns the sentence to say now, or None."""
         now = self.clock() if now is None else now
+        if now - self._checked_at >= CHECK_EVERY_S:      # the dashboard may have added or cancelled one
+            self._checked_at = now
+            self._next_due = None
+            if can_speak:
+                note = self._announce(now)
+                if note:
+                    return note
         if self._next_due is None:
             rows = self.active()
             nxt = [r["due"] if not r["last_ring"] else max(r["due"], r["last_ring"] + RING_AGAIN_S) for r in rows]
