@@ -68,6 +68,7 @@ class HomeMap:
         self.teach = None
         self.pending = []               # (text, time queued, keep even if old)
         self.frames = 0
+        self._last_check = float("-inf")  # last room check by sight
         self.last_frame = None          # last steady frame, for an on-demand check
         self.last_landmarks = set()
         self.reload_rooms()
@@ -137,7 +138,9 @@ class HomeMap:
             ev = sess.feed(heading, now, sharpness(frame), capture)
             if ev is not None:
                 self._teach_event(ev, now)
-        elif camera_stable and self.recogniser.rooms and self.frames % self.cfg.recognise_every_n == 0:
+        elif camera_stable and self.recogniser.rooms and self.frames % self.cfg.recognise_every_n == 0 \
+                and now - self._last_check >= self.cfg.recognise_min_interval_s:
+            self._last_check = now
             emb, pts, des = self._features(frame)
             self.recogniser.update(emb, pts, des, self.last_landmarks, now)
         if camera_stable:
@@ -274,8 +277,12 @@ class HomeMap:
     def _navigate(self, t, now, known_names, heading):
         """'take me to the kitchen' / '... the stove from the main gate', using the floor plan."""
         m = P.GO_ANY.match(t)
+        asked_where = False
         if not m:
-            return None
+            m = P.WHERE_PLACE.match(t)
+            if not m:
+                return None
+            asked_where = True
         heard = m.group("n")
         start = None
         if " from " in heard:
@@ -285,6 +292,9 @@ class HomeMap:
         goal = self.plan.find(heard, exclude=exclude)
         if goal is None:
             return None
+        seen_words = exclude | {"sink", "fridge", "refrigerator", "sofa", "oven", "microwave", "toilet"}
+        if asked_where and goal.kind == "place" and set(goal.name.replace("'", " ").split()) & seen_words:
+            return None               # "where is my bed / the corner table": existing WHERE answer
         cur = None
         if start is None:
             room = self.current_room(now)

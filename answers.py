@@ -282,12 +282,23 @@ _SOS_FALSE_CONTEXT_RE = re.compile(r"\b(?:what does|read(?: this| that)?|does th
 SPEECH_MODE_RATES = {"slow": "150", "normal": "190", "fast": "235"}
 
 
+# A call for help on its own: "Help.", "Help! Help!", "please help", "somebody help me".
+# Sneha's Mac (16 Dec): a lone "Help." reached the naming code ("this is Help")
+# instead of SOS. Only the WHOLE sentence counts, so "help me read this" or
+# "can you help me find my phone" keep their own meaning.
+_SOS_ALONE_RE = re.compile(
+    r"^(?:(?:please|somebody|someone|anybody|anyone|sense|hey|oh|god|ok|okay)\s+)*"
+    r"(?:help|bachao|madad)(?:\s+(?:help|me|us|please|bachao|madad|someone|somebody))*$")
+
+
 def is_sos_command(text):
     """True for spoken emergency/SOS triggers, avoiding navigation or OCR phrases."""
     t = (text or "").lower().strip()
     if not t or _SOS_FALSE_CONTEXT_RE.search(t):
         return False
-    return bool(_SOS_RE.search(t))
+    bare = re.sub(r"[^a-z' ]+", " ", t)
+    bare = re.sub(r"\s+", " ", bare).strip()
+    return bool(_SOS_RE.search(t)) or bool(bare and _SOS_ALONE_RE.match(bare))
 
 
 def speech_rate_for_mode(mode, fallback_rate=190):

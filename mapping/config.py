@@ -59,6 +59,9 @@ class MappingConfig:
 
     # --- Phase 1: recognising the room ----------------------------------
     recognise_every_n: int = 10          # check on every 10th frame, only with the camera steady
+    # ... and at most this often. Sneha's Mac (16 Dec) felt laggy once a room was
+    # learned: at 25-30 fps every 10th frame meant ~3 image-model runs a second.
+    recognise_min_interval_s: float = 0.5
     knn_two: bool = False                # room score = best view (True: mean of the best two)
     # likelihood = exp(beta * (similarity - tau)); tau is where a room and "a place
     # I don't know" are equally likely. Measured on real indoor photos (docs/HOME_MAP.md).

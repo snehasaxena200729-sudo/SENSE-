@@ -30,6 +30,7 @@ Mode switching ("hindi mode", "english mode", "hinglish mode", "हिंदी 
 detected in any language and returned as Result.mode.
 """
 
+import difflib
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -181,7 +182,24 @@ AGAIN = _keys("dobara", "dubara", "phir", "fir", "दोबारा", "फि�
 NEXT = _keys("agla", "agle", "aage", "आगे", "अगला", "अगले", "pahunch", "pahuch", "पहुंच", "पहुँच")
 
 
-def _place(toks):
+def _place_fuzzy(toks):
+    """Misheard Devanagari place words: Whisper wrote 'किषन' for 'किचन' (kitchen)."""
+    for t in toks:
+        if not has_devanagari(t) or len(t) < 3 or t in _ALL_KNOWN:
+            continue                  # 'कहाँ', 'मेरा' ... are words we already know
+        heard = _sound_key(transliterate(t))
+        if len(heard) < 4:
+            continue
+        for place, words in PLACE_WORDS.items():
+            for w in words:
+                key = _sound_key(transliterate(w) if has_devanagari(w) else w)
+                if len(key) >= 4 and heard[0] == key[0] \
+                        and difflib.SequenceMatcher(None, heard, key).ratio() >= 0.7:
+                    return place
+    return None
+
+
+def _place(toks, fuzzy=True):
     """English plan place for Hindi words ('मेरा कमरा' -> 'my room'), or None."""
     has_my = any(t in MY for t in toks)
     if any(t in ROOM_WORD for t in toks):
@@ -197,7 +215,7 @@ def _place(toks):
             if place == "washroom" and has_my:
                 return "my washroom"
             return place
-    return None
+    return _place_fuzzy(toks) if fuzzy else None
 
 
 # Words that carry grammar but no meaning for a command.
@@ -392,11 +410,14 @@ def _rewrite(raw_tokens, known_names=None):
         return "i need help"                      # "meri madad karo" / "mujhe madad chahiye"
 
     # 1b. Home navigation: "kitchen le chalo" / "मैं मंदिर पर हूँ" / "दोबारा" / "आगे"
-    place = _place(toks)
+    # A misheard place word ('किषन' for 'किचन') only when no known name or object fits
+    place = _place(toks, fuzzy=name is None and obj is None)
     if has(GO) and place:
         return f"take me to {place}"
     if place and has(AM_I) and not has(WHERE):
         return f"i am at {place}"
+    if place and has(WHERE) and not obj and not has(AM_I):
+        return f"where is {place}"           # "kitchen kahan hai" -> directions
     if has(AGAIN) and len(toks) <= 3 and not has(WHAT):
         return "repeat"
     if has(NEXT) and len(toks) <= 3 and not has(WHAT) and not obj:
@@ -484,6 +505,13 @@ def normalise(text, known_names=None):
         if language == LANG_EN:
             return Result(original, PASSTHROUGH, LANG_EN)
         english = _rewrite(tokens(original), known_names)
+        if english is None and "?" in original:
+            # a short question that names only a place ("किषन, काब है?" = kitchen kahan hai,
+            # with 'kahan' misheard): ask for directions rather than give up
+            toks = [_key(t) for t in tokens(original)]
+            place = _place(toks)
+            if place and len(toks) <= 4 and _object(toks)[0] is None:
+                english = f"where is {place}"
         if english is None:
             return Result(original, AMBIGUOUS, language)
         return Result(english, TRANSLATED, language)
