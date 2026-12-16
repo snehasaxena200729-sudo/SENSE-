@@ -144,6 +144,12 @@ internally (PyTorch, OpenCV, PortAudio) are not managed by the app.
   recognition can name someone, and it needs a clear, roughly frontal face; turned away, in the dark
   or masked, SENSE says "a person". People taught with the old clothing method must be taught again.
 
+- **If the microphone fails**, SENSE now says so ("Sorry, I couldn't use the microphone") instead
+  of "trouble hearing", and on the second failure in a row tells you what to check: that the mic is
+  connected and that Terminal has microphone permission (System Settings, Privacy and Security,
+  Microphone). Obstacle warnings keep working. A speech-recognition failure is reported separately
+  ("I had trouble understanding that"). See `ear_errors.py`.
+
 - The heading comes from optical flow. It drifts over time and resets every run, so turn
   directions are only given for things seen in the current run.
 - Distance is a rough single-camera estimate.

@@ -194,6 +194,18 @@ FIXED = {
     "i didn't hear a question": ("मुझे कोई सवाल सुनाई नहीं दिया", "Mujhe koi sawaal sunaai nahin diya"),
     "press space and speak after the beep": ("स्पेस दबाइए और बीप के बाद बोलिए", "Space dabaiye aur beep ke baad boliye"),
     "sorry, i had trouble hearing that": ("माफ़ कीजिए, मैं ठीक से सुन नहीं पाई", "Maaf kijiye, main theek se sun nahin paayi"),
+    # listening failures (ear_errors.py)
+    "sorry, i had trouble understanding that": ("माफ़ कीजिए, मैं ठीक से समझ नहीं पाई", "Maaf kijiye, main theek se samajh nahin paayi"),
+    "please try again": ("कृपया फिर से कोशिश कीजिए", "Kripya phir se koshish kijiye"),
+    "sorry, i couldn't use the microphone": ("माफ़ कीजिए, मैं माइक्रोफ़ोन इस्तेमाल नहीं कर पाई",
+                                             "Maaf kijiye, main microphone istemaal nahin kar paayi"),
+    "press space to try again": ("फिर से कोशिश करने के लिए स्पेस दबाइए", "Phir se koshish karne ke liye space dabaiye"),
+    "i still can't use the microphone": ("मैं अब भी माइक्रोफ़ोन इस्तेमाल नहीं कर पा रही",
+                                         "Main ab bhi microphone istemaal nahin kar pa rahi"),
+    "check that it is connected, and that terminal is allowed to use it in system settings, privacy and security, microphone": (
+        "देखिए कि माइक्रोफ़ोन जुड़ा है, और System Settings में Privacy and Security, Microphone में Terminal को अनुमति है",
+        "Check kijiye ki microphone juda hai, aur System Settings mein Privacy and Security, Microphone mein Terminal ko permission hai"),
+    "obstacle warnings still work": ("रुकावट की चेतावनी अब भी काम कर रही है", "Rukawat ki chetavani ab bhi kaam kar rahi hai"),
     "sorry, i did not understand": ("माफ़ कीजिए, मैं समझ नहीं पाई", "Maaf kijiye, main samajh nahin paayi"),
     "please say it again": ("कृपया फिर से बोलिए", "Kripya phir se boliye"),
     "i heard you, but i did not catch which item or person you asked about": (
