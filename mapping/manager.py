@@ -257,7 +257,10 @@ class HomeMap:
         if self.nav is None or not self.nav.busy or self.teach is not None:
             return None
         now = self.clock() if now is None else now
-        return self.nav.control(text, heading, now)
+        reply = self.nav.control(text, heading, now)
+        print(f"🏠 Directions ({self.nav.state or 'ended'}) heard '{text}' -> "
+              + (f"'{reply[:60]}'" if reply else "not for directions, passed on"))
+        return reply
 
     def _navigate(self, t, now, known_names, heading):
         """'take me to the kitchen' / '... the stove from the main gate', using the floor plan."""

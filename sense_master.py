@@ -656,6 +656,13 @@ def answer_voice_query(user_text):
     if ml.status == multilingual_commands.MODE:
         set_voice_language(ml.mode)
         return
+    if ml.status == multilingual_commands.AMBIGUOUS and home_map is not None:
+        # Home directions are waiting for "where are you?" / "next": they read Hindi place
+        # words themselves ("बालकनी के पास"). None when no directions are running.
+        guide_reply = home_map.guide(user_text, current_time, heading=cumulative_camera_heading)
+        if guide_reply:
+            speak(guide_reply)
+            return
     if ml.status == multilingual_commands.AMBIGUOUS:
         print(f"🌐 Not sure what this means, asking again: '{user_text}'")
         speak("Sorry, I did not understand. Please say it again.")

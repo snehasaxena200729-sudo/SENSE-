@@ -260,6 +260,21 @@ class NavigatorTests(unittest.TestCase):
         self.assertIn("Where in the hall", self.nav.control("in the hall", 0, 1))
         self.assertIn("about 6 steps", self.nav.control("near the mandir", 0, 2))
 
+    def test_where_answer_is_forgiving(self):
+        # Sneha's Mac: "take me to the kitchen" -> "where are you now?" -> "balcony door"
+        for answer in ("balcony door", "Balcony, door.", "the balkony door", "balcony", "Bulkony dor",
+                       "I'm at the balcony door", "बालकनी", "बालकनी के दरवाज़े पर", "balcony ke darwaze par"):
+            with self.subTest(answer):
+                self.go("kitchen")
+                reply = self.nav.control(answer, 0, 1)
+                self.assertIsNotNone(reply)
+                self.assertIn("Stand facing the balcony door", reply)
+        for answer, place in (("mandeer", "mandir"), ("मंदिर के पास", "mandir"), ("the piller", "pillar")):
+            self.go("kitchen")
+            self.assertIn(f"Stand facing the {place}", self.nav.control(answer, 0, 1))
+        self.go("kitchen")
+        self.assertIn("Sorry, which place", self.nav.control("door", 0, 1))      # too vague to guess
+
     def test_from_the_room_you_are_in(self):
         first = self.go("kitchen", current_room="my room")
         self.assertIn("Go to the door of your room and stand in the doorway, facing out of the room.", first)

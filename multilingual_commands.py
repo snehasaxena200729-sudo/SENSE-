@@ -171,10 +171,10 @@ PLACE_WORDS = {
     "kitchen": _keys("kitchen", "rasoi", "रसोई", "किचन", "रसोईघर"),
     "mandir": _keys("mandir", "मंदिर", "temple", "pooja", "puja", "पूजा"),
     "hall": _keys("hall", "हॉल", "हाल", "baithak", "बैठक"),
+    "balcony door": _keys("balcony", "बालकनी"),
     "main gate": _keys("gate", "गेट", "darwaze", "दरवाज़े"),
     "washroom": _keys("bathroom", "washroom", "toilet", "बाथरूम", "वॉशरूम", "वाशरूम", "टॉयलेट", "शौचालय"),
     "stove": _keys("chulha", "chulhe", "gas", "चूल्हा", "चूल्हे", "गैस"),
-    "balcony door": _keys("balcony", "बालकनी"),
     "pillar": _keys("pillar", "khamba", "खंभा", "खम्भा"),
 }
 AGAIN = _keys("dobara", "dubara", "phir", "fir", "दोबारा", "फिर")

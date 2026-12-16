@@ -242,8 +242,8 @@ class Navigator:
         if not self.busy:
             return None
         t = clean(text)
-        if not t:
-            return None
+        if not t and not (self.state == "where" and (text or "").strip()):
+            return None               # (a Hindi answer to "where are you?" has no Roman letters)
         if t in STOP_WORDS:
             goal = self.goal
             self.reset()
@@ -259,8 +259,7 @@ class Navigator:
             goal = self.plan.find(choice)
             return self.go(goal, self._pending_start, heading, now, self._pending_room)
         if self.state == "where":
-            where = _START_LEAD.sub("", t).strip()
-            start = self.plan.find(where) or self.plan.find(t)
+            start = self._heard_place(text, t)
             if start is None:
                 self.tries += 1
                 if self.tries >= 2:
@@ -285,6 +284,27 @@ class Navigator:
             return f"{about(left).capitalize()} left to {the(self.goal.name)}."
         if t in NEXT_WORDS:
             return self._advance(heading, now)
+        return None
+
+    def _heard_place(self, raw, t):
+        """The place in an answer to 'where are you now?'. More forgiving than a
+        command, because we know the answer is a place: Whisper's 'Balcony, door',
+        'the balkony door', a single word like 'balcony', or Hindi 'बालकनी'."""
+        where = _START_LEAD.sub("", t).strip()
+        for cand in (where, t):
+            m = self.plan.find(cand)
+            if m is not None:
+                return m
+        m = self.plan.find_loose(where)
+        if m is not None:
+            return m
+        try:                          # Hindi / Hinglish place words (multilingual_commands)
+            import multilingual_commands as mc
+            place = mc._place([mc._key(w) for w in mc.tokens(raw)])
+            if place:
+                return self.plan.find(place)
+        except Exception:             # noqa: BLE001  never let this break directions
+            pass
         return None
 
     def _advance(self, heading, now):
