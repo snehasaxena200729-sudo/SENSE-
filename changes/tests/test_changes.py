@@ -355,6 +355,14 @@ class HindiTests(unittest.TestCase):
                          "आपकी नीली बोतल आपकी बाईं ओर है।")
         self.assertEqual(m._noun("the black chair 2", m.HINGLISH), ("kaali kursi", "f"))
 
+    def test_looks_like_yours(self):
+        import multilingual_tts as m
+        text = ("This morning, your phone was next to the green plant. A phone that looks like yours "
+                "is now on the table, on your right. If it is yours, say: this is my phone.")
+        self.assertEqual(m.translate(text, m.HINDI),
+                         "आज सुबह आपका फोन हरे पौधे के पास था। आपके फोन जैसा एक फोन अब मेज़ पर, "
+                         "आपकी दाईं ओर है। अगर यह आपका फोन है, तो बोलिए: this is my phone।")
+
     def test_unknown_part_stays_english(self):
         import multilingual_tts as m
         self.assertIsNone(m.translate("The blue widget has been moved since Monday.", m.HINDI))
