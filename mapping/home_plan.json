@@ -3,6 +3,9 @@
     "Sneha's home, from her hand-drawn floor plan (Dec 2026). Distances are in her walking steps.",
     "Directions are as on the sketch held with the hall on the left: up = towards the TV cabinet,",
     "down = towards the main gate, right = towards the bedrooms and kitchen, left = towards the balcony.",
+    "Directions can also be half-way: up-right, down-right, down-left, up-left (45 degrees).",
+    "Sneha (16 Dec): standing at the pillar with the main gate behind you, the kitchen door is",
+    "about 45 degrees to the right and 7 to 8 steps away.",
     "Edit any 'steps' number here if a walk feels too short or too long; nothing else needs to change.",
     "Check after editing:  python -m mapping.floorplan check"
   ],
@@ -22,6 +25,7 @@
     ["hall_c8",     "down",  2, "hall_c10"],
     ["hall_c10",    "down",  2, "hall_c12"],
     ["hall_pillar", "right", 3, "hall_c10"],
+    ["hall_pillar", "up-right", 7, "kitchen_door"],
     ["hall_c12",    "right", 3, "parents_door"],
     ["hall_w2",     "right", 4, "hall_tv"],
 
@@ -64,7 +68,7 @@
   "places": {
     "main gate":       {"stand": "gate", "side": "down", "back_to_it": true,
                         "aliases": ["main door", "front door", "entrance", "gate", "main entrance"]},
-    "pillar":          {"stand": "hall_pillar", "side": "right", "aliases": ["column", "khamba"]},
+    "pillar":          {"stand": "hall_pillar", "side": "right", "facing": "up", "aliases": ["column", "khamba"]},
     "hall sofa":       {"stand": "hall_c12", "side": "down", "aliases": ["big sofa", "living room sofa"]},
     "mandir":          {"stand": "hall_c10", "side": "right",
                         "aliases": ["temple", "pooja place", "puja place", "mandir area"]},

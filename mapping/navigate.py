@@ -51,9 +51,13 @@ _START_LEAD = re.compile(
     r"^\s*(?:(?:i'm|im|i am|we are|we're|right now|currently|now|standing|i'm standing|i am standing)\s+)*"
     r"(?:(?:at|near|by|in|inside|from|next to|beside|in front of|on|close to)\s+)?")
 
-TURN_TOL = 30.0          # degrees: a turn counts when within this of the target...
-TURN_HOLD_S = 0.6        # ...for this long (one wobble is not a turn)
-MIN_STEP_S = 1.0         # never take a turn in the first second of an instruction
+# A turn counts once you have turned at least half of it the right way (the camera
+# heading often UNDER-reads a real turn) and held it for TURN_HOLD_S. Tested on
+# Sneha's Mac: waiting for the full 90 degrees was "very slow to notice turns".
+TURN_MIN_FRACTION = 0.5
+TURN_MIN_DEG = 28.0      # never less than this, so a small glance to the side is not a turn
+TURN_HOLD_S = 0.4
+MIN_STEP_S = 0.5         # never take a turn in the first half second of an instruction
 IDLE_END_S = 300.0       # guidance ends quietly after 5 minutes with no progress
 
 
@@ -160,6 +164,9 @@ class Navigator:
             if start.back_to_it:
                 facing = (start.side + 180) % 360
                 anchor = f"Stand with your back to {the(start.name)}."
+            elif start.facing is not None:     # e.g. the pillar: "with the pillar on your right"
+                facing = start.facing
+                anchor = f"Stand next to {the(start.name)}, with it {side_words(start.side - facing)}."
             else:
                 facing = start.side
                 anchor = f"Stand facing {the(start.name)}."
@@ -180,7 +187,7 @@ class Navigator:
         legs = route.legs
         # The camera heading means nothing until the user stands where we said: so the
         # first instruction only places them, and turn tracking starts when they say ready.
-        steps = [Step(anchor + " Say ready when you are there.", [], anchor=True)]
+        steps = [Step(anchor + " Then say ready.", [], anchor=True)]
         facing = route.start_facing
         for k, leg in enumerate(legs):
             parts = []
@@ -198,7 +205,9 @@ class Navigator:
             else:
                 verb = "Good. Now walk"
             door = self._door_on(leg)
-            walk = f"{verb} {about(leg.steps)}" + (f", through {the(door)} door" if door else "")
+            landmark = self._landmark_at(leg.to) if k < len(legs) - 1 else None
+            walk = f"{verb} {about(leg.steps)}" + (f", through {the(door)} door" if door else "") \
+                + (f", to {the(landmark)}" if landmark and not door else "")
             parts.append(walk + ".")
             for after, name, side in leg.passes[:2]:
                 parts.append(f"After {about(after).replace('about ', '')}, {the(name)} is {side_words(side)}.")
@@ -213,6 +222,13 @@ class Navigator:
             steps.append(Step(" ".join(parts), targets, arrive=last))
         return steps
 
+    def _landmark_at(self, spot):
+        """A place you can touch where a stretch ends ('to the pillar'), or None."""
+        for p in self.plan.places.values():
+            if p["stand"] == spot and not p.get("back_to_it") and not self.plan.door_room(spot):
+                return p["name"]
+        return None
+
     def _door_on(self, leg):
         for s in leg.through + [leg.to]:
             name = self.plan.door_room(s)
@@ -224,8 +240,8 @@ class Navigator:
         g = self.goal
         if g.kind == "place" and g.side is not None:
             return f"{the(g.name)[0].upper() + the(g.name)[1:]} will be {side_words(g.side - facing)}. " \
-                   f"Say I'm here when you get there."
-        return f"Then you are in {the(g.name)}. Say I'm here when you get there."
+                   f"Then say I'm here."
+        return f"That is {the(g.name)}. Then say I'm here."
 
     def _start_step(self, heading, now):
         self.ref = heading
@@ -291,6 +307,11 @@ class Navigator:
         command, because we know the answer is a place: Whisper's 'Balcony, door',
         'the balkony door', a single word like 'balcony', or Hindi 'बालकनी'."""
         where = _START_LEAD.sub("", t).strip()
+        # Whisper can echo its hint list ("kitchen, mandir, pillar, ...") on silence:
+        # three or more place names at once is not an answer, so never guess from it.
+        named = {n for n in self.plan.names() if len(n) > 3 and re.search(r"\b%s\b" % re.escape(n), t)}
+        if len({self.plan.find(n).name for n in named if self.plan.find(n) is not None}) >= 3:
+            return None
         for cand in (where, t):
             m = self.plan.find(cand)
             if m is not None:
@@ -313,6 +334,17 @@ class Navigator:
             return self._arrive()
         self.i += 1
         return self._start_step(heading, now)
+
+    @staticmethod
+    def _reached(prev, target, turned):
+        """Has a turn from `prev` to `target` (degrees) been made? At least half of it,
+        the right way, and not wildly past it."""
+        want = wrap(target - prev)
+        moved = wrap(turned - prev)
+        need = max(TURN_MIN_DEG, TURN_MIN_FRACTION * abs(want))
+        if abs(want) >= 150:                       # turn around: either way
+            return abs(moved) >= max(need, 100)
+        return moved * want > 0 and need <= abs(moved) <= abs(want) + 70
 
     def _arrive(self, seen=False):
         g = self.goal
@@ -344,11 +376,11 @@ class Navigator:
         # instruction: the final turn also counts on its own, unless it brings you back
         # to where you started (left then right), which looks the same as not moving.
         final = step.targets[-1]
-        if self.target_i < len(step.targets) - 1 and abs(final) > 45 \
-                and abs(wrap(turned - final)) <= TURN_TOL:
+        if self.target_i < len(step.targets) - 1 and abs(final) > 45 and self._reached(0.0, final, turned):
             self.target_i = len(step.targets) - 1
         target = step.targets[self.target_i]
-        if abs(wrap(turned - target)) <= TURN_TOL:
+        prev = step.targets[self.target_i - 1] if self.target_i else 0.0
+        if self._reached(prev, target, turned):
             self.wrong_since = None
             if self.hold_since is None:
                 self.hold_since = now
@@ -360,10 +392,9 @@ class Navigator:
                     return self._start_step(heading, now)
             return None
         self.hold_since = None
-        prev = step.targets[self.target_i - 1] if self.target_i else 0.0
         want = wrap(target - prev)
         moved = wrap(turned - prev)
-        if abs(want) < 150 and moved * want < 0 and abs(moved) >= 60:
+        if abs(want) < 150 and moved * want < 0 and abs(moved) >= 45:
             if self.wrong_since is None:
                 self.wrong_since = now
             elif now - self.wrong_since >= TURN_HOLD_S and not self.warned_wrong:
