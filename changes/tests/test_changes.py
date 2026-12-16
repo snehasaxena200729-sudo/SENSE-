@@ -93,6 +93,23 @@ class IntentTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+class HindiQuestionTests(unittest.TestCase):
+    """'subah se kya badla?' reaches the same answer as 'what changed since this morning?'"""
+
+    def test_questions(self):
+        import multilingual_commands as m
+        cases = {"subah se kya badla": "what changed since this morning",
+                 "कल से क्या बदला": "what changed since yesterday",
+                 "kal raat se kuch hila?": "what changed since last night",
+                 "आज क्या बदला": "what changed today",
+                 "kya kuch khiska": "what changed",
+                 "क्या बदला": "what changed"}
+        for said, english in cases.items():
+            self.assertEqual(m.normalise(said).text, english, said)
+            self.assertEqual(answers.classify_intent(english), "CHANGES")
+        self.assertEqual(parse_since("what changed since last night", EVENING)[1], "since last night")
+
+
 class RuleTests(unittest.TestCase):
     def test_surface(self):
         self.assertEqual(rules.surface_change({"surface": "table"}, {"surface": "bed"}), ("table", "bed"))
