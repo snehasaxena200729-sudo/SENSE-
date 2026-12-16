@@ -12,6 +12,7 @@ at most **two Python threads**: the main loop, plus a short-lived voice listener
 ```bash
 brew install portaudio            # macOS, needed by PyAudio
 pip install -r requirements.txt
+python tools/doctor.py            # is this Mac ready? camera, mic, voices, models, database (read-only)
 python sense_master.py            # webcam 0
 python sense_master.py --source clip.mp4   # replay a recorded video (repeatable tests)
 python portal/server.py           # guardian dashboard, http://localhost:8000 (sign-in required)
