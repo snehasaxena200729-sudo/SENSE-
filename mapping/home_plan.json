@@ -62,7 +62,11 @@
     "washroom":  ["my washroom", "parents' washroom"],
     "bathroom":  ["my washroom", "parents' washroom"],
     "toilet":    ["my washroom", "parents' washroom"],
-    "study table": ["my study table", "parents' study table"]
+    "study table": ["my study table", "parents' study table"],
+    "bed":       ["my bed", "parents' bed"],
+    "sofa":      ["hall sofa", "parents' sofa"],
+    "room":      ["my room", "parents' room"],
+    "cupboard":  ["clothes cupboard", "mother's cupboard", "kitchen cupboard"]
   },
 
   "places": {

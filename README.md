@@ -60,6 +60,7 @@ cp ~/sense_memory_backup.db sense_memory.db
 | "Who was here today?" | Lists people recognised **by face** today |
 | "What did you see?" | Lists things seen in the last 10 minutes that are not visible now |
 | "This is my water bottle" | Teaches a personal item |
+| "This is the other side of my phone" (or "this is also my phone") | Adds one more look of an item already taught, so it is recognised from that side too (up to 5 extra looks) |
 | "This is Sneha" | Learns Sneha's **face** (look at the camera for about 2 seconds). Everyone else stays "a person" |
 | "Rename my bottle to my medicine" / "Change my bottle to medicine" | Renames a taught item or person; it keeps its look, place and history |
 | "Help" / "Help me" / "Emergency" / "SOS" | Records an alert, keeps one snapshot and sends it to the guardian by **Telegram or SMS** (set up in the dashboard). Says honestly whether it was sent. See `docs/GUARDIAN_DASHBOARD.md` |

@@ -90,7 +90,7 @@ class PlanTests(unittest.TestCase):
         self.assertIsNone(f("garage"))
 
     def test_object_words_stay_with_find(self):
-        exclude = {"bed", "door", "phone", "chair", "table", "tv", "couch"}
+        exclude = {"bed", "door", "phone", "chair", "table", "tv", "couch", "sofa"}  # "where is the sofa" (manager adds sofa)
         for w in ("bed", "door", "phone", "chair", "table", "tv", "couch", "my phone", "sink", "fridge", "sofa"):
             self.assertIsNone(self.plan.find(w, exclude=exclude), w)
 
@@ -287,8 +287,11 @@ class NavigatorTests(unittest.TestCase):
 
     def test_from_the_room_you_are_in(self):
         first = self.go("kitchen", current_room="my room")
+        self.assertIn("You seem to be in your room. Where in it?", first)
+        first = self.nav.control("the door", 0, 1)
         self.assertIn("Go to the door of your room and stand in the doorway, facing out of the room.", first)
-        first = self.go("stove", current_room="kitchen")
+        self.go("stove", current_room="kitchen")
+        first = self.nav.control("door", 0, 1)
         self.assertIn("facing into the room", first)
         self.assertIn("Walk straight about 5 steps", self.ready())
 
@@ -371,7 +374,14 @@ class HomeMapNavigationTests(unittest.TestCase):
         self.say("This room is the kitchen")          # registers + starts teaching
         self.say("cancel")
         reply = self.say("take me to my room")
+        self.assertIn("seem to be in the kitchen", reply)   # you may not be at the door: ask
+        reply = self.say("at the door")
         self.assertIn("door of the kitchen", reply)
+
+    def test_current_room_resolves_bed(self):
+        n = Navigator(FloorPlan.load())
+        self.assertIn("Where in it", n.go(FloorPlan.load().find("kitchen"), current_room="my room"))
+        self.assertIn("Stand facing your bed", n.control("i am on the bed"))
 
     def test_no_plan_file_means_phase0(self):
         old = os.environ.get("SENSE_HOME_PLAN")
@@ -385,6 +395,113 @@ class HomeMapNavigationTests(unittest.TestCase):
                 os.environ["SENSE_HOME_PLAN"] = old
         self.assertIsNone(home.nav)
         self.assertIn("I don't know the kitchen yet", home.handle("take me to the kitchen", self.clock()))
+
+
+class AnyStartTests(unittest.TestCase):
+    """Sneha, 16 Dec: 'I am in the room on the bed' gave no directions."""
+
+    def setUp(self):
+        self.plan = FloorPlan.load()
+
+    def ask(self, answer, goal="kitchen", then=None):
+        n = Navigator(self.plan)
+        n.go(self.plan.find(goal))
+        out = n.control(answer)
+        if then is not None:
+            out = n.control(then)
+        return n, out
+
+    def test_bed_asks_which_then_starts(self):
+        n, out = self.ask("bed")
+        self.assertIn("Which bed", out)
+        n2, out2 = self.ask("bed", then="mine")
+        self.assertEqual(n2.state, "guiding")
+        self.assertIn("your bed", out2)
+
+    def test_room_on_bed_sentence(self):
+        for said in ("i am in room bed", "i'm in the room on the bed"):
+            n, out = self.ask(said)
+            self.assertIn("Which bed", out, said)
+            n, out = self.ask(said, then="my parents bed")
+            self.assertIn("parents' bed", out)
+
+    def test_room_word_resolves_the_place(self):
+        cases = {"in parents room on the bed": "parents' bed", "on the bed in my room": "your bed",
+                 "i am in the hall on the sofa": "hall sofa", "sitting on the sofa in parents room": "parents' sofa"}
+        for said, want in cases.items():
+            n, out = self.ask(said)
+            self.assertEqual(n.state, "guiding", said)
+            self.assertIn(want, out, said)
+
+    def test_in_my_room_starts_at_its_door(self):
+        n, out = self.ask("in my room")
+        self.assertEqual(n.state, "guiding")
+        self.assertIn("door of your room", out)
+
+    def test_every_place_and_room_works_as_a_start_for_every_goal(self):
+        names = [r["name"] for r in self.plan.rooms.values() if r.get("door")] + \
+                [p["name"] for p in self.plan.places.values()]
+        goals = [r["name"] for r in self.plan.rooms.values()] + [p["name"] for p in self.plan.places.values()]
+        for start in names:
+            for goal in goals:
+                if start == goal:
+                    continue
+                n = Navigator(self.plan)
+                n.go(self.plan.find(goal))
+                out = n.control(start)
+                self.assertTrue(out, (start, goal))
+                if "already" in out:
+                    continue
+                self.assertEqual(n.state, "guiding", (start, goal, out))
+
+    def test_ready_in_devanagari(self):
+        n, _ = self.ask("main gate")
+        self.assertEqual(n.i, 0)
+        n.control("रेडी", 0.0, 10.0)
+        self.assertGreater(n.i, 0)
+        from mapping.navigate import clean
+        self.assertEqual(clean("यहाँ"), "")          # "here" in Hindi is not "haan"
+
+
+class DriftTests(unittest.TestCase):
+    """The camera heading drifts while you walk between turns (re-measured while steady)."""
+
+    def test_overshoot_then_short_turn_is_noticed(self):
+        from mapping.navigate import Step
+        n = Navigator(FloorPlan.load())
+        n.state, n.goal = "guiding", FloorPlan.load().find("kitchen")
+        n.steps = [Step("turn right, walk, turn 45 left", [90.0, 45.0]), Step("end", [], arrive=True)]
+        n.remaining = [5, 0]
+        n._start_step(0.0, 0.0)
+        t, said = 0.0, None
+        for _ in range(8):                         # turned right, but it reads 113
+            t += 0.3
+            n.observe(113.0, t)
+        self.assertEqual(n.target_i, 1)
+        for _ in range(10):                        # walking straight: heading steady at 113
+            t += 0.3
+            n.observe(113.0, t)
+        for _ in range(6):                         # turns 45 left: reads 68 (only -22 from 90)
+            t += 0.3
+            said = n.observe(68.0, t) or said
+        self.assertEqual(n.i, 1, said)
+
+    def test_partial_turn_is_not_absorbed(self):
+        from mapping.navigate import Step
+        n = Navigator(FloorPlan.load())
+        n.state, n.goal = "guiding", FloorPlan.load().find("kitchen")
+        n.steps = [Step("turn 90 left", [-90.0]), Step("end", [], arrive=True)]
+        n.remaining = [5, 0]
+        n._start_step(0.0, 0.0)
+        t = 0.0
+        for _ in range(20):                        # turned 20 left and stopped
+            t += 0.3
+            n.observe(-20.0, t)
+        self.assertEqual(n.ref, 0.0)               # still measured from where you started
+        for _ in range(5):
+            t += 0.3
+            n.observe(-60.0, t)
+        self.assertEqual(n.i, 1)
 
 
 if __name__ == "__main__":

@@ -8,9 +8,17 @@ runs fully offline and adds no thread and no camera access.
 
 1. Say **"Take me to the kitchen."**
    - If SENSE knows which room you are in (you taught the room by sight, or said
-     "this room is my room"), it starts from that room's door.
+     "this room is my room"), it asks **"You seem to be in your room. Where in it?"**
+     Say "the door", or a place in that room such as "on the bed". "Bed" then
+     means the bed in that room.
    - Otherwise it asks **"Where are you now?"**. Answer with a place, for
-     example "at the main gate", "near the mandir" or "in my room".
+     example "at the main gate", "near the mandir", "in my room", or a whole
+     sentence like "I'm in my room on the bed". A word that fits more than one
+     place ("bed", "sofa", "room", "cupboard") gets a short question back:
+     "Which bed: your bed or your parents' bed?". If you name the room too
+     ("on the sofa in my parents' room"), it doesn't need to ask.
+   - Every room and every place on the plan works as a starting point, for
+     every destination (checked by the tests).
    - You can also say both at once: "take me to the stove from the main gate".
 2. SENSE tells you where to stand, for example "Stand with your back to the main
    gate. Then say ready." Get into place, then say **"ready"**.
@@ -108,9 +116,15 @@ used yet: the Mac has no compass, so SENSE says left and right.
   when you turn or say "next".
 - **Turns come from the camera.** SENSE's heading comes from how the picture
   moves, and it often reads a real turn as smaller than it was. So a turn counts
-  once the camera sees at least half of it (and at least 28 degrees) the right
-  way, held for 0.4 seconds. A small glance to the side doesn't count. In the
-  dark, or with the camera covered, it can miss a turn: say "next".
+  once the camera sees at least half of it (and at least 25 degrees) the right
+  way, held for 0.4 seconds. A small glance to the side doesn't count. The
+  heading also drifts while you walk, so while you walk straight between turns
+  SENSE quietly re-measures from where you really face (only drift away from
+  the next turn, never part of it). In the dark, or with the camera covered, it
+  can miss a turn: say "next".
+- **Whisper sometimes writes "ready" in Hindi letters** ("रेडी"), mostly when
+  Hindi mode is on. That is understood too. If everything you say comes out in
+  Hindi letters, say "English mode".
 - **Knowing you're in the kitchen by sight needs teaching first.** Stand in the
   middle of the kitchen, say "this room is the kitchen", and turn slowly once
   (see `docs/HOME_MAP.md`). Do the same for each room. Without that, say "I'm here".
