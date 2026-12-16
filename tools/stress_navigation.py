@@ -269,7 +269,20 @@ def case_walk(rng):
         if not reply:
             return False, f"which-question broke: {log}"
         goal = PLAN.find(home.nav.goal.name) if home.nav.goal else goal
-    if "Where are you now?" in reply:
+    if "Where in it?" in reply:                   # SENSE saw the room: at its door, or a place in it
+        room = home.nav.room_hint
+        inside = [p["name"] for p in PLAN.places.values() if PLAN.room_of(p["stand"]) == room]
+        if inside and rng.random() < 0.5:
+            reply = home.guide(rng.choice(ANSWER_START).format(say_place(rng, rng.choice(inside))[0]),
+                               clock(), 0.0)
+        else:
+            reply = home.guide(rng.choice(["the door", "at the door", "door", "I am at the door"]),
+                               clock(), 0.0)
+        log.append(f"-> {reply}")
+        if reply and reply.startswith("Which "):
+            reply = home.guide("mine", clock(), 0.0)
+            log.append(f"-> {reply}")
+    if reply and "Where are you now?" in reply:
         start_name = pick_goal(rng)
         while PLAN.find(start_name).kind == "room" and not PLAN.rooms[start_name.lower()].get("door"):
             start_name = pick_goal(rng)
@@ -341,7 +354,9 @@ def case_walk(rng):
                 if text:
                     break
             if not text:
-                return False, f"turn not noticed ({turn}) {log}"
+                nav = home.nav
+                return False, (f"turn not noticed ({turn}) [targets {nav.steps[nav.i].targets} "
+                               f"done {nav.target_i}, turned {wrap(walker.heading() - nav.ref):.0f}] {log}")
         log.append(f"-> {text}")
         if not text:
             return False, f"no next instruction {log}"

@@ -9,6 +9,7 @@ import threading
 import queue
 import argparse
 import os
+import re
 from collections import defaultdict, Counter
 import speech_recognition as sr
 from ultralytics import YOLO
@@ -218,6 +219,10 @@ voice_queue = queue.Queue()
 # Heading & Display Persistence Buffers
 cumulative_camera_heading = 0.0
 frame_count = 0
+
+from personal.matcher import CONFUSABLE as personal_matcher_confusable   # phone <-> remote
+from class_vote import ClassVote
+class_votes = ClassVote()                     # per-track class, held steady across frames
 
 ALLOWED_ITEMS = {
     "cell phone": "phone",
@@ -568,7 +573,32 @@ def learn_custom_object(custom_name):
         return
 
     clean_name = custom_name.strip().lower()
-    
+
+    # "this is the other side of my phone" / "this is also my phone": one more look
+    # of an item already taught, so it is recognised from that side too
+    view_match = re.match(r"^(?:also\s+|(?:(?:the|its|this|another|other|back|front|left|right)\s+)*"
+                          r"(?:side|angle|view)\s+of\s+)(.+)$", clean_name)
+    if view_match:
+        clean_name = view_match.group(1).strip()
+        if personal_items.enabled and clean_name in personal_items.matcher.items:
+            item_cat = personal_items.matcher.items[clean_name].category
+            kinds = {item_cat, personal_matcher_confusable.get(item_cat)}
+            same = [(tid, d["area"]) for tid, d in active_object_crops.items() if d["category"] in kinds]
+            target_tid, clear = personal_items.pick_teach_target(same)
+            item_words = clean_name[3:] if clean_name.startswith("my ") else clean_name
+            if target_tid is None or not clear:
+                speak(f"I can't see just one {item_cat} right now. Hold your {item_words} in front "
+                      f"of the camera and say it again.")
+                return
+            n = personal_items.add_view(clean_name, get_unified_chroma_signature(
+                active_object_crops[target_tid]["crop"]), target_tid, time.time())
+            if n:
+                track_locked_identities[target_tid] = clean_name.title()
+                speak(f"Got it. I now know {n} sides of your {item_words}.")
+            else:
+                speak("Could not capture the object clearly. Please try again.")
+            return
+
     # Detect expected base category directly from your speech!
     expected_cat = None
     for item in ALLOWED_ITEMS.values():
@@ -580,8 +610,12 @@ def learn_custom_object(custom_name):
     if expected_cat and personal_items.enabled:
         # personal/: the name goes to ONE cup. No cup in view, or two cups of
         # about the same size -> ask, never bind the name to a guess.
-        target_tid, clear = personal_items.pick_teach_target(
-            [(tid, d["area"]) for tid, d in active_object_crops.items() if d["category"] == expected_cat])
+        same = [(tid, d["area"]) for tid, d in active_object_crops.items() if d["category"] == expected_cat]
+        if not same and expected_cat in personal_matcher_confusable:
+            # "this is my phone" while the detector calls it a remote this frame (16 Dec log)
+            other = personal_matcher_confusable[expected_cat]
+            same = [(tid, d["area"]) for tid, d in active_object_crops.items() if d["category"] == other]
+        target_tid, clear = personal_items.pick_teach_target(same)
         if target_tid is None:
             speak(f"I can't see a {expected_cat} right now. Point the camera at it and say it again.")
             return
@@ -1651,6 +1685,9 @@ while True:
                     is_person=(raw_name == "person")):
                 notifier.push(P1, f"approach:{raw_name}", f"Careful, a {raw_name} right in front of you")
 
+            # Hold the class steady per track (class_vote.py): YOLO flips a phone to
+            # "remote" for a frame or two. Hazard checks above use the raw class.
+            raw_name = class_votes.update(track_id, raw_name, conf, current_time, fresh=should_run_yolo)
             if raw_name == "person":
                 entity_name = "person"
             elif raw_name in ALLOWED_ITEMS:

@@ -339,6 +339,46 @@ class TestScenarios(unittest.TestCase):
         p.end_frame(100.1, True)
         self.assertIsNone(p.label(11, "cup", sig, 0.0, 100.2, True))
 
+    def test_phone_flipping_to_remote_keeps_my_phone(self):
+        """Sneha, 16 Dec: YOLO called her phone 'remote' for a frame, and 'my phone' was lost."""
+        p = self.p.matcher
+        import numpy as np
+        rng = np.random.default_rng(6)
+        sig = chroma_signature(render("black", rng))
+        p.teach("my phone", "phone", sig, 12, 0.0, 100.0)
+        t, labels = 100.0, []
+        for k in range(20):
+            t += 0.1
+            labels.append(p.label(12, "remote" if k % 3 == 1 else "phone", sig, 0.0, t, True))
+            p.end_frame(t, True)
+        self.assertEqual(labels, ["my phone"] * 20)
+
+    def test_remote_kept_apart_when_both_are_taught(self):
+        p = self.p.matcher
+        import numpy as np
+        rng = np.random.default_rng(7)
+        p.teach("my phone", "phone", chroma_signature(render("black", rng)), 13, 0.0, 100.0)
+        p.teach("my remote", "remote", chroma_signature(render("red", rng)), 14, 40.0, 100.0)
+        self.assertEqual(p.kind("remote"), "remote")
+        self.assertEqual(p.kind("phone"), "phone")
+
+    def test_other_side_is_recognised_after_teaching_it(self):
+        p = self.p.matcher
+        import numpy as np
+        rng = np.random.default_rng(8)
+        front = chroma_signature(render("black", rng))
+        back = chroma_signature(render("red", rng))
+        p.teach("my phone", "phone", front, 15, 0.0, 100.0)
+        self.assertLess(p.items["my phone"].similarity(back), self.p.cfg.match_min)
+        self.assertEqual(p.add_view("my phone", back, 15), 2)
+        self.assertGreaterEqual(p.items["my phone"].similarity(back), self.p.cfg.match_min)
+        self.assertIsNone(p.add_view("my cup", back))
+        # kept across a restart
+        self.p.store.save(p.items["my phone"])
+        loaded = {i.name: i for i in self.p.store.load()}["my phone"]
+        self.assertEqual(len(loaded.views), 1)
+        self.assertGreaterEqual(loaded.similarity(back), self.p.cfg.match_min)
+
     def test_reteach_moves_the_name(self):
         r = self.room
         r.add("cupA", "cup", "red", -10)

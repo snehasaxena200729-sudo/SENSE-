@@ -32,6 +32,7 @@ COLUMNS = [
     ("session_id", "TEXT"),
     ("last_seen", "REAL"),
     ("created_at", "REAL"),
+    ("views", "BLOB"),                # extra taught looks, concatenated
 ]
 NAMES = [c for c, _ in COLUMNS]
 
@@ -86,7 +87,8 @@ class PersonalStore:
             items.append(Item(r["name"], r["category"], taught, r["instance_id"] or f"{r['category']}-0",
                               r["created_at"] or 0.0, adapted_sig=_sig(r["adapted_sig"]),
                               lookalikes=looks, world_angle=r["world_angle"],
-                              session_id=r["session_id"], last_seen=r["last_seen"]))
+                              session_id=r["session_id"], last_seen=r["last_seen"],
+                              views=_sigs(r["views"])))
         return items
 
     def save(self, item):
@@ -102,11 +104,12 @@ class PersonalStore:
                 lookalikes = excluded.lookalikes, lookalike_places = excluded.lookalike_places,
                 world_angle = excluded.world_angle,
                 session_id = excluded.session_id, last_seen = excluded.last_seen,
-                created_at = excluded.created_at
+                created_at = excluded.created_at, views = excluded.views
         """, (item.name, item.category, item.instance_id, _blob(item.taught_sig), _blob(item.adapted_sig),
               lookalikes, places, None if item.world_angle is None else float(item.world_angle),
               item.session_id, None if item.last_seen is None else float(item.last_seen),
-              float(item.created_at or 0.0)))
+              float(item.created_at or 0.0),
+              b"".join(_blob(v) for v in getattr(item, "views", [])) or None))
         self.conn.commit()
 
     def forget(self, name):
