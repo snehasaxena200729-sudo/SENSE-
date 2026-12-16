@@ -160,6 +160,46 @@ MODE_LANGS = {
     "english": _keys("english", "angrezi", "angreji", "इंग्लिश", "अंग्रेज़ी", "अंग्रेजी"),
     "hinglish": _keys("hinglish", "हिंग्लिश"),
 }
+# Home navigation (mapping/navigate.py): "kitchen le chalo", "मुझे मंदिर ले चलो".
+GO = _keys("chalo", "chalie", "chaliye", "jao", "jaao", "jaana", "jana", "jaun", "jaaun", "pahunchao",
+           "pahuchao", "rasta", "raasta", "चलो", "चलिए", "जाओ", "जाना", "जाऊं", "जाऊँ", "पहुंचाओ",
+           "पहुँचाओ", "रास्ता")
+ROOM_WORD = _keys("kamra", "kamre", "kamrey", "room", "कमरा", "कमरे")
+PARENTS = _keys("mummy", "mumma", "mammi", "papa", "mata", "pita", "maa", "parents", "parent",
+                "मम्मी", "पापा", "माता", "पिता", "माँ", "मां")
+PLACE_WORDS = {
+    "kitchen": _keys("kitchen", "rasoi", "रसोई", "किचन", "रसोईघर"),
+    "mandir": _keys("mandir", "मंदिर", "temple", "pooja", "puja", "पूजा"),
+    "hall": _keys("hall", "हॉल", "हाल", "baithak", "बैठक"),
+    "main gate": _keys("gate", "गेट", "darwaze", "दरवाज़े"),
+    "washroom": _keys("bathroom", "washroom", "toilet", "बाथरूम", "वॉशरूम", "वाशरूम", "टॉयलेट", "शौचालय"),
+    "stove": _keys("chulha", "chulhe", "gas", "चूल्हा", "चूल्हे", "गैस"),
+    "balcony door": _keys("balcony", "बालकनी"),
+    "pillar": _keys("pillar", "khamba", "खंभा", "खम्भा"),
+}
+AGAIN = _keys("dobara", "dubara", "phir", "fir", "दोबारा", "फिर")
+NEXT = _keys("agla", "agle", "aage", "आगे", "अगला", "अगले", "pahunch", "pahuch", "पहुंच", "पहुँच")
+
+
+def _place(toks):
+    """English plan place for Hindi words ('मेरा कमरा' -> 'my room'), or None."""
+    has_my = any(t in MY for t in toks)
+    if any(t in ROOM_WORD for t in toks):
+        if any(t in PARENTS for t in toks):
+            return "parents' room"
+        if any(t in PLACE_WORDS["kitchen"] for t in toks):
+            return "kitchen"
+        return "my room" if has_my else None
+    for place, words in PLACE_WORDS.items():
+        if any(t in words for t in toks):
+            if place == "washroom" and any(t in PARENTS for t in toks):
+                return "parents' washroom"
+            if place == "washroom" and has_my:
+                return "my washroom"
+            return place
+    return None
+
+
 # Words that carry grammar but no meaning for a command.
 FILLER = _keys("hai", "hain", "he", "h", "ka", "ki", "ke", "ko", "se", "me", "mein", "main", "mai", "par",
                "pe", "ne", "tha", "thi", "the", "raha", "rahi", "rahe", "karo", "kar", "kariye", "kijiye",
@@ -178,12 +218,14 @@ HINGLISH_MARKERS = (_keys("kahan", "kahaan", "kaha", "kidhar", "hai", "hain", "m
                           "karo", "kitne", "kitni", "badla", "yaad", "kaisa", "kaisi", "dikh", "bolo",
                           "ruko", "bachao", "yeh", "apna", "apni", "kaun", "hoon", "padho", "dheere", "khojo",
                           "rakhna", "kijiye", "chabi", "kursi", "darwaza", "botal", "bistar", "joote",
-                          "chashma", "mez", "seedhi"))
+                          "chashma", "mez", "seedhi", "chalo", "jao", "pahunchao", "rasoi", "kamra", "kamre",
+                          "dobara", "agla"))
 # ('hai' is safe as a marker: Whisper writes the English greeting as "Hi".)
 
 _ALL_KNOWN = (set(OBJECT_KEYS) | PEOPLE_WORDS | MY | WHERE | FIND | HELP | SOS_ALWAYS | WHAT | THIS | HOW_MANY
               | CHANGED | TELL | REMEMBER | DESCRIBE | SEE | AROUND | STOP | QUIET | READ | SLOW | FAST | WHO
-              | CAME | AM_I | IS | FILLER | set().union(*QUALIFIERS.values()))
+              | CAME | AM_I | IS | FILLER | set().union(*QUALIFIERS.values())
+              | GO | ROOM_WORD | PARENTS | AGAIN | NEXT | set().union(*PLACE_WORDS.values()))
 
 # Short phrases Whisper invents on silence in Hindi (like "thank you" in English).
 HINDI_JUNK = {_key(w) for w in ("धन्यवाद", "शुक्रिया", "सब्सक्राइब", "dhanyavaad", "dhanyavad", "shukriya")}
@@ -348,6 +390,17 @@ def _rewrite(raw_tokens, known_names=None):
         if has(FIND) or has(WHERE):
             return None                           # "help me find ..." without an object: ask again
         return "i need help"                      # "meri madad karo" / "mujhe madad chahiye"
+
+    # 1b. Home navigation: "kitchen le chalo" / "मैं मंदिर पर हूँ" / "दोबारा" / "आगे"
+    place = _place(toks)
+    if has(GO) and place:
+        return f"take me to {place}"
+    if place and has(AM_I) and not has(WHERE):
+        return f"i am at {place}"
+    if has(AGAIN) and len(toks) <= 3 and not has(WHAT):
+        return "repeat"
+    if has(NEXT) and len(toks) <= 3 and not has(WHAT) and not obj:
+        return "next"
 
     # 2. Stop guidance / be quiet
     if has(QUIET):

@@ -297,6 +297,13 @@ def main():
     results.append(("personal items stress test", r.returncode == 0,
                     [] if r.returncode == 0 else tail[-15:], tail[-1] if tail else "?"))
 
+    print("== Home directions: 10,000-case stress test (tools/stress_navigation.py)")
+    r = subprocess.run([sys.executable, os.path.join("tools", "stress_navigation.py")], cwd=ROOT,
+                       capture_output=True, text=True)
+    tail = (r.stdout or r.stderr).strip().splitlines()
+    results.append(("Home directions stress test", r.returncode == 0,
+                    [] if r.returncode == 0 else tail[-15:], tail[-1] if tail else "?"))
+
     print("== Hindi / Hinglish: 10,000-case stress test (tools/stress_multilingual.py)")
     r = subprocess.run([sys.executable, os.path.join("tools", "stress_multilingual.py")], cwd=ROOT,
                        capture_output=True, text=True)

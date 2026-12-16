@@ -21,6 +21,8 @@ from . import phrases as P
 from . import replies as R
 from .config import MappingConfig
 from .doors import DoorLinks
+from .floorplan import FloorPlan
+from .navigate import Navigator
 from .fingerprint import Embedder, orb_features, pack, sharpness, unpack
 from .objects import ObjectRooms
 from .photos import RoomPhotos
@@ -50,7 +52,7 @@ def _safe(fn):
 
 
 class HomeMap:
-    def __init__(self, conn, session_id, cfg=None, clock=time.time, embedder=None):
+    def __init__(self, conn, session_id, cfg=None, clock=time.time, embedder=None, plan=None):
         self.cfg = cfg or MappingConfig()
         self.session_id = session_id
         self.clock = clock
@@ -69,6 +71,13 @@ class HomeMap:
         self.last_frame = None          # last steady frame, for an on-demand check
         self.last_landmarks = set()
         self.reload_rooms()
+        self.plan, self.nav = None, None
+        try:                            # the floor plan (home_plan.json) is optional
+            if plan is not False:       # plan=False: no floor plan (tests of the Phase 0 replies)
+                self.plan = plan if plan is not None else FloorPlan.load()
+                self.nav = Navigator(self.plan)
+        except Exception as e:          # noqa: BLE001  no plan: room commands work as before
+            print(f"🏠 Floor plan off ({e})")
 
     # ------------------------------------------------------------ data
     def reload_rooms(self):
@@ -133,7 +142,19 @@ class HomeMap:
             self.recogniser.update(emb, pts, des, self.last_landmarks, now)
         if camera_stable:
             self.last_frame = frame
+        if self.nav is not None and self.nav.busy:
+            cue = self.nav.observe(heading, now, self._seen_room())
+            if cue:
+                self._say(cue, now, keep=True)
         return self._pop(now, can_speak)
+
+    def _seen_room(self):
+        """Room recognised by sight with confidence, else None (never the declared room)."""
+        state, p = self.recogniser.best()
+        if state is not None and state != UNKNOWN and p >= self.cfg.sure_prob and self.recogniser.verified(state):
+            m = self.recogniser.rooms.get(state)
+            return m.name if m is not None else None
+        return None
 
     def _pop(self, now, can_speak):
         self.pending = [p for p in self.pending if p[2] or now - p[1] <= 8.0]
@@ -188,6 +209,13 @@ class HomeMap:
                 return self._finish_teaching(now)
             self.teach = None
             return R.teach_failed(sess.room_name)
+        if self.nav is not None and self.teach is None:
+            reply = self.nav.control(text, heading, now)
+            if reply:
+                return reply
+            reply = self._navigate(t, now, known_names, heading)
+            if reply:
+                return reply
         cmd = P.parse(text, self.rooms.names(), known_names, self.cfg)
         if cmd is None:
             return None
@@ -221,6 +249,37 @@ class HomeMap:
             cur = self.current_room(now)
             return R.go(cmd.room, known, cur["name"] if cur else None)
         return None
+
+    @_safe
+    def guide(self, text, now=None, heading=0.0):
+        """While directions are running: 'next', 'repeat', 'stop', 'how many steps left',
+        or the answer to 'where are you now?'. None otherwise (and always when idle)."""
+        if self.nav is None or not self.nav.busy or self.teach is not None:
+            return None
+        now = self.clock() if now is None else now
+        return self.nav.control(text, heading, now)
+
+    def _navigate(self, t, now, known_names, heading):
+        """'take me to the kitchen' / '... the stove from the main gate', using the floor plan."""
+        m = P.GO_ANY.match(t)
+        if not m:
+            return None
+        heard = m.group("n")
+        start = None
+        if " from " in heard:
+            heard, src = heard.split(" from ", 1)
+            start = self.plan.find(src)
+        exclude = set(self.cfg.not_rooms) | {n.lower() for n in known_names}
+        goal = self.plan.find(heard, exclude=exclude)
+        if goal is None:
+            return None
+        cur = None
+        if start is None:
+            room = self.current_room(now)
+            cur = room["name"] if room else None
+        print(f"🏠 Directions: to {goal.name}" + (f" from {start.name}" if start else
+                                                 f" (current room: {cur})"))
+        return self.nav.go(goal, start, heading, now, current_room=cur)
 
     def _where_am_i(self, now):
         declared = self.declared_room(now)
@@ -268,6 +327,7 @@ class _Disabled:
         return None
 
     observe = handle
+    guide = handle
 
 
 def create(session_id, conn=None, cfg=None, download=True):
