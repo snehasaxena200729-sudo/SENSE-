@@ -72,6 +72,11 @@ def migrate(conn):
     conn.commit()
 
 
+def _is_list(t):
+    """'what are my reminders' / 'mere reminder' (not 'remind me ... ')."""
+    return bool(LIST.search(t)) and not re.search(r"\bremind me\b|\byaad dila|\bset (?:a |an )?reminder\b", t)
+
+
 class Reminders:
     def __init__(self, conn, clock=time.time, localtime=time.localtime, mktime=time.mktime):
         self.conn = conn
@@ -125,9 +130,9 @@ class Reminders:
         t = _clean(text)
         if not t:
             return None
-        if requests_only:
-            if self.asking is None and P.is_reminder_request(t) and not CANCEL.match(t) \
-                    and not (LIST.search(t) and not P.is_reminder_request(t.replace("reminders", ""))):
+        if requests_only:             # requests, lists and cancels (never "done" / "okay")
+            if self.asking is None and (P.is_reminder_request(t) or _is_list(t)
+                                        or (CANCEL.match(t) and re.search(r"\breminders?\b", t))):
                 return self.handle(text, now)
             return None
         ringing = self.last_rung is not None and now - self.last_rung[1] <= ACK_WINDOW_S
@@ -167,7 +172,7 @@ class Reminders:
                 return None                     # not a time: the sentence goes on as usual
         if CANCEL.match(t) and re.search(r"\breminders?\b", t):
             return self._cancel(t, now)
-        if LIST.search(t) and not P.is_reminder_request(t.replace("reminders", "")):
+        if _is_list(t):
             return self._list(now)
         req = P.parse(t, now, self.localtime, self.mktime)
         if req is None:

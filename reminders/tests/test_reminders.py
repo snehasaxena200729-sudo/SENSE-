@@ -68,6 +68,13 @@ class ParseTests(unittest.TestCase):
         self.check("कल सुबह ७ बजे मंदिर जाने की याद दिलाइए", "मंदिर जाने", at(7, day=17))
         self.assertIsNone(parse("मेरा फोन कहाँ है", NOW))
 
+    def test_hindi_replies_more(self):
+        from multilingual_tts import translate
+        self.assertEqual(translate("Okay, I cancelled the reminder to दवाई.", "hindi"),
+                         "ठीक है, मैंने दवाई वाला रिमाइंडर रद्द कर दिया।")
+        self.assertIn("रोज़ रात 9 बजे", translate("Your guardian added a reminder: दवाई, every day at 9 PM.", "hindi"))
+        self.assertIn("छूट गया", translate("You missed a reminder at 9 PM: दवाई. Say: what are my reminders.", "hindi"))
+
     def test_hindi_replies(self):
         from multilingual_tts import translate
         self.assertEqual(translate("Okay. I'll remind you to दवाई at 9 PM.", "hindi"),
@@ -184,8 +191,10 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(self.r.handle("हो गया"), "Okay.")
 
     def test_requests_only_mode(self):
-        self.assertIsNone(self.r.handle("what are my reminders", requests_only=True))
+        self.assertEqual(self.r.handle("what are my reminders", requests_only=True), "You have no reminders.")
+        self.assertEqual(self.r.handle("मेरे रिमाइंडर", requests_only=True), "You have no reminders.")
         self.assertIsNone(self.r.handle("done", requests_only=True))
+        self.assertIsNone(self.r.handle("okay", requests_only=True))
         self.assertIn("9 PM", self.r.handle("9 baje dawai ki yaad dilana", requests_only=True))
 
     def test_restart_says_recently_missed(self):
