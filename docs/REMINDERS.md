@@ -22,6 +22,13 @@
 | While a reminder is being said: "done", "okay", "got it", "I took it", "ho gaya" | Stops it. An every-day reminder comes back tomorrow |
 | While a reminder is being said: "snooze", "later", "remind me again in 5 minutes" | Moves it (10 minutes by default) |
 
+## From the guardian dashboard
+
+The dashboard has a **Reminders** page:
+- It lists what is coming up, and which reminders were done, cancelled or missed.
+- A guardian can add a reminder for the user (what, time, today / tomorrow / every day) or cancel one.
+- SENSE says a new one aloud once within a few seconds: "Your guardian added a reminder: take your medicine, every day at 9 PM." It then says it again at that time.
+
 ## How it behaves
 
 - **Never over a safety warning.** A reminder waits while SENSE is speaking,

@@ -92,10 +92,11 @@ class PortalBase(unittest.TestCase):
 class AuthTests(PortalBase):
     PROTECTED_GET = ["/api/data", "/api/overview", "/api/live", "/api/people", "/api/memory", "/api/sos/alerts",
                      "/api/sos/config", "/api/settings", "/api/unknown/history", "/api/unknown/1/photo",
-                     "/api/people/photo?name=x", "/api/sos/alerts/1/snapshot", "/api/live/frame", "/snapshots/a.jpg"]
+                     "/api/people/photo?name=x", "/api/sos/alerts/1/snapshot", "/api/live/frame", "/snapshots/a.jpg",
+                     "/api/reminders"]
     PROTECTED_POST = ["/api/sos/trigger", "/api/sos/dismiss", "/api/settings/speed", "/api/ping", "/api/review/name",
                       "/api/unknown/1/identify", "/api/people/delete", "/api/sos/config", "/api/account/password",
-                      "/api/settings/language"]
+                      "/api/settings/language", "/api/reminders/add", "/api/reminders/1/cancel"]
 
     def test_everything_needs_sign_in(self):
         c = self.client()
@@ -194,6 +195,33 @@ class WorkflowTests(PortalBase):
         self.assertEqual(d["inventory"][0]["name"], "My Keys")
         self.assertEqual(self.c.req("POST", "/api/settings/speed", {"mode": "slow"})[1]["speech_mode"], "slow")
         self.assertEqual(self.c.req("POST", "/api/settings/speed", {"mode": "warp"})[0], 400)
+
+    def test_reminders_from_the_dashboard(self):
+        import time as _t
+        from reminders.manager import Reminders
+        st, d, _ = self.c.req("GET", "/api/reminders")
+        self.assertEqual((st, d["active"]), (200, []))
+        st, d, _ = self.c.req("POST", "/api/reminders/add", {"task": "take your medicine", "time": "21:00",
+                                                              "when": "daily"})
+        self.assertEqual(st, 200)
+        self.assertEqual(d["active"][0]["task"], "take your medicine")
+        self.assertEqual(d["active"][0]["repeat"], "daily")
+        self.assertTrue(d["active"][0]["when"].startswith("every day at 9 PM"))
+        rid = d["added"]
+        for bad in ({"task": "", "time": "21:00"}, {"task": "x", "time": "25:00"}, {"task": "x" * 121, "time": "09:00"},
+                    {"task": "x", "time": "09:00", "when": "weekly"}):
+            self.assertEqual(self.c.req("POST", "/api/reminders/add", bad)[0], 400, bad)
+        # SENSE (another process, same database) mentions it once, then says it at the time
+        conn = sqlite3.connect(self.db)
+        r = Reminders(conn)
+        note = r.tick(_t.time(), can_speak=True)
+        self.assertEqual(note, "Your guardian added a reminder: take your medicine, every day at 9 PM.")
+        self.assertIsNone(r.tick(_t.time() + 6, can_speak=True))
+        conn.close()
+        st, d, _ = self.c.req("POST", f"/api/reminders/{rid}/cancel", {})
+        self.assertEqual((st, d["active"]), (200, []))
+        self.assertEqual(d["recent"][0]["state"], "cancelled")
+        self.assertEqual(self.c.req("POST", "/api/reminders/99999/cancel", {})[0], 404)
 
     def test_voice_language_setting(self):
         self.assertEqual(self.c.req("GET", "/api/settings")[1]["voice_language"], "english")

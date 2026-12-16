@@ -85,6 +85,7 @@ ROUTES = [
     Route("GET", r"/api/sos/alerts", lambda c, m: api.sos_alerts(c)),
     Route("GET", r"/api/sos/config", lambda c, m: api.sos_config_get(c)),
     Route("GET", r"/api/settings", lambda c, m: api.settings_get(c)),
+    Route("GET", r"/api/reminders", lambda c, m: api.reminders_list(c)),
     # images (looked up by id, private folder only)
     Route("GET", r"/api/unknown/(\d+)/photo", lambda c, m: api.G.unknown_photo_path(c.conn, int(m.group(1)), c.base),
           kind="image"),
@@ -106,6 +107,8 @@ ROUTES = [
     Route("POST", r"/api/sos/retry", lambda c, m: api.sos_retry(c)),
     Route("POST", r"/api/sos/config", lambda c, m: api.sos_config_set(c)),
     Route("POST", r"/api/sos/test", lambda c, m: api.sos_test(c)),
+    Route("POST", r"/api/reminders/add", lambda c, m: api.reminders_add(c)),
+    Route("POST", r"/api/reminders/(\d+)/cancel", _id(api.reminders_cancel)),
     Route("POST", r"/api/settings/speed", lambda c, m: api.set_speed(c)),
     Route("POST", r"/api/settings/privacy", lambda c, m: api.set_privacy(c)),
     Route("POST", r"/api/settings/language", lambda c, m: api.set_language(c)),
