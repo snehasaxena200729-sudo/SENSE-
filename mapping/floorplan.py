@@ -283,6 +283,31 @@ class FloorPlan:
             return self._match_key(kind, key)
         return None
 
+    def find_loose(self, text):
+        """For an answer we KNOW is a place: a close spelling of a whole name (0.75),
+        else the one name that a single distinctive heard word belongs to."""
+        t = _apostrophe_free(norm(text))
+        if not t:
+            return None
+        close = difflib.get_close_matches(t, list(self._names), n=1, cutoff=0.75)
+        if close:
+            kind, key = self._names[close[0]]
+            return self._match_key(kind, key)
+        generic = {"door", "room", "my", "the", "table", "near", "at", "in", "of", "and", "sofa", "bed",
+                   "cupboard", "washroom", "study", "parents", "hall", "main", "wood", "wooden"}
+        hits = set()
+        for w in t.split():
+            if len(w) < 4 or w in generic:
+                continue
+            for name, target in self._names.items():
+                words = name.split()
+                if any(difflib.SequenceMatcher(None, w, x).ratio() >= 0.8 for x in words if x not in generic):
+                    hits.add(target)
+        if len(hits) == 1:
+            kind, key = hits.pop()
+            return self._match_key(kind, key)
+        return None
+
     def _display(self, key):
         return (self.rooms.get(key) or self.places.get(key))["name"]
 
