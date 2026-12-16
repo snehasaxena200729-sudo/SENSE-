@@ -36,6 +36,16 @@ def surface_change(old, new):
     return None
 
 
+def same_place(old, new):
+    """The new look agrees with the old place: the same surface, or next to the
+    same landmark. Only asked once no change was found (moving along the same
+    table keeps the surface but leaves the landmark)."""
+    old, new = old or {}, new or {}
+    if old.get("surface") and new.get("surface") == old["surface"]:
+        return True
+    return bool(old.get("landmark") and new.get("landmark") == old["landmark"])
+
+
 def left_landmark(old, item_box, frame, frame_w, wcfg):
     """True when the item's old landmark is in this picture, clearly apart.
 

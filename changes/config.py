@@ -15,6 +15,11 @@ class ChangeConfig:
     # guess that wobbles, must not repeat the same sentence).
     repeat_s: float = 600.0
 
+    # After a restart the first look often sees too little (the bed not
+    # detected yet), so the place from BEFORE is kept this long and every new
+    # look is compared with it, until one confirms or contradicts it.
+    baseline_hold_s: float = 60.0
+
     # Moving to another ROOM is only believed for things there is usually just
     # one of. "the chair" in the kitchen and "the chair" in the bedroom are
     # almost always two different chairs, not one chair that was carried.

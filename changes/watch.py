@@ -57,6 +57,7 @@ class ChangeWatch:
         self.is_personal = is_personal or (lambda name: name.lower().startswith("my "))
         self.clock = clock
         self._said = {}          # name -> time of the last change said
+        self._baseline = {}      # name -> (place from before this look, when it was taken)
         self._errors = set()
         self.changes = []        # every change this run (for tests and the terminal)
 
@@ -65,9 +66,19 @@ class ChangeWatch:
     def on_anchor(self, name, category, old, new, item_box, frame, frame_w, now=None, zone=None):
         now = self.clock() if now is None else now
         name = name.lower()
-        if not old or not rules.unwatched(old.get("seen_at"), old.get("session_id"),
-                                          self.session_id, now, self.cfg):
-            return None
+        # Compare with the place from BEFORE (the baseline), not with the last
+        # save: the first look after a restart often sees too little (the bed
+        # not detected yet), and whereabouts saves that "no anchor" at once.
+        base = self._baseline.get(name)
+        if base is not None and now - base[1] > self.cfg.baseline_hold_s:
+            self._baseline.pop(name)
+            base = None
+        if base is None:
+            if not old or not rules.unwatched(old.get("seen_at"), old.get("session_id"),
+                                              self.session_id, now, self.cfg):
+                return None
+            base = self._baseline[name] = (old, now)
+        old = base[0]
         if old.get("room_id") and new.get("room_id") and old["room_id"] != new["room_id"]:
             return None          # another room: on_room decides (often a different chair)
         if rules.ambiguous(name, category, frame, self.is_personal(name)):
@@ -81,8 +92,13 @@ class ChangeWatch:
             # only the landmark part of the old place (the surface may be the same),
             # and "next to": its left/right was seen from where you stood back then
             old_place = wphrasing.relation_text({"landmark": old["landmark"], "relation": "next to"})
-            new_place = new_place if new.get("landmark") not in (None, old["landmark"]) else zone
+            if new.get("landmark") in (None, old["landmark"]):
+                # no new landmark: say what it stands on now (if seen) and its direction
+                parts = [f"on the {new['surface']}"] if new.get("surface") else []
+                new_place = ", ".join(parts + ([zone] if zone else [])) or None
         else:
+            if rules.same_place(old, new):
+                self._baseline.pop(name, None)    # seen where it was: nothing to say
             return None
         return self._report(name, category, old["seen_at"], old_place, new_place, now)
 
@@ -101,6 +117,7 @@ class ChangeWatch:
 
     # ------------------------------------------------------------------
     def _report(self, name, category, since_ts, old_place, new_place, now):
+        self._baseline.pop(name, None)
         if now - self._said.get(name, -1e9) < self.cfg.repeat_s:
             return None
         self._said[name] = now
@@ -130,6 +147,7 @@ class ChangeWatch:
 
     def forget(self, name):
         self._said.pop(name.lower(), None)
+        self._baseline.pop(name.lower(), None)
 
 
 def create(session_id, **kw):

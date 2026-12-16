@@ -52,6 +52,9 @@ when a sighted friend would agree (`changes/rules.py`):
   the chair in the bedroom are two chairs, so furniture is only ever compared
   within one room.
 * Each thing is announced at most once every 10 minutes.
+* After a restart the first look often sees too little (furniture is detected
+  a moment later). The place from before is kept for up to a minute and each
+  new look is compared with it, until one confirms or contradicts it.
 
 Chairs now get a whereabouts anchor too ("where is the chair?" → "next to the
 bed"), but never a surface: a chair is not *on* the table.
@@ -80,8 +83,18 @@ multilingual_tts.py   the Hindi / Hinglish sentence
 ## Tests
 
 ```
-python -m pytest changes/tests        # 27 tests: time words, rules, two-run end-to-end, Hindi
+python -m pytest changes/tests        # 30 tests: time words, rules, two-run end-to-end, Hindi
+python tools/change_awareness_e2e.py  # the REAL sense_master.py loop, quit and restart, 4 scenarios
 ```
+
+`change_awareness_e2e.py` needs no camera or photos: synthetic clips with
+coloured boxes, and `tools/fake_yolo.py` standing in for YOLO. Everything after
+detection is SENSE's own code. It found two bugs the unit tests missed: after a
+restart the first look (before the bed was detected) erased the old place, and
+moving the phone along the same table was taken as "same table, nothing
+moved". Both are fixed: the place from before is kept as a **baseline** for up
+to a minute and every new look is compared with it, and "same surface" only
+counts when the landmark check found no move.
 
 ## Mac test (5 minutes)
 

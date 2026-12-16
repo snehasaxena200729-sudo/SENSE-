@@ -161,6 +161,39 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual((name, kind, zone, session, detail),
                          ("phone", "MOVED", "on the bed", "run2", "from on the table"))
 
+    def test_first_look_sees_too_little(self):
+        """After a restart the bed is detected a moment after the phone: the
+        first, emptier look must not wipe out the place from before."""
+        self.feed({"Phone": obs(phone_at(500, 445), "phone"), "Table": obs(TABLE, "table")}, MORNING)
+        self.start_run("run2")
+        self.feed({"Phone": obs(phone_at(600, 520), "phone")}, EVENING)            # bed not detected yet
+        self.assertEqual(self.said, [])
+        self.feed({"Phone": obs(phone_at(600, 520), "phone"), "Bed": obs(BED, "bed")}, EVENING + 4)
+        self.assertEqual(len(self.said), 1)
+        self.assertIn("it was on the table, now it is on the bed", self.said[0])
+
+    def test_first_look_confirms_place(self):
+        """Seen where it was: the 'before' place is let go, so a later move
+        that SENSE watches is not reported as 'since this morning'."""
+        scene = {"Phone": obs(phone_at(500, 445), "phone"), "Table": obs(TABLE, "table")}
+        self.feed(scene, MORNING)
+        self.start_run("run2")
+        self.feed(scene, EVENING)
+        self.feed({"Phone": obs(phone_at(600, 520), "phone", angle=40), "Bed": obs(BED, "bed")}, EVENING + 10)
+        self.assertEqual(self.said, [])
+
+    def test_moved_along_the_same_table(self):
+        """The demo move: same table, but no longer next to the plant (still in view)."""
+        plant = (520, 330, 620, 480)
+        self.feed({"Phone": obs(phone_at(480, 470), "phone"), "Table": obs(TABLE, "table"),
+                   "Plant": obs(plant, "plant")}, MORNING)
+        self.assertEqual(self.tr.store.get("phone")["landmark"], "plant")
+        self.start_run("run2")
+        self.feed({"Phone": obs(phone_at(950, 470), "phone", zone="on your right"),
+                   "Table": obs(TABLE, "table"), "Plant": obs(plant, "plant")}, EVENING)
+        self.assertEqual(self.said, ["The phone has been moved since this morning: it was next to the plant, "
+                                     "now it is on the table, on your right."])
+
     def chair_scene(self, chair_box, bed_box=None, table_box=None, extra=None):
         scene = {"Chair": obs(chair_box, "chair")}
         if bed_box:
