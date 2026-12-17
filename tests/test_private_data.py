@@ -27,6 +27,7 @@ ALLOWED = {
     "site/img/desktop_people.png",
     "site/img/desktop_memory.png",
     "site/img/desktop_sos.png",
+    "site/img/desktop_moved_events.png",
     "site/img/mobile_overview.png",
 }
 
