@@ -251,6 +251,14 @@ def main():
     results.append(("whereabouts tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
                     summary + " " + tail[-1]))
 
+    print("== Change awareness tests (changes/tests/)")   # "the chair has been moved since this morning"
+    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "changes/tests", "-t", "."],
+                       cwd=ROOT, capture_output=True, text=True)
+    tail = (r.stderr or r.stdout).strip().splitlines()
+    summary = next((l for l in reversed(tail) if l.startswith("Ran ")), "?")
+    results.append(("change awareness tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
+                    summary + " " + tail[-1]))
+
     print("== Home map tests (mapping/tests/)")   # rooms by voice and by sight; was not run here before
     r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "mapping/tests", "-t", "."],
                        cwd=ROOT, capture_output=True, text=True)
