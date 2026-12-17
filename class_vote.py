@@ -19,11 +19,12 @@ import math
 
 
 class ClassVote:
-    def __init__(self, half_life_s=1.5, switch_ratio=1.6, forget_s=5.0):
+    def __init__(self, half_life_s=1.5, switch_ratio=1.6, forget_s=5.0, settle_votes=4):
         self.half_life_s = half_life_s
+        self.settle_votes = settle_votes     # first votes of a track: no hysteresis yet
         self.switch_ratio = switch_ratio
         self.forget_s = forget_s
-        self._tracks = {}                # tid -> [scores {cls: w}, current cls, last time]
+        self._tracks = {}                # tid -> [scores {cls: w}, current cls, last time, votes]
 
     def update(self, tid, cls, conf, now, fresh=True):
         """Add one detection and return the class to use for this track."""
@@ -31,17 +32,20 @@ class ClassVote:
             return cls
         st = self._tracks.get(tid)
         if st is None:
-            st = self._tracks[tid] = [{}, cls, now]
-        scores, current, last = st
+            st = self._tracks[tid] = [{}, cls, now, 0]
+        scores, current, last, _ = st
         if fresh:
             k = 0.5 ** (max(0.0, now - last) / self.half_life_s)
             for c in scores:
                 scores[c] *= k
             scores[cls] = scores.get(cls, 0.0) + max(0.05, float(conf))
             st[2] = now
+            st[3] += 1
             best = max(scores, key=scores.get)
-            if current not in scores or (best != current and
-                                         scores[best] >= self.switch_ratio * scores.get(current, 0.0)):
+            if st[3] <= self.settle_votes:
+                st[1] = best         # a new track: the best so far (its first frame may be the odd one)
+            elif current not in scores or (best != current and
+                                           scores[best] >= self.switch_ratio * scores.get(current, 0.0)):
                 st[1] = best
         self._prune(now)
         return st[1]
