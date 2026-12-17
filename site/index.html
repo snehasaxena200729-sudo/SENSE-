@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SENSE: environmental memory for the visually impaired</title>
+<meta name="description" content="SENSE is an offline assistive companion that remembers what a camera saw, notices what changed, and answers questions by voice.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <p class="badge">Offline · Private · Voice-first</p>
+    <h1>SENSE</h1>
+    <p class="lead">Context-aware environmental memory for people who are blind or have low vision.
+      A camera watches the surroundings, and SENSE <strong>remembers</strong> what it saw,
+      <strong>notices</strong> what changed, and <strong>answers questions</strong> about it by voice.</p>
+    <div class="ask">
+      <div class="bubble you">“Where are my keys?”</div>
+      <div class="bubble sense">“Your keys are on the table, about 3 feet ahead on your left.”</div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section>
+    <h2>What it does</h2>
+    <div class="grid">
+      <article class="card"><h3>Remembers objects</h3><p>Keeps one stable identity per object and its last known place, room and direction, so “Where is my phone?” works even after it leaves the view.</p></article>
+      <article class="card"><h3>Notices changes</h3><p>Tells moved, gone and returned apart from “you just turned away”, and can summarise “What changed since this morning?”</p></article>
+      <article class="card"><h3>Guides you there</h3><p>“Find my bottle” or “Take me to the kitchen” gives short turn-by-turn cues, with hazard warnings always first.</p></article>
+      <article class="card"><h3>Warns about obstacles</h3><p>One clear warning per approach for doors, stairs, chairs and more, plus a camera-only check for things it has no name for.</p></article>
+      <article class="card"><h3>Knows familiar faces</h3><p>Names a person only after a verified face match agrees several times. Everyone else stays “a person”.</p></article>
+      <article class="card"><h3>English, Hindi, Hinglish</h3><p>Ask “Meri chabi kahan hai?” or “मेरा फोन कहाँ है?” and hear the answer in the same language. Reminders and SOS work by voice too.</p></article>
+    </div>
+  </section>
+
+  <section>
+    <h2>The guardian dashboard</h2>
+    <p class="sub">A family member or carer signs in on the home network to see what SENSE noticed, name unfamiliar faces, and receive SOS alerts by Telegram or SMS. Screenshots below use a made-up demo household.</p>
+    <figure class="shot wide"><img src="img/desktop_overview.png" alt="Dashboard overview: system running, current room, people in view, recent environmental events and the last voice conversation" loading="lazy"><figcaption>Overview</figcaption></figure>
+    <div class="shots">
+      <figure class="shot"><img src="img/desktop_memory.png" alt="Environmental memory: objects with last-known locations, rooms and a list of changes" loading="lazy"><figcaption>Environmental memory</figcaption></figure>
+      <figure class="shot"><img src="img/desktop_live.png" alt="Live environment: camera preview off for privacy, status, people and objects in view" loading="lazy"><figcaption>Live environment</figcaption></figure>
+      <figure class="shot"><img src="img/desktop_people.png" alt="People and identity: unknown people waiting for the guardian to identify or dismiss them" loading="lazy"><figcaption>People &amp; identity</figcaption></figure>
+      <figure class="shot"><img src="img/desktop_sos.png" alt="SOS and emergency: trigger an alert, notification setup and alert history" loading="lazy"><figcaption>SOS &amp; emergency</figcaption></figure>
+    </div>
+    <figure class="shot phone"><img src="img/mobile_overview.png" alt="The dashboard overview on a phone" loading="lazy"><figcaption>Works on a phone too</figcaption></figure>
+  </section>
+
+  <section>
+    <h2>Private by design</h2>
+    <ul class="points">
+      <li>Detection, tracking, face recognition and speech recognition all run on the home computer, with no internet needed after the first setup.</li>
+      <li>Faces, photos, rooms and history stay in a local database that is never uploaded.</li>
+      <li>The only thing that goes online is an SOS alert, and only to the guardian’s own Telegram or phone.</li>
+      <li>This page is a showcase only. The real dashboard runs on the SENSE computer, not on this website.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Built with</h2>
+    <p class="tags"><span>YOLOv8 + ByteTrack</span><span>OpenCV</span><span>YuNet + SFace</span><span>Whisper</span><span>SQLite</span><span>Python</span></p>
+  </section>
+</main>
+
+<footer class="wrap foot">SENSE · an offline assistive companion</footer>
+</body>
+</html>
