@@ -319,6 +319,13 @@ def main():
     results.append(("reminders stress test", r.returncode == 0,
                     [] if r.returncode == 0 else tail[-15:], tail[-1] if tail else "?"))
 
+    print("== Accuracy report: 10,000 cases per area (tools/accuracy_report.py)")
+    r = subprocess.run([sys.executable, os.path.join("tools", "accuracy_report.py")], cwd=ROOT,
+                       capture_output=True, text=True)
+    tail = (r.stdout or r.stderr).strip().splitlines()
+    results.append(("accuracy report (simulated)", r.returncode == 0,
+                    [] if r.returncode == 0 else tail[-30:], tail[-1] if tail else "?"))
+
     print("== Hindi / Hinglish: 10,000-case stress test (tools/stress_multilingual.py)")
     r = subprocess.run([sys.executable, os.path.join("tools", "stress_multilingual.py")], cwd=ROOT,
                        capture_output=True, text=True)
