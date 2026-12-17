@@ -180,6 +180,12 @@ class NavigatorTests(unittest.TestCase):
         self.assertEqual(self.nav.control("I'm here", 62, 9), "You have arrived in the kitchen.")
         self.assertFalse(self.nav.busy)
 
+    def test_okay_before_a_next_word(self):
+        # field test 17 Dec: "Okay, start." fell out of the directions to the question code
+        self.go("kitchen", "main gate")
+        self.assertIn("Walk straight", self.nav.control("Okay, start.", 0.0, 0.0))
+        self.assertIsNone(self.nav.control("okay where is my phone", 0.0, 1.0))   # still passed on
+
     def test_a_wobble_is_not_a_turn(self):
         self.go("kitchen", "main gate")
         self.ready()

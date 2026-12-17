@@ -31,7 +31,7 @@ ACK = re.compile(r"^(?:ok|okay|हो गया|हो गई|ठीक है|�
 SNOOZE = re.compile(r"^(?:snooze|later|not now|remind me later|remind me again(?: later)?|baad mein|baad me|"
                     r"बाद में|baad mein yaad dilana)$")
 SNOOZE_IN = re.compile(r"^(?:snooze|remind me again|remind me)\s+(?:in|after)\s+(.+)$")
-LIST = re.compile(r"\b(?:(?:what|which) (?:are|is) my reminders?|list (?:my |all )?reminders|my reminders|"
+LIST = re.compile(r"\b(?:(?:what|which|where|when) (?:are|is) (?:my|the) reminders?|what time is my reminder|my reminder|list (?:my |all )?reminders|my reminders|"
                   r"(?:do i have )?any reminders|show (?:my )?reminders|reminders|what reminders(?: do i have)?|"
                   r"mere reminders?)\b")
 CANCEL = re.compile(r"^(?:please\s+)?(?:cancel|delete|remove|stop|clear|forget)\s+(?:the |my |all |all my |all the )?"
