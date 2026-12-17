@@ -1,0 +1,4 @@
+# Vercel only needs the static showcase page.
+/*
+!site
+!vercel.json
