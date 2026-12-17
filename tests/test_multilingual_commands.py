@@ -214,7 +214,7 @@ def _english_phrases():
                 "Hi, where is my phone?", "Hey Sense, what is in front of me?", "Thank you."}
     files = glob.glob(os.path.join(ROOT, "tests", "*.py")) + glob.glob(os.path.join(ROOT, "tools", "stress_*.py"))
     for path in files:
-        if os.path.basename(path).startswith(("test_multilingual_", "stress_multilingual", "stress_navigation",
+        if os.path.basename(path).startswith(("test_multilingual_", "stress_multilingual", "stress_navigation", "stress_reminders",
                                               "test_voice_routing")):  # Hindi on purpose
             continue
         try:

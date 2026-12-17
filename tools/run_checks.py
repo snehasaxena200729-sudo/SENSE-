@@ -251,6 +251,14 @@ def main():
     results.append(("whereabouts tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
                     summary + " " + tail[-1]))
 
+    print("== Change awareness tests (changes/tests/)")   # "the chair has been moved since this morning"
+    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "changes/tests", "-t", "."],
+                       cwd=ROOT, capture_output=True, text=True)
+    tail = (r.stderr or r.stdout).strip().splitlines()
+    summary = next((l for l in reversed(tail) if l.startswith("Ran ")), "?")
+    results.append(("change awareness tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
+                    summary + " " + tail[-1]))
+
     print("== Home map tests (mapping/tests/)")   # rooms by voice and by sight; was not run here before
     r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "mapping/tests", "-t", "."],
                        cwd=ROOT, capture_output=True, text=True)
@@ -303,6 +311,28 @@ def main():
     tail = (r.stdout or r.stderr).strip().splitlines()
     results.append(("Home directions stress test", r.returncode == 0,
                     [] if r.returncode == 0 else tail[-15:], tail[-1] if tail else "?"))
+
+    print("== Reminders tests (reminders/tests/)")
+    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "reminders/tests", "-t", "."],
+                       cwd=ROOT, capture_output=True, text=True)
+    tail = (r.stderr or r.stdout).strip().splitlines()
+    summary = next((l for l in reversed(tail) if l.startswith("Ran ")), "?")
+    results.append(("reminders tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
+                    summary + " " + (tail[-1] if tail else "")))
+
+    print("== Reminders: 10,000-case stress test (tools/stress_reminders.py)")
+    r = subprocess.run([sys.executable, os.path.join("tools", "stress_reminders.py")], cwd=ROOT,
+                       capture_output=True, text=True)
+    tail = (r.stdout or r.stderr).strip().splitlines()
+    results.append(("reminders stress test", r.returncode == 0,
+                    [] if r.returncode == 0 else tail[-15:], tail[-1] if tail else "?"))
+
+    print("== Accuracy report: 10,000 cases per area (tools/accuracy_report.py)")
+    r = subprocess.run([sys.executable, os.path.join("tools", "accuracy_report.py")], cwd=ROOT,
+                       capture_output=True, text=True)
+    tail = (r.stdout or r.stderr).strip().splitlines()
+    results.append(("accuracy report (simulated)", r.returncode == 0,
+                    [] if r.returncode == 0 else tail[-30:], tail[-1] if tail else "?"))
 
     print("== Hindi / Hinglish: 10,000-case stress test (tools/stress_multilingual.py)")
     r = subprocess.run([sys.executable, os.path.join("tools", "stress_multilingual.py")], cwd=ROOT,
