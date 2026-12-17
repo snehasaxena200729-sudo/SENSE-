@@ -179,6 +179,12 @@ class ManagerTests(unittest.TestCase):
         self.clock.t += 120
         self.assertIsNone(self.r.handle("where is my phone", requests_only=True))   # too late: a normal question
 
+    def test_where_is_my_reminder_lists(self):
+        # field test 17 Dec: "Where is my reminder?" became "remind you to where is your"
+        self.r.handle("remind me to take water in 2 minutes")
+        for said in ("where is my reminder?", "when is my reminder", "what time is my reminder"):
+            self.assertEqual(self.r.handle(said, requests_only=True), "You have 1 reminder: take water, in 2 minutes.")
+
     def test_cancel_keeps_the_row(self):
         self.r.handle("remind me to take my medicine at 9 pm")
         self.r.handle("remind me to call mom at 10 pm")

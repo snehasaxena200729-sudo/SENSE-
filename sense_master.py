@@ -2092,13 +2092,18 @@ while True:
 
     # Roadmap E3: speak at most one (merged) announcement, only if it matters.
     # While guiding, only safety alerts (P1) are spoken; other news waits.
-    spoken_now = notifier.tick(camera_moving=is_camera_moving, hold=is_listening or guide.active)
-    # Reminders wait for silence and never talk over a safety warning, but are never dropped
-    reminder_now = routine.tick(current_time, can_speak=spoken_now is None and not is_speaking()
-                                and not is_listening and notifier.safety_clear())
+    # Reminders wait for silence and never talk over a safety warning, but are never dropped.
+    # Field test (17 Dec): a 2-minute reminder was never said. It was asked AFTER the
+    # news: each time SENSE went quiet, the next "Orange Chair is no longer in front of
+    # you" took the gap first, so the reminder waited forever. Now a due reminder goes
+    # before ordinary news (P2/P3); safety warnings (P1) still come first.
+    reminder_now = routine.tick(current_time, can_speak=not is_speaking() and not is_listening
+                                and notifier.safety_clear())
     if reminder_now:
         speak(reminder_now)
         spoken_now = reminder_now
+    else:
+        spoken_now = notifier.tick(camera_moving=is_camera_moving, hold=is_listening or guide.active)
     if guide.active:
         # Guidance never talks over anything and always yields to hazards:
         # it speaks only when SENSE is silent and no safety alert is pending
