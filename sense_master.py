@@ -207,6 +207,11 @@ track_last_seen = {}       # tid -> last time ByteTrack reported it (to prune th
 track_locked_identities = {}
 active_people_crops = {}
 active_object_crops = {}
+# Boxes too weak to announce (below MIN_CONFIDENCE) but still a phone/remote/... to the
+# detector: "my phone from the back" may use them. Field test (17 Dec): the back of a
+# phone in a white case was never confident enough to get a box, so it could not be taught.
+weak_object_crops = {}       # track id -> {"crop", "area", "category", "conf"}
+WEAK_TEACH_MIN_CONF = 0.15
 is_listening = False
 last_camera_move_time = 0
 
@@ -619,15 +624,23 @@ def learn_custom_object(custom_name):
         if personal_items.enabled and clean_name in personal_items.matcher.items:
             item_cat = personal_items.matcher.items[clean_name].category
             kinds = {item_cat, personal_matcher_confusable.get(item_cat)}
-            same = [(tid, d["area"]) for tid, d in active_object_crops.items() if d["category"] in kinds]
+            crops = active_object_crops
+            same = [(tid, d["area"]) for tid, d in crops.items() if d["category"] in kinds]
+            if not same:
+                # A side the detector is unsure about (the back of a phone in a case):
+                # use a weak box, the largest one, if it is the only kind of thing in view.
+                crops = weak_object_crops
+                same = [(tid, d["area"]) for tid, d in crops.items() if d["category"] in kinds]
+                if same:
+                    print(f"🧭 Teaching from a weak box: {[(t, round(crops[t]['conf'], 2)) for t, _ in same]}")
             target_tid, clear = personal_items.pick_teach_target(same)
             item_words = clean_name[3:] if clean_name.startswith("my ") else clean_name
             if target_tid is None or not clear:
-                speak(f"I can't see just one {item_cat} right now. Hold your {item_words} in front "
-                      f"of the camera and say it again.")
+                speak(f"I can't see your {item_words} from this side. Hold it a little further from the "
+                      f"camera, flat and still, with nothing else in your hand, and say it again.")
                 return
             n = personal_items.add_view(clean_name, get_unified_chroma_signature(
-                active_object_crops[target_tid]["crop"]), target_tid, time.time())
+                crops[target_tid]["crop"]), target_tid, time.time())
             if n:
                 track_locked_identities[target_tid] = clean_name.title()
                 speak(f"Got it. I now know {n} sides of your {item_words}.")
@@ -1772,6 +1785,7 @@ while True:
     if should_run_yolo:     # skipped frame: keep the last crops ("this is Sneha" while the image moves)
         active_people_crops.clear()
         active_object_crops.clear()
+        weak_object_crops.clear()
     frame_observations = {}   # name -> this frame's stable observation (Roadmap E2)
     enrol_candidates = []     # (eye px, track id, face embedding) while enrolling
     guide_seen = []           # confirmed sightings this frame, for "find my ..." guidance
@@ -1825,6 +1839,12 @@ while True:
                 prev_conf = track_conf.get(track_id, conf)
                 track_conf[track_id] = (1 - CONF_SMOOTHING) * prev_conf + CONF_SMOOTHING * conf
             if track_conf.get(track_id, conf) < MIN_CONFIDENCE.get(entity_name, DEFAULT_MIN_CONFIDENCE):
+                if should_run_yolo and entity_name != "person" and conf >= WEAK_TEACH_MIN_CONF:
+                    wx1, wy1, wx2, wy2 = max(0, x1), max(0, y1), min(frame_width, x2), min(frame_height, y2)
+                    wcrop = raw_frame[wy1:wy2, wx1:wx2]
+                    if wcrop.size > 0:
+                        weak_object_crops[track_id] = {"crop": wcrop, "area": (wx2 - wx1) * (wy2 - wy1),
+                                                       "category": entity_name, "conf": conf}
                 continue
 
             candidates.append({
