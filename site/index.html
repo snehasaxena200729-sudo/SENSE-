@@ -3,23 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SENSE: context awareness for the visually impaired</title>
-<meta name="description" content="SENSE notices what changed in your home while you weren’t looking, and tells you by voice. An offline assistive companion for the visually impaired.">
+<title>SENSE: environmental memory for the visually impaired</title>
+<meta name="description" content="SENSE is an offline assistive companion that remembers what a camera saw, notices what changed, and answers questions by voice.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="hero">
   <div class="wrap">
-    <p class="badge">Context awareness · Offline · Voice-first</p>
+    <p class="badge">Offline · Private · Voice-first</p>
     <h1>SENSE</h1>
-    <p class="tagline">It notices what changed while you weren’t looking.</p>
-    <p class="lead">An assistive companion for people who are blind or have low vision. SENSE remembers where
-      everything in the home was, notices when something has been <strong>moved, taken away or brought back</strong>,
-      even while it was switched off, and tells you before you walk into it.</p>
+    <p class="lead">Context-aware environmental memory for people who are blind or have low vision.
+      A camera watches the surroundings, and SENSE <strong>remembers</strong> what it saw,
+      <strong>notices</strong> what changed, and <strong>answers questions</strong> about it by voice.</p>
     <div class="ask">
-      <div class="bubble sense"><span class="who">SENSE, unprompted</span>“Careful, the chair has been moved since this morning: it was next to the bed, now it is to the left of the table.”</div>
-      <div class="bubble you"><span class="who">You</span>“What changed since this morning?”</div>
-      <div class="bubble sense"><span class="who">SENSE</span>“Since this morning, one thing changed: the chair was moved, now to the left of the table.”</div>
+      <div class="bubble you">“Where are my keys?”</div>
+      <div class="bubble sense">“Your keys are on the table, about 3 feet ahead on your left.”</div>
     </div>
   </div>
 </header>
@@ -28,53 +26,12 @@
   <section>
     <h2>What it does</h2>
     <div class="grid">
-      <article class="card feature"><p class="kicker">Main feature</p><h3>Context awareness: notices what changed</h3><p>SENSE remembers where everything was and tells you when something has been moved, taken away or brought back, even if it happened while you were out or SENSE was switched off. “Careful, the chair has been moved since this morning: it was next to the bed, now it is to the left of the table.” Ask “What changed since this morning?” or “subah se kya badla?” any time. <a href="#context-awareness">How it works</a></p></article>
-      <article class="card"><h3>Remembers objects</h3><p>Keeps one stable identity per object and its last known place, room and direction, so “Where are my keys?” works even after they leave the view.</p></article>
+      <article class="card"><h3>Remembers objects</h3><p>Keeps one stable identity per object and its last known place, room and direction, so “Where is my phone?” works even after it leaves the view.</p></article>
+      <article class="card"><h3>Notices changes</h3><p>Tells moved, gone and returned apart from “you just turned away”, and can summarise “What changed since this morning?”</p></article>
       <article class="card"><h3>Guides you there</h3><p>“Find my bottle” or “Take me to the kitchen” gives short turn-by-turn cues, with hazard warnings always first.</p></article>
       <article class="card"><h3>Warns about obstacles</h3><p>One clear warning per approach for doors, stairs, chairs and more, plus a camera-only check for things it has no name for.</p></article>
-      <article class="card"><h3>Knows familiar faces</h3><p>Say “This is Sneha” once, and from then on SENSE tells you “Sneha is here, on your right” instead of just “there is a person in front of you”. It names someone only after a verified face match agrees several times, and tells you when they leave.</p></article>
-      <article class="card"><h3>English, Hindi, Hinglish</h3><p>Ask “Meri chabi kahan hai?” or “मेरा फोन कहाँ है?” and hear the answer in the same language.</p></article>
-      <article class="card"><h3>Reminders and SOS</h3><p>Voice reminders for medicine and routines, and an SOS that sends the guardian an alert by Telegram or SMS.</p></article>
-    </div>
-  </section>
-
-  <section class="highlight" id="context-awareness">
-    <p class="kicker">The main idea</p>
-    <h2>Context awareness</h2>
-    <p class="sub">Most vision aids describe the scene in front of you right now. SENSE keeps the <em>context</em>:
-      what was here before, where it was, and what is different now. A moved chair is a new obstacle and
-      a missing medicine box is a question, so SENSE speaks up about changes, not about everything it sees.</p>
-
-    <div class="grid three">
-      <article class="card"><h3>Onto other furniture</h3><p>“Your phone was on the table, now it is on the bed.”</p></article>
-      <article class="card"><h3>Away from its landmark</h3><p>“The chair was next to the bed, now it is to the left of the table.”</p></article>
-      <article class="card"><h3>Into another room</h3><p>“Your bottle has been moved since yesterday evening: it was in the kitchen, now it is here in your room.”</p></article>
-    </div>
-
-    <figure class="shot wide"><img src="img/desktop_moved_events.png" alt="Guardian dashboard listing detected changes: the bottle moved from the kitchen to your room, the red chair moved from next to the white bed to the left of the orange table, and the blue phone moved from the table to the bed" loading="lazy"><figcaption>What SENSE noticed, as the guardian sees it: every move with where it was and where it is now.</figcaption></figure>
-
-    <div class="split">
-      <div>
-        <h3>Works across restarts</h3>
-        <p>Changes are found by comparing things that stay true when SENSE is switched off and on again:
-          which surface an object is on, which landmark it sits next to, and which room it is in. So it
-          catches the chair someone moved while you were out, not only moves it watched happen.</p>
-        <h3>Ask about the past</h3>
-        <p>“What changed while I was away?”, “Has anything moved since yesterday?”, “Where was my bottle
-          before?”, “When did you last see my keys?”. In Hindi and Hinglish too: “subah se kya badla?”,
-          “कल से क्या बदला?”.</p>
-      </div>
-      <div>
-        <h3>Never cries wolf</h3>
-        <p>A blind user will believe “your chair was moved”, so a change only counts when a sighted friend would agree:</p>
-        <ul class="points">
-          <li>Both the old and the new place must actually be seen. Out of view is not “gone”.</li>
-          <li>A landmark move only counts when that landmark is in the same picture.</li>
-          <li>If there are two chairs in view and it can’t tell which, it says nothing.</li>
-          <li>Each thing is announced at most once every 10 minutes.</li>
-          <li>A moved chair, table or bed is an obstacle, so that warning is spoken even in quiet mode.</li>
-        </ul>
-      </div>
+      <article class="card"><h3>Knows familiar faces</h3><p>Names a person only after a verified face match agrees several times. Everyone else stays “a person”.</p></article>
+      <article class="card"><h3>English, Hindi, Hinglish</h3><p>Ask “Meri chabi kahan hai?” or “मेरा फोन कहाँ है?” and hear the answer in the same language. Reminders and SOS work by voice too.</p></article>
     </div>
   </section>
 
@@ -107,6 +64,6 @@
   </section>
 </main>
 
-<footer class="wrap foot">SENSE · context awareness for the visually impaired</footer>
+<footer class="wrap foot">SENSE · an offline assistive companion</footer>
 </body>
 </html>
