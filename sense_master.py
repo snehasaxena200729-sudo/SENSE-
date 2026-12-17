@@ -105,6 +105,8 @@ lk_params = dict(winSize=(31, 31), maxLevel=3,
 ret, old_frame = camera.read()
 if not ret:
     raise SystemExit(f"Could not read from video source: {args.source}")
+from camera_guard import CameraGuard
+camera_guard = CameraGuard(camera, lambda: cv2.VideoCapture(video_source), live=isinstance(video_source, int))
 old_gray = cv2.cvtColor(old_frame, cv2.COLOR_BGR2GRAY)
 p0 = cv2.goodFeaturesToTrack(old_gray, mask=None, **feature_params)
 
@@ -350,6 +352,34 @@ except Exception as e:
 # Stored in sense_memory.db, spoken by the main loop; SENSE runs as before without it.
 import reminders as reminders_pkg
 routine = reminders_pkg.create()
+
+# Change awareness (changes/ package): "Careful, the chair has been moved since
+# this morning." Compares where things are now with where they were before you
+# looked away or restarted SENSE. SENSE runs exactly as before if it can't start.
+import changes
+
+
+def _looks_like_yours(tid):
+    """Your taught items this track looks like but could not be confirmed as
+    (after a restart, personal/ never calls it 'yours' until taught again)."""
+    try:
+        ts = personal_items.matcher.tracks.get(tid) if personal_items.enabled else None
+        return set(ts.lookalike_of) if ts is not None else set()
+    except Exception:
+        return set()
+
+
+change_watch = changes.create(
+    SESSION_ID, log_event=memory_db.log_event,
+    # a moved chair is an obstacle in a new place: safety priority, said even in quiet mode
+    announce=lambda name, text, careful=False: notifier.push(P1 if careful else P2, name.lower() + ":changed", text),
+    spoken_name=lambda n: spoken_name(n),
+    is_personal=lambda n: n.lower() in known_objects or n.lower().startswith("my "),
+    anchor_of=lambda n: item_whereabouts.store.get(n) if getattr(item_whereabouts, "enabled", False) else None,
+    looks_like=_looks_like_yours)
+item_whereabouts.on_place = change_watch.on_anchor
+if home_map is not None:
+    item_whereabouts.room_fn = lambda: (home_map.current_room(time.time()) or {}).get("id")
 
 # Guardian dashboard link (guardian/ package): unknown people for the guardian to
 # name, face reloads after dashboard changes, and a small status heartbeat. All
@@ -899,7 +929,7 @@ def answer_voice_query(user_text):
 
     # Roadmap E6: memory conversations
     if intent == "CHANGES":
-        answer_changes(current_time)
+        answer_changes(current_time, user_text)
         return
     if intent == "WHO":
         answer_who(current_time)
@@ -1078,22 +1108,33 @@ def memory_relation(rec):
     return spatial.relation_phrase(target, spatial.nearest_neighbour(target, others))
 
 
-def answer_changes(current_time):
-    """'What changed?' - events since the last time you asked (max 30 minutes back)."""
+def answer_changes(current_time, user_text=""):
+    """'What changed?' - events since the last time you asked (max 30 minutes back).
+
+    'What changed since this morning / yesterday / I was away?' (changes/) looks
+    back to that time instead, and reports what is still true at the end:
+    things moved, and things that disappeared and were not seen again. Over
+    hours, 'appeared' and 'out of view' of every glance around are noise."""
     global last_changes_query
-    since = current_time - 1800
-    if last_changes_query is not None:
-        since = max(since, last_changes_query)
-    events_list = [ev for ev in memory_db.get_events_since(since)
-                   if ev["type"] in ("MOVED", "GONE")
-                   or (ev["type"] == "RETURNED" and ev.get("detail"))
-                   or (ev["type"] == "APPEARED" and ev["ts"] > SESSION_START + 15)]
+    asked = changes.parse_since(user_text, current_time)
+    if asked is not None:
+        asked_since, since_words = asked
+        events_list = changes.changes_in_period(memory_db.get_events_since(asked_since))
+    else:
+        since = current_time - 1800
+        if last_changes_query is not None:
+            since = max(since, last_changes_query)
+        events_list = [ev for ev in memory_db.get_events_since(since)
+                       if ev["type"] in ("MOVED", "GONE")
+                       or (ev["type"] == "RETURNED" and ev.get("detail"))
+                       or (ev["type"] == "APPEARED" and ev["ts"] > SESSION_START + 15)]
+        since_words = None
     for ev in events_list:
         ev["name"] = spoken_name(ev["name"])
         if ev["type"] == "RETURNED":
             ev["type"] = "MOVED"   # came back somewhere else = it was moved
     last_changes_query = current_time
-    summary = answers.summarise_changes(events_list)
+    summary = answers.summarise_changes(events_list, since=since_words)
     speak(summary[0].upper() + summary[1:])
 
 
@@ -1213,6 +1254,7 @@ def forget_command(user_text):
         return
     memory_db.forget(target)
     item_whereabouts.forget(target)
+    change_watch.forget(target)
     personal_items.forget(target)
     if home_map is not None:
         try:
@@ -1563,9 +1605,30 @@ while True:
     # crops and memory from the previous frame (before they are cleared below).
     process_voice_queue()
 
-    success, frame = camera.read()
-    if not success:
+    # camera_guard.py: a dropped camera no longer ends SENSE; it says so, keeps
+    # answering voice commands (SOS included) and reconnects
+    cam_state, frame, cam_note = camera_guard.read(time.time())
+    if cam_note:
+        speak(cam_note)
+    if cam_state == "end":
         break
+    if cam_state == "waiting":
+        # Reminders (medicine!) still ring while the camera is lost; there is no
+        # obstacle warning to wait for, only speech and listening.
+        reminder_now = routine.tick(time.time(), can_speak=not is_speaking() and not is_listening
+                                    and notifier.safety_clear())
+        if reminder_now:
+            speak(reminder_now)
+        key = cv2.waitKey(30) & 0xFF
+        if key == ord('q'):
+            subprocess.run(["killall", "say"], stderr=subprocess.DEVNULL)
+            break
+        elif key == ord(' '):
+            trigger_voice()
+        continue
+    if cam_state == "recovered":
+        p0 = None                  # a fresh picture: restart optical flow from it
+        old_gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
     current_time = time.time()
     frame_height, frame_width, _ = frame.shape
@@ -1896,6 +1959,7 @@ while True:
                         "zone": zone, "world_angle": obs_angle,
                         "x": center_x, "y": center_y, "dist_feet": dist_feet,
                         "box": (x1, y1, x2, y2), "category": winner_name,   # for whereabouts/
+                        "tid": tid,                                          # for changes/ ("looks like yours")
                     }
 
             # Visual Rendering
@@ -1947,6 +2011,9 @@ while True:
                     try:
                         cur_room = home_map.current_room(current_time)
                         if cur_room and "id" in cur_room:
+                            change_watch.on_room(name.lower(), obs.get("category"),
+                                                 home_map.objects.get(name.lower()), cur_room,
+                                                 current_time, obs.get("zone"))
                             home_map.objects.set(name.lower(), cur_room["id"], session_id=SESSION_ID, now=current_time)
                     except Exception:
                         pass
@@ -2073,5 +2140,5 @@ if ocr is not None:
 if qa is not None:
     qa.close()
 
-camera.release()
+camera_guard.release()
 cv2.destroyAllWindows()

@@ -41,7 +41,11 @@ INTENT_PATTERNS = [
     ("SLOWER",   ["speak slower", "talk slower", "slow down"]),
     ("FASTER",   ["speak faster", "talk faster", "speed up"]),
     ("CHANGES",  ["what changed", "what has changed", "what's changed", "anything changed",
-                  "what is different", "what's different", "anything different", "what happened"]),
+                  "what is different", "what's different", "anything different", "what happened",
+                  # change awareness (changes/): "has anything moved since this morning?"
+                  "anything moved", "anything been moved", "anything move", "what moved",
+                  "what got moved", "what was moved", "what has moved", "what's moved",
+                  "what has been moved", "moved anything", "move anything"]),
     ("WHO",      ["who was here", "who came", "who is here", "who's here", "who did you see",
                   "anyone here", "anybody here"]),
     ("WHEN",     ["when did", "when was", "what time"]),
@@ -243,7 +247,7 @@ EVENT_WORDS = {
 }
 
 
-def summarise_changes(events, max_items=4):
+def summarise_changes(events, max_items=4, since=None):
     """'Two things changed: the white cup was moved ..., my bottle disappeared.'
 
     events: list of dicts with name, type, (optional) zone. Only the LAST event
@@ -254,6 +258,8 @@ def summarise_changes(events, max_items=4):
         if ev["type"] in EVENT_WORDS:
             latest[ev["name"]] = ev
     if not latest:
+        if since:
+            return f"Nothing has changed that I noticed {since}."
         return "Nothing has changed that I noticed."
     items = sorted(latest.values(), key=lambda e: e["ts"], reverse=True)
     parts = []
@@ -267,6 +273,8 @@ def summarise_changes(events, max_items=4):
         parts.append(f"{ev['name']} {words}{where}")
     count = len(items)
     head = "One thing changed" if count == 1 else f"{count} things changed"
+    if since:
+        head = f"{since[0].upper() + since[1:]}, " + head[0].lower() + head[1:]
     extra = f", and {count - max_items} more" if count > max_items else ""
     return f"{head}: " + "; ".join(parts) + extra + "."
 

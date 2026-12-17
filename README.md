@@ -12,6 +12,7 @@ at most **two Python threads**: the main loop, plus a short-lived voice listener
 ```bash
 brew install portaudio            # macOS, needed by PyAudio
 pip install -r requirements.txt
+python tools/doctor.py            # is this Mac ready? camera, mic, voices, models, database (read-only)
 python sense_master.py            # webcam 0
 python sense_master.py --source clip.mp4   # replay a recorded video (repeatable tests)
 python portal/server.py           # guardian dashboard, http://localhost:8000 (sign-in required)
@@ -107,6 +108,7 @@ SENSE also speaks **on its own**:
 | `people.py` | **Person naming gate.** Detection (YOLO) and tracking (ByteTrack) never say who someone is; a name is spoken only after a verified identity check agrees 3 of the last 5 times |
 | `guardian/` | **Guardian-assisted identification.** One private record and photo per clear unfamiliar face (never from clothing), guardian naming into `face_profiles`, live reload of faces, status heartbeat. Main thread only |
 | `sos/` | **Real SOS alerts.** Alert records, de-duplication, Telegram and Twilio SMS, sent from a separate short-lived process |
+| `changes/` | **Change awareness.** "Careful, the chair has been moved since this morning: it was next to the bed, now it is to the left of the table." Notices moves that happened while SENSE was not watching (other furniture, away from its landmark, another room), with strict rules against false alarms; "What changed since this morning?". See `docs/CHANGE_AWARENESS.md`. Two-minute demo script: `docs/DEMO.md` |
 | `portal/` | **Guardian dashboard.** Sign-in (scrypt, sessions, CSRF), secured API, offline front end: overview, live environment, people & identity, environmental memory, SOS, settings. See `docs/GUARDIAN_DASHBOARD.md` |
 | `memory_db.py` | SQLite tables: `environmental_memory` (latest state), `events` (history), `entities`, people and personal-item profiles, `settings` |
 | `tests/` | Unit tests: `python -m unittest discover -s tests -v` |
@@ -129,6 +131,12 @@ short-lived `python -m sos.dispatch` *process*, and the guardian dashboard is it
 internally (PyTorch, OpenCV, PortAudio) are not managed by the app.
 
 ## Known limitations
+
+- **If the camera drops out** (another app takes it, a USB camera is bumped), SENSE no longer
+  quits. It says "I lost the camera picture, so I can't warn you about obstacles right now ...
+  Voice commands still work", reconnects every 2 seconds, and says "The camera is back."
+  "Help" still sends an SOS meanwhile. After 2 minutes without a picture it says so and stops
+  (`camera_guard.py`).
 
 - **Distances are coarse on purpose.** One camera cannot measure depth; SENSE infers it from an
   assumed size (eye spacing, body height, typical object size), so it speaks a range such as
