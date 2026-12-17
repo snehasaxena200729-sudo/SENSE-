@@ -46,3 +46,8 @@ h3 { font-size: 18px; margin: 0 0 6px; }
 .split h3 { margin-top: 8px; }
 .split p { color: #c9d0dc; }
 @media (max-width: 700px) { .split { grid-template-columns: 1fr; } .highlight { padding: 28px 18px 8px; } }
+.card.feature { grid-column: 1 / -1; background: linear-gradient(135deg, #0f2a38 0%, var(--panel) 100%); border-color: #1d5a68; padding: 24px; }
+.card.feature h3 { font-size: 22px; }
+.card.feature p:not(.kicker) { color: var(--text); font-size: 17px; }
+.card.feature a { color: var(--accent); }
+.card.feature .kicker { color: var(--accent); font-size: 13px; margin-bottom: 4px; }
