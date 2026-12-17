@@ -799,6 +799,19 @@ def answer_voice_query(user_text):
     intent = answers.classify_intent(user_text)   # Roadmap E6 (rule-based, offline)
     print(f"🧭 Intent: {intent}")
 
+    # "My phone from the back" / "the back of my phone": one more look of a taught item
+    # (field test 17 Dec: it was answered as "where is my phone")
+    extra = answers.parse_extra_view(user_text)
+    if extra:
+        if personal_items.enabled and extra in personal_items.matcher.items:
+            print(f"🧭 Read as another side of: {extra}")
+            learn_custom_object(f"other side of {extra}")
+        else:
+            words = extra[3:] if extra.startswith("my ") else extra
+            speak(f"I don't know your {words} yet. Hold it in front of the camera and say: this is {extra}. "
+                  f"Then turn it around and say: my {words} from the back.")
+        return
+
     # Safety net: only ONE word heard (just a name) while a person is in front of
     # the camera is most likely a clipped "this is Sneha" (spoken before the beep).
     # Don't guess either way: tell the user exactly what was heard and how to retry.
