@@ -348,6 +348,11 @@ except Exception as e:
     home_map = None
     print(f"🏠 Home map off ({e})")
 
+# Routine reminders (reminders/ package): "remind me to take my medicine at 9 pm".
+# Stored in sense_memory.db, spoken by the main loop; SENSE runs as before without it.
+import reminders as reminders_pkg
+routine = reminders_pkg.create()
+
 # Change awareness (changes/ package): "Careful, the chair has been moved since
 # this morning." Compares where things are now with where they were before you
 # looked away or restarted SENSE. SENSE runs exactly as before if it can't start.
@@ -726,6 +731,13 @@ def answer_voice_query(user_text):
     if ml.status == multilingual_commands.MODE:
         set_voice_language(ml.mode)
         return
+    # "remind me ..." / "roz 8 baje dawai ki yaad dilana": read as said, before the
+    # Hindi/Hinglish rewrite. Never before an SOS.
+    if not answers.is_sos_command(user_text) and not answers.is_sos_command(ml.text or ""):
+        rem_reply = routine.handle(user_text, current_time, requests_only=True)
+        if rem_reply:
+            speak(rem_reply)
+            return
     if ml.status == multilingual_commands.AMBIGUOUS and home_map is not None:
         # Home directions are waiting for "where are you?" / "next": they read Hindi place
         # words themselves ("बालकनी के पास"). None when no directions are running.
@@ -761,6 +773,10 @@ def answer_voice_query(user_text):
         if home_map is not None else None
     if guide_reply:
         speak(guide_reply)
+        return
+    rem_reply = routine.handle(user_text, current_time)   # "done", "snooze", "what are my reminders"
+    if rem_reply:
+        speak(rem_reply)
         return
     ocr_reply = ocr.handle_command(user_text, current_time) if ocr is not None else None
     if ocr_reply:  # "read this" / "keep reading" / "stop reading"; anything else goes on below
@@ -1576,6 +1592,9 @@ elif unverifiable_people():
     n = len(unverifiable_people())
     startup += (f" {n} {'person was' if n == 1 else 'people were'} taught with the old clothing method. "
                 f"Please introduce them again by face.")
+missed_reminder = routine.startup()
+if missed_reminder:
+    startup += " " + missed_reminder
 speak(startup)
 
 # =====================================================================
@@ -1594,6 +1613,12 @@ while True:
     if cam_state == "end":
         break
     if cam_state == "waiting":
+        # Reminders (medicine!) still ring while the camera is lost; there is no
+        # obstacle warning to wait for, only speech and listening.
+        reminder_now = routine.tick(time.time(), can_speak=not is_speaking() and not is_listening
+                                    and notifier.safety_clear())
+        if reminder_now:
+            speak(reminder_now)
         key = cv2.waitKey(30) & 0xFF
         if key == ord('q'):
             subprocess.run(["killall", "say"], stderr=subprocess.DEVNULL)
@@ -2038,6 +2063,12 @@ while True:
     # Roadmap E3: speak at most one (merged) announcement, only if it matters.
     # While guiding, only safety alerts (P1) are spoken; other news waits.
     spoken_now = notifier.tick(camera_moving=is_camera_moving, hold=is_listening or guide.active)
+    # Reminders wait for silence and never talk over a safety warning, but are never dropped
+    reminder_now = routine.tick(current_time, can_speak=spoken_now is None and not is_speaking()
+                                and not is_listening and notifier.safety_clear())
+    if reminder_now:
+        speak(reminder_now)
+        spoken_now = reminder_now
     if guide.active:
         # Guidance never talks over anything and always yields to hazards:
         # it speaks only when SENSE is silent and no safety alert is pending

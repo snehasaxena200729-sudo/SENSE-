@@ -83,3 +83,15 @@ class TestCameraGuard(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RemindersRingWhileCameraIsLost(unittest.TestCase):
+    """sense_master.py: the camera-lost path ticks reminders before it `continue`s."""
+
+    def test_waiting_path_ticks_reminders(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        src = open(os.path.join(root, "sense_master.py"), encoding="utf-8").read()
+        waiting = src.split('if cam_state == "waiting":', 1)[1].split("continue", 1)[0]
+        self.assertIn("routine.tick(", waiting)
+        self.assertIn("notifier.safety_clear()", waiting)
+        self.assertIn("speak(reminder_now)", waiting)

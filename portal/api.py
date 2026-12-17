@@ -48,6 +48,8 @@ def migrate(conn):
     """Every table the dashboard reads or writes (all additive, all IF NOT EXISTS)."""
     gstore.migrate(conn)
     sos_store.migrate(conn)
+    from reminders.manager import migrate as reminders_migrate
+    reminders_migrate(conn)
     conn.execute("""CREATE TABLE IF NOT EXISTS pending_reviews (
         id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, category TEXT, snapshot_path TEXT,
         timestamp REAL, room TEXT, status TEXT DEFAULT 'PENDING')""")
@@ -488,6 +490,64 @@ def review_dismiss(ctx):
     ctx.conn.execute("UPDATE pending_reviews SET status = 'DISMISSED' WHERE id = ?", (rid,))
     ctx.conn.commit()
     return {"status": "ok"}
+
+
+# ------------------------------------------------------------------ routine reminders
+_TIME = __import__("re").compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+REMINDER_WHEN = ("today", "tomorrow", "daily")
+
+
+def _reminders(ctx):
+    from reminders.manager import Reminders
+    return Reminders(ctx.conn, clock=lambda: ctx.now)
+
+
+def _reminder_row(r, now):
+    from reminders import parse as RP
+    when = (f"every day at {RP.clock_words(r['due'])}" if r["repeat"] == "daily"
+            else RP.say_time(r["due"], now))
+    return {"id": r["id"], "task": r["task"], "due": r["due"], "repeat": r["repeat"], "when": when,
+            "state": r.get("state", "active"), "source": r.get("source")}
+
+
+def reminders_list(ctx):
+    rem = _reminders(ctx)
+    src = dict(ctx.conn.execute("SELECT id, source FROM reminders").fetchall())
+    active = [dict(r, source=src.get(r["id"])) for r in rem.active()]
+    return {"active": [_reminder_row(r, ctx.now) for r in active],
+            "recent": [_reminder_row(r, ctx.now) for r in rem.recent(20)]}
+
+
+def reminders_add(ctx):
+    """{task, time "HH:MM" (24 h, the SENSE computer's clock), when: today|tomorrow|daily}"""
+    task = " ".join(str(ctx.body.get("task") or "").split())
+    task = "".join(ch for ch in task if ch.isprintable())
+    if not task or len(task) > 120:
+        _bad("Write what to remind about (at most 120 characters).")
+    m = _TIME.match(str(ctx.body.get("time") or "").strip())
+    if not m:
+        _bad("Choose a time.")
+    when = str(ctx.body.get("when") or "today").lower()
+    if when not in REMINDER_WHEN:
+        _bad("Choose today, tomorrow or every day.")
+    lt = time.localtime(ctx.now)
+    day = lt.tm_mday + (1 if when == "tomorrow" else 0)
+    due = time.mktime((lt.tm_year, lt.tm_mon, day, int(m.group(1)), int(m.group(2)), 0, 0, 0, -1))
+    if when == "daily":
+        while due <= ctx.now + 30:
+            due += 86400
+    elif due <= ctx.now + 30:
+        _bad("That time has already passed today. Choose tomorrow.")
+    rid = _reminders(ctx).add(task, due, "daily" if when == "daily" else "none", ctx.now, source="guardian")
+    out = reminders_list(ctx)
+    out["added"] = rid
+    return out
+
+
+def reminders_cancel(ctx, rid):
+    if not _reminders(ctx).cancel(rid):
+        _bad("No such reminder.", 404)
+    return reminders_list(ctx)
 
 
 def legacy_snapshot_path(name):

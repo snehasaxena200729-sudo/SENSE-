@@ -130,6 +130,15 @@ off. That data comes from a small heartbeat SENSE writes every 2 seconds. The ca
 only if a guardian switches **Live camera preview** on. SENSE then keeps one small frame (480 px wide)
 in `private_data/live/`, replaced about once a second. Switching it off deletes it.
 
+## 4b. Reminders
+
+The **Reminders** page:
+- lists the user's upcoming reminders, and the recent ones (done, cancelled or missed);
+- lets you add one for them ("take your medicine", 21:00, every day) or cancel one.
+
+SENSE says a new reminder aloud once, then again at that time. Times use the
+SENSE computer's clock. See `docs/REMINDERS.md`.
+
 ## 5. What is stored where
 
 | Data | Where | Deleted when |
