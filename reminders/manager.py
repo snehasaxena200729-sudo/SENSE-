@@ -27,10 +27,14 @@ SNOOZE_S = 600.0
 ACK = re.compile(r"^(?:ok|okay|हो गया|हो गई|ठीक है|हाँ|हां|ले ली|कर लिया|ok done|okay done|done|i'?m done|i am done|got it|thanks|thank you|"
                  r"thank you sense|yes|i did it|i have done it|did it|taken|i took it|i've taken it|"
                  r"i have taken it|ho gaya|ho gayi|theek hai|thik hai|haan|accha|achha|le li|kar liya|"
-                 r"stop reminder|stop the reminder|stop reminding me)$")
-SNOOZE = re.compile(r"^(?:snooze|later|not now|remind me later|remind me again(?: later)?|baad mein|baad me|"
+                 r"stop reminder|stop the reminder|stop reminding me|dismiss|dismiss it|dismiss reminder|"
+                 r"dismiss the reminder|dismiss this reminder|turn off reminder|turn off the reminder|"
+                 r"reminder done|mark (?:it |the reminder )?(?:as )?done|band karo|hata do)$")
+SNOOZE = re.compile(r"^(?:snooze|snooze it|snooze reminder|snooze the reminder|snooze this reminder|later|not now|"
+                    r"remind me later|remind me again(?: later)?|baad mein|baad me|"
                     r"बाद में|baad mein yaad dilana)$")
-SNOOZE_IN = re.compile(r"^(?:snooze|remind me again|remind me)\s+(?:in|after)\s+(.+)$")
+SNOOZE_IN = re.compile(r"^(?:snooze|snooze it|snooze (?:the |this )?reminder|remind me again|remind me)"
+                       r"\s+(?:in|after|for)\s+(.+)$")
 LIST = re.compile(r"\b(?:(?:what|which|where|when) (?:are|is) (?:my|the) reminders?|what time is my reminder|my reminder|list (?:my |all )?reminders|my reminders|"
                   r"(?:do i have )?any reminders|show (?:my )?reminders|reminders|what reminders(?: do i have)?|"
                   r"mere reminders?)\b")
@@ -345,7 +349,8 @@ class Reminders:
                 continue
             self._set(r["id"], rings=r["rings"] + 1, last_ring=now)
             self.last_rung = (r["id"], now)
-            again = " Say done when you have." if r["rings"] == 0 else ""
+            again = (" Say done to dismiss it, or snooze for 10 minutes." if r["rings"] == 0
+                     else " Say done, or snooze.")
             print(f"⏰ Reminder {r['id']} (ring {r['rings'] + 1}): {r['task']}")
             return f"Reminder: {r['task']}.{again}"
         self._next_due = None

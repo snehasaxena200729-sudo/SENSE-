@@ -3,7 +3,7 @@
     "Remind me to take my medicine at 9 PM."
     → "Okay. I'll remind you to take your medicine at 9 PM."
     ... at 9 PM ...
-    → "Reminder: take your medicine. Say done when you have."
+    → "Reminder: take your medicine. Say done to dismiss it, or snooze for 10 minutes."
     "Done."  → "Okay."
 
 ## What you can say
