@@ -249,6 +249,25 @@ REASONS = {
 # ----------------------------------------------------------------------
 # Small translators (each returns None when it does not know a part)
 # ----------------------------------------------------------------------
+# Colour words SENSE uses in names (sense_master colour reader, interactive/text.py).
+# (Hindi (m, f, oblique/plural m), Hinglish (m, f, oblique/plural m))
+COLOURS = {
+    "red": (("लाल",) * 3, ("laal",) * 3),
+    "white": (("सफ़ेद",) * 3, ("safed",) * 3),
+    "black": (("काला", "काली", "काले"), ("kaala", "kaali", "kaale")),
+    "gray": (("स्लेटी",) * 3, ("sleti",) * 3),
+    "grey": (("स्लेटी",) * 3, ("sleti",) * 3),
+    "blue": (("नीला", "नीली", "नीले"), ("neela", "neeli", "neele")),
+    "green": (("हरा", "हरी", "हरे"), ("hara", "hari", "hare")),
+    "yellow": (("पीला", "पीली", "पीले"), ("peela", "peeli", "peele")),
+    "orange": (("नारंगी",) * 3, ("narangi",) * 3),
+    "purple": (("बैंगनी",) * 3, ("baingani",) * 3),
+    "cyan": (("आसमानी",) * 3, ("aasmaani",) * 3),
+    "brown": (("भूरा", "भूरी", "भूरे"), ("bhoora", "bhoori", "bhoore")),
+    "pink": (("गुलाबी",) * 3, ("gulaabi",) * 3),
+}
+
+
 def _ix(lang):
     return 0 if lang == HINDI else 1
 
@@ -268,12 +287,23 @@ def _noun(phrase, lang, oblique=False):
                 break
     if phrase and phrase.strip().lower().startswith(("a ", "an ")) and p == "person":
         return ("एक व्यक्ति", "ek vyakti")[_ix(lang)], "m"
+    # identity.py names things by colour, and numbers a second one:
+    # "the white bottle", "the chair 2". The number is never spoken.
+    p = re.sub(r"\s+\d+$", "", p)
+    colour = None
+    first, _, rest = p.partition(" ")
+    if rest and first in COLOURS and rest in NOUNS:
+        colour, p = COLOURS[first], rest
     entry = NOUNS.get(p)
     if entry is None:
         return None, None
     word, gender = entry[_ix(lang)], entry[2]
     if oblique:
         word = (OBLIQUE_HI if lang == HINDI else OBLIQUE_HINGLISH).get(word, word)
+    if colour:
+        forms = colour[0] if lang == HINDI else colour[1]
+        adj = forms[1] if gender in ("f", "fp") else forms[2] if (oblique or gender == "mp") else forms[0]
+        word = f"{adj} {word}"
     if poss:
         if lang == HINDI:
             own = {"m": "आपके" if oblique else "आपका", "f": "आपकी", "mp": "आपके", "fp": "आपकी"}[gender]
@@ -601,6 +631,207 @@ def _remind_missed(m, lang):    # "You missed a reminder at 9 PM: take your medi
             else f"{_clock_hi(cm, lang)} ka ek reminder chhoot gaya: {m['task']}")
 
 
+# ---- change awareness (changes/watch.py) --------------------------------
+# "Careful, the chair has been moved since this morning: it was next to the
+#  bed, now it is to the left of the table."
+_WEEKDAYS = {"monday": ("सोमवार", "somvaar"), "tuesday": ("मंगलवार", "mangalvaar"),
+             "wednesday": ("बुधवार", "budhvaar"), "thursday": ("गुरुवार", "guruvaar"),
+             "friday": ("शुक्रवार", "shukravaar"), "saturday": ("शनिवार", "shanivaar"),
+             "sunday": ("रविवार", "ravivaar")}
+_SINCE = {"since this morning": ("आज सुबह से", "aaj subah se"),
+          "since this afternoon": ("आज दोपहर से", "aaj dopahar se"),
+          "since this evening": ("आज शाम से", "aaj shaam se"),
+          "since earlier tonight": ("आज रात से", "aaj raat se"),
+          "since last night": ("कल रात से", "kal raat se"),
+          "since yesterday": ("कल से", "kal se"),
+          "since yesterday morning": ("कल सुबह से", "kal subah se"),
+          "since yesterday afternoon": ("कल दोपहर से", "kal dopahar se"),
+          "since yesterday evening": ("कल शाम से", "kal shaam se")}
+
+
+def _since(text, lang):
+    t = (text or "").strip().lower()
+    if t in _SINCE:
+        return _SINCE[t][_ix(lang)]
+    if t.startswith("since ") and t[6:] in _WEEKDAYS:
+        day = _WEEKDAYS[t[6:]][_ix(lang)]
+        return f"{day} से" if lang == HINDI else f"{day} se"
+    m = re.match(r"^in the last (\d+) (minute|minutes|days)$", t)
+    if m:
+        n, unit = m.groups()
+        if unit == "days":
+            return f"पिछले {n} दिनों में" if lang == HINDI else f"pichhle {n} dinon mein"
+        return f"पिछले {n} मिनट में" if lang == HINDI else f"pichhle {n} minute mein"
+    return None
+
+
+def _spot(text, lang):
+    """'on the table, to the left of the laptop' / 'here in the kitchen' / 'on your left'."""
+    out = []
+    for part in (text or "").strip().lower().split(", "):
+        rm = re.match(r"^(here )?in (.+)$", part)
+        if part.startswith("on the "):
+            noun, _ = _noun(part[3:], lang, oblique=True)
+            words = None if noun is None else (f"{noun} पर" if lang == HINDI else f"{noun} par")
+        elif rm and not part.startswith("in front"):
+            room = ("आपके कमरे", "aapke kamre")[_ix(lang)] if rm.group(2) == "your room" \
+                else _room(rm.group(2), lang)
+            here = ("यहाँ " if lang == HINDI else "yahan ") if rm.group(1) else ""
+            words = None if room is None else (f"{here}{room} में" if lang == HINDI else f"{here}{room} mein")
+        else:
+            words = _relation(part, lang) or _dir(part, lang)
+        if words is None:
+            return None
+        out.append(words)
+    return ", ".join(out) or None
+
+
+def _moved(m, lang):
+    noun, g = _noun(m["obj"], lang)
+    when = _since(m["when"], lang)
+    if None in (noun, when):
+        return None
+    if lang == HINDI:
+        verb = {"m": "हटाया गया है", "f": "हटाई गई है", "mp": "हटाए गए हैं", "fp": "हटाई गई हैं"}[g]
+        out = f"{when} {noun} अपनी जगह से {verb}"
+        was = {"m": "था", "f": "थी", "mp": "थे", "fp": "थीं"}[g]
+    else:
+        verb = {"m": "hataya gaya hai", "f": "hatayi gayi hai", "mp": "hataye gaye hain",
+                "fp": "hatayi gayi hain"}[g]
+        out = f"{when} {noun} apni jagah se {verb}"
+        was = {"m": "tha", "f": "thi", "mp": "the", "fp": "thin"}[g]
+    if m["old"]:
+        old, new = _spot(m["old"], lang), _spot(m["new"], lang)
+        if None in (old, new):
+            return None
+        out += (f": पहले वह {old} {was}, अब {new} {_is(g, lang)}" if lang == HINDI
+                else f": pehle woh {old} {was}, ab {new} {_is(g, lang)}")
+    elif m["gone"]:
+        gone = _spot(m["gone"], lang)
+        if gone is None:
+            return None
+        out += (f": अब वह {gone} नहीं {_is(g, lang)}" if lang == HINDI
+                else f": ab woh {gone} nahin {_is(g, lang)}")
+    if m["careful"]:
+        out = ("सावधान, " if lang == HINDI else "Saavdhaan, ") + out
+    return out if lang == HINDI else out[0].upper() + out[1:]
+
+
+# ---- "looks like yours" (changes/watch.py, a taught item after a restart) --
+_EARLIER = {"this morning": ("आज सुबह", "aaj subah"), "this afternoon": ("आज दोपहर", "aaj dopahar"),
+            "this evening": ("आज शाम", "aaj shaam"), "earlier tonight": ("आज रात", "aaj raat"),
+            "last night": ("कल रात", "kal raat"), "yesterday morning": ("कल सुबह", "kal subah"),
+            "yesterday afternoon": ("कल दोपहर", "kal dopahar"), "yesterday evening": ("कल शाम", "kal shaam")}
+
+
+def _earlier(text, lang):
+    t = (text or "").strip().lower()
+    if t in _EARLIER:
+        return _EARLIER[t][_ix(lang)]
+    if t in _WEEKDAYS:
+        day = _WEEKDAYS[t][_ix(lang)]
+        return f"{day} को" if lang == HINDI else f"{day} ko"
+    return _time_ago(t, lang)
+
+
+def _was_earlier(m, lang):      # "This morning, your phone was next to the green plant"
+    noun, g = _noun(m["obj"], lang)
+    when, place = _earlier(m["when"], lang), _spot(m["place"], lang)
+    if None in (noun, when, place):
+        return None
+    if lang == HINDI:
+        was = {"m": "था", "f": "थी", "mp": "थे", "fp": "थीं"}[g]
+    else:
+        was = {"m": "tha", "f": "thi", "mp": "the", "fp": "thin"}[g]
+    out = f"{when} {noun} {place} {was}"
+    return out if lang == HINDI else out[0].upper() + out[1:]
+
+
+def _looks_like_yours(m, lang):  # "A phone that looks like yours is now on the table, on your right"
+    noun, g = _noun(m["kind"], lang)
+    place = _spot(m["place"], lang)
+    if None in (noun, place):
+        return None
+    fem = g in ("f", "fp")
+    if lang == HINDI:
+        return f"{'आपकी' if fem else 'आपके'} {noun} {'जैसी' if fem else 'जैसा'} एक {noun} अब {place} है"
+    return f"{'Aapki' if fem else 'Aapke'} {noun} {'jaisi' if fem else 'jaisa'} ek {noun} ab {place} hai"
+
+
+def _if_yours(m, lang):         # "If it is yours, say: this is my phone" (the command stays English)
+    noun, g = _noun(m["kind"], lang)
+    if noun is None:
+        return None
+    own = ("आपकी" if g in ("f", "fp") else "आपका") if lang == HINDI else ("aapki" if g in ("f", "fp") else "aapka")
+    return (f"अगर यह {own} {noun} है, तो बोलिए: this is my {m['kind']}" if lang == HINDI
+            else f"Agar yeh {own} {noun} hai, to boliye: this is my {m['kind']}")
+
+
+# ---- "what changed?" answers (answers.summarise_changes) -----------------
+_PERIOD = {"today": ("आज", "aaj"), "this week": ("इस हफ़्ते", "is hafte"),
+           "in the last day": ("पिछले एक दिन में", "pichhle ek din mein"),
+           "in the last hour": ("पिछले एक घंटे में", "pichhle ek ghante mein")}
+
+
+def _period(text, lang):
+    t = (text or "").strip().lower()
+    return _PERIOD[t][_ix(lang)] if t in _PERIOD else _since(t, lang)
+
+
+def _change_item(text, lang):
+    """'the chair was moved, now next to the table' / 'your bottle disappeared' / ..."""
+    hi = lang == HINDI
+    m = re.match(r"^(?P<obj>.+?) (?P<what>was moved|disappeared|came back|appeared)(?:,? (?:now )?(?P<place>.+))?$", text)
+    if not m:
+        return None
+    noun, g = _noun(m["obj"], lang)
+    if noun is None:
+        return None
+    fem = g in ("f", "fp")
+    verbs = {"was moved": ("हटाई गई" if fem else "हटाया गया", "hatayi gayi" if fem else "hataya gaya"),
+             "disappeared": ("गायब हो गई" if fem else "गायब हो गया", "gayab ho gayi" if fem else "gayab ho gaya"),
+             "came back": ("वापस आ गई" if fem else "वापस आ गया", "wapas aa gayi" if fem else "wapas aa gaya"),
+             "appeared": ("दिखी" if fem else "दिखा", "dikhi" if fem else "dikha")}
+    verb = verbs[m["what"]][_ix(lang)]
+    if not m["place"]:
+        return f"{noun} {verb}"
+    place = _spot(m["place"], lang)
+    if place is None:
+        return None
+    if m["what"] == "was moved":
+        return f"{noun} {verb}, अब {place}" if hi else f"{noun} {verb}, ab {place}"
+    return f"{place} {noun} {verb}"
+
+
+def _changes(m, lang):
+    hi = lang == HINDI
+    lead = ""
+    if m["since"]:
+        lead = _period(m["since"], lang)
+        if lead is None:
+            return None
+        lead += " "
+    n = 1 if m["head"] == "one" else int(m["head"])
+    if n == 1:
+        head = "एक बदलाव हुआ" if hi else "ek badlaav hua"
+    else:
+        head = f"{n} बदलाव हुए" if hi else f"{n} badlaav hue"
+    items = [_change_item(p.strip(), lang) for p in m["items"].split("; ")]
+    if None in items:
+        return None
+    out = lead + head + ": " + "; ".join(items)
+    if m["more"]:
+        out += f", और {m['more']} बदलाव" if hi else f", aur {m['more']} badlaav"
+    return out[0].upper() + out[1:]
+
+
+def _nothing_since(m, lang):
+    when = _period(m["since"], lang)
+    if when is None:
+        return None
+    return f"{when} मैंने कोई बदलाव नहीं देखा" if lang == HINDI else f"{when[0].upper() + when[1:]} maine koi badlaav nahin dekha"
+
+
 PATTERNS = [
     (re.compile(r"^okay, i cancelled the reminder to (?P<task>.+)$"), _remind_cancelled),
     (re.compile(r"^your guardian added a reminder: (?P<task>.+), (?:every day at (?P<daily>.+)|(?P<when>(?:in \d+ minutes?|"
@@ -611,6 +842,14 @@ PATTERNS = [
     (re.compile(r"^every day at " + _CLOCK + r", i'll remind you to (?P<task>.+)$"), _remind_daily),
     (re.compile(r"^reminder: (?P<task>.+)$"), _remind_now),
     (re.compile(r"^okay, i'll remind you (?P<when>.+)$"), _remind_snooze),
+    (re.compile(r"^(?:(?P<since>[a-z ]+?), )?(?P<head>one|\d+) things? changed: (?P<items>.+?)"
+                r"(?:, and (?P<more>\d+) more)?$"), _changes),
+    (re.compile(r"^nothing has changed that i noticed (?P<since>.+)$"), _nothing_since),
+    (re.compile(r"^(?P<when>[a-z0-9 ]+?), (?P<obj>(?:your|my) .+?) was (?P<place>.+)$"), _was_earlier),
+    (re.compile(r"^a (?P<kind>[a-z ]+?) that looks like yours is now (?P<place>.+)$"), _looks_like_yours),
+    (re.compile(r"^if it is yours, say: this is my (?P<kind>[a-z ]+)$"), _if_yours),
+    (re.compile(r"^(?P<careful>careful, )?(?P<obj>.+?) (?:has been|was) moved (?P<when>since [a-z ]+|in the last \d+ \w+)"
+                r"(?:: (?:it was (?P<old>.+?), now it is (?P<new>.+)|it is no longer (?P<gone>.+)))?$"), _moved),
     (re.compile(rf"^careful, (?P<obj>.+?) (?P<dir>{_DIR_RE}), (?P<dist>.+)$"), _careful),
     (re.compile(r"^careful, (?P<obj>.+?) right in front of you$"), _careful_front),
     (re.compile(r"^door detected very close (?P<dir>.+?), less than about (?P<n>\d+) feet away$"), _door_very_close),

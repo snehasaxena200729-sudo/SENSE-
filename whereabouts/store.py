@@ -29,6 +29,7 @@ COLUMNS = [
     ("session_id", "TEXT"),
     ("seen_at", "REAL"),             # last time this anchor was confirmed
     ("first_seen_at", "REAL"),       # when this anchor (this placement) was first confirmed
+    ("room_id", "INTEGER"),          # home-map room it was in (mapping/), or NULL
 ]
 NAMES = [c for c, _ in COLUMNS]
 

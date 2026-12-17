@@ -7,6 +7,10 @@ const EVENT_WORDS = { APPEARED: 'appeared', MOVED: 'moved', GONE: 'is gone', OUT
 export function eventLine(e) {
   const what = title(e.name || 'Something');
   const verb = EVENT_WORDS[e.event] || String(e.event || '').toLowerCase().replace(/_/g, ' ');
+  // change awareness: "Red Chair moved: was next to the white bed, now to the left of the table"
+  if (e.event === 'MOVED' && e.detail && e.detail.startsWith('from ')) {
+    return `${what} moved: was ${e.detail.slice(5)}${e.zone ? `, now ${e.zone}` : ''}`;
+  }
   return `${what} ${verb}${e.zone ? ` (${e.zone})` : ''}`;
 }
 
