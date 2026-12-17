@@ -107,6 +107,7 @@ SENSE also speaks **on its own**:
 | `people.py` | **Person naming gate.** Detection (YOLO) and tracking (ByteTrack) never say who someone is; a name is spoken only after a verified identity check agrees 3 of the last 5 times |
 | `guardian/` | **Guardian-assisted identification.** One private record and photo per clear unfamiliar face (never from clothing), guardian naming into `face_profiles`, live reload of faces, status heartbeat. Main thread only |
 | `sos/` | **Real SOS alerts.** Alert records, de-duplication, Telegram and Twilio SMS, sent from a separate short-lived process |
+| `changes/` | **Change awareness.** "Careful, the chair has been moved since this morning: it was next to the bed, now it is to the left of the table." Notices moves that happened while SENSE was not watching (other furniture, away from its landmark, another room), with strict rules against false alarms; "What changed since this morning?". See `docs/CHANGE_AWARENESS.md`. Two-minute demo script: `docs/DEMO.md` |
 | `portal/` | **Guardian dashboard.** Sign-in (scrypt, sessions, CSRF), secured API, offline front end: overview, live environment, people & identity, environmental memory, SOS, settings. See `docs/GUARDIAN_DASHBOARD.md` |
 | `memory_db.py` | SQLite tables: `environmental_memory` (latest state), `events` (history), `entities`, people and personal-item profiles, `settings` |
 | `tests/` | Unit tests: `python -m unittest discover -s tests -v` |

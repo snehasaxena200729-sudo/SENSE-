@@ -53,6 +53,11 @@ class WhereaboutsTracker:
         self.store = AnchorStore(conn)
         self.voter = AnchorVoter(self.cfg)
         self._last_write = {}    # name -> (time, content)
+        # change awareness (changes/): sense_master sets these after creation
+        self.room_fn = None      # () -> current home-map room id, or None
+        self.on_place = None     # ChangeWatch.on_anchor
+        self._frame = {}         # this picture: name -> (category, box)
+        self._frame_w = 0
 
     # ------------------------------------------------------------------
     # Seeing
@@ -68,10 +73,13 @@ class WhereaboutsTracker:
                 for name, o in observations.items() if o.get("box") and o.get("category")]
         furniture = [(cat, box) for _, cat, box, _ in objs if cat in self.cfg.surfaces]
         others = [(name, cat, box) for name, cat, box, _ in objs]
+        self._frame = {name.lower(): (cat, box) for name, cat, box, _ in objs}
+        self._frame_w = frame_w
         for name, cat, box, obs in objs:
             if cat not in self.cfg.item_categories:
                 continue
-            surface = surface_under(box, furniture, frame_h, self.cfg)
+            surface = None if cat in self.cfg.no_surface_categories else \
+                surface_under(box, furniture, frame_h, self.cfg)
             lm = nearest_landmark(name, box, others, frame_w, self.cfg)
             landmark = (lm[0].lower(), lm[1], lm[2]) if lm else None
             if self.voter.add(name.lower(), now, surface, landmark, obs.get("world_angle")):
@@ -85,6 +93,10 @@ class WhereaboutsTracker:
             return                       # nothing reliable yet: keep what is stored
         stored = self.store.get(name) or {}
         same_place = self._same_place(stored, obs)
+        decided = {"surface": None if surface is UNDECIDED else surface,
+                   "landmark": None if landmark in (UNDECIDED, None) else landmark[0],
+                   "landmark_category": None if landmark in (UNDECIDED, None) else landmark[1],
+                   "relation": None if landmark in (UNDECIDED, None) else landmark[2]}
         if surface is UNDECIDED:         # keep the stored surface only if the item has not moved
             surface, s_votes = (stored.get("surface"), stored.get("surface_votes")) if same_place else (None, 0)
         if landmark is UNDECIDED:
@@ -98,6 +110,14 @@ class WhereaboutsTracker:
         if content == last_content and now - last_t < self.cfg.refresh_s:
             return
         unchanged = stored and (stored.get("surface"), self._stored_landmark(stored)) == content
+        room_id = self._room()
+        if not unchanged and self.on_place is not None:
+            decided["room_id"] = room_id
+            try:
+                self.on_place(name, category, stored or None, decided, tuple(obs["box"]), self._frame,
+                              self._frame_w, now, obs.get("zone"), tid=obs.get("tid"))
+            except Exception as e:      # change awareness must never stop the anchor being saved
+                print(f"📍 Whereabouts change hook error (ignored): {e!r}")
         self.store.save({
             "item_name": name, "item_category": category,
             "surface": surface, "surface_votes": s_votes,
@@ -108,10 +128,19 @@ class WhereaboutsTracker:
             "zone": obs.get("zone"), "world_angle": obs.get("world_angle"),
             "session_id": self.session_id, "seen_at": now,
             "first_seen_at": stored.get("first_seen_at") if unchanged else now,
+            "room_id": room_id if room_id is not None else (stored.get("room_id") if same_place else None),
         })
         self._last_write[name] = (now, content)
         if not unchanged:
             print(f"📍 {name}: {phrasing.relation_text(self.store.get(name)) or 'no reliable anchor'}")
+
+    def _room(self):
+        if self.room_fn is None:
+            return None
+        try:
+            return self.room_fn()
+        except Exception:
+            return None
 
     @staticmethod
     def _stored_landmark(stored):
