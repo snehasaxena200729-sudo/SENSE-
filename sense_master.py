@@ -105,6 +105,8 @@ lk_params = dict(winSize=(31, 31), maxLevel=3,
 ret, old_frame = camera.read()
 if not ret:
     raise SystemExit(f"Could not read from video source: {args.source}")
+from camera_guard import CameraGuard
+camera_guard = CameraGuard(camera, lambda: cv2.VideoCapture(video_source), live=isinstance(video_source, int))
 old_gray = cv2.cvtColor(old_frame, cv2.COLOR_BGR2GRAY)
 p0 = cv2.goodFeaturesToTrack(old_gray, mask=None, **feature_params)
 
@@ -1584,9 +1586,24 @@ while True:
     # crops and memory from the previous frame (before they are cleared below).
     process_voice_queue()
 
-    success, frame = camera.read()
-    if not success:
+    # camera_guard.py: a dropped camera no longer ends SENSE; it says so, keeps
+    # answering voice commands (SOS included) and reconnects
+    cam_state, frame, cam_note = camera_guard.read(time.time())
+    if cam_note:
+        speak(cam_note)
+    if cam_state == "end":
         break
+    if cam_state == "waiting":
+        key = cv2.waitKey(30) & 0xFF
+        if key == ord('q'):
+            subprocess.run(["killall", "say"], stderr=subprocess.DEVNULL)
+            break
+        elif key == ord(' '):
+            trigger_voice()
+        continue
+    if cam_state == "recovered":
+        p0 = None                  # a fresh picture: restart optical flow from it
+        old_gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
     current_time = time.time()
     frame_height, frame_width, _ = frame.shape
@@ -2092,5 +2109,5 @@ if ocr is not None:
 if qa is not None:
     qa.close()
 
-camera.release()
+camera_guard.release()
 cv2.destroyAllWindows()

@@ -131,6 +131,12 @@ internally (PyTorch, OpenCV, PortAudio) are not managed by the app.
 
 ## Known limitations
 
+- **If the camera drops out** (another app takes it, a USB camera is bumped), SENSE no longer
+  quits. It says "I lost the camera picture, so I can't warn you about obstacles right now ...
+  Voice commands still work", reconnects every 2 seconds, and says "The camera is back."
+  "Help" still sends an SOS meanwhile. After 2 minutes without a picture it says so and stops
+  (`camera_guard.py`).
+
 - **Distances are coarse on purpose.** One camera cannot measure depth; SENSE infers it from an
   assumed size (eye spacing, body height, typical object size), so it speaks a range such as
   "about 4 to 6 feet away", "within arm's reach", "closer than about 7 feet" (when you are cut
