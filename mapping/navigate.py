@@ -185,6 +185,7 @@ class Navigator:
 
     def _begin(self, start, heading, now):
         goal, plan = self.goal, self.plan
+        self.start = start            # where the directions start from (for tests and reports)
         if start.kind == "room":
             if goal.kind == "room" and start.name == goal.name:
                 self.reset()
@@ -360,6 +361,8 @@ class Navigator:
         # Whisper can echo its hint list ("kitchen, mandir, pillar, ...") on silence:
         # three or more place names at once is not an answer, so never guess from it.
         named = {n for n in self.plan.names() if len(n) > 3 and re.search(r"\b%s\b" % re.escape(n), t)}
+        # "kitchen" inside "kitchen door" is one name, not two
+        named = {n for n in named if not any(n != o and re.search(r"\b%s\b" % re.escape(n), o) for o in named)}
         if len({self.plan.find(n).name for n in named if self.plan.find(n) is not None}) >= 3:
             return None
         for cand in (where, t):
@@ -387,15 +390,16 @@ class Navigator:
 
     def _in_words(self, where):
         """A place named somewhere inside a longer answer: 'i am in the room on the bed'
-        -> bed (which bed?), 'sitting on my bed in my room' -> my bed. Longer names
-        win, then a place over a room (it says more exactly where you are)."""
+        -> bed (which bed?), 'sitting on my bed in my room' -> my bed.
+        A place wins over a room (it says more exactly where you are: "in the hall
+        near the temple" is the mandir), then the longer name."""
         words = where.split()
         found = []
         for n in range(min(4, len(words)), 0, -1):
             for i in range(len(words) - n + 1):
                 gram = words[i:i + n]
-                if n == 1 and gram[0] in self._FILLER:
-                    continue
+                if (gram[0] in self._FILLER and gram[0] != "my") or gram[-1] in self._FILLER:
+                    continue          # "on the cupboard" must not fuzzy-match "mom's cupboard"
                 m = self.plan.find(" ".join(gram))
                 if m is None and i > 0 and words[i - 1] == "my":
                     m = self.plan.find("my " + " ".join(gram))
@@ -404,7 +408,7 @@ class Navigator:
                     if m.kind == "ambiguous" and all(self.plan.find(o) is not None and
                                                      self.plan.find(o).kind == "room" for o in m.options):
                         rank = self._KIND_RANK["room"]     # "room": which room, less exact than "bed"
-                    found.append((-n, rank, i, m))
+                    found.append((rank, -n, i, m))
         if not found:
             return None
         found.sort(key=lambda f: f[:3])
