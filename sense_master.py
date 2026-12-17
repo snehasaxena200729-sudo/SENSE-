@@ -138,7 +138,7 @@ def refresh_people():
     hint_names = list(known_people) + [n.title() for n in LEGACY_PEOPLE if n.title() not in known_people]
     # No command words here: on silence Whisper can echo this prompt back, and an
     # echoed "forget" / "rename" was obeyed as a real command (it deleted memory).
-    whisper_prompt = ", ".join(hint_names + ["water bottle", "medicine bottle", "phone",
+    whisper_prompt = ", ".join(hint_names + ["water bottle", "medicine", "medicine bottle", "phone",
                                             "laptop"] + PLACE_HINTS) + "."
 
 
@@ -1530,7 +1530,7 @@ def listen_in_background(whisper_opts=None):
         print(f"👂 Heard: '{text}'  ⏱ recorded {t_rec - t_mic:.1f}s, Whisper {t_done - t_rec:.1f}s, "
               f"total {t_done - t0:.1f}s since space")
         if text.lower().strip(" .!?,") in WHISPER_JUNK or multilingual_commands.is_junk(text):
-            voice_queue.put(("error", "I didn't hear a question. Press space and speak after the beep."))
+            voice_queue.put(("error", nothing_heard(audio, opts, text)))
         else:
             # Do NOT answer here: hand the text to the main thread.
             voice_queue.put(("text", text))
@@ -1541,6 +1541,30 @@ def listen_in_background(whisper_opts=None):
         voice_queue.put(("error", ear_errors.sentence(stage, e)))
     finally:
         is_listening = False
+
+def nothing_heard(audio, opts, text):
+    """Print WHY a question came back empty (mic level, mode, Whisper's verdict)
+    and pick the spoken help. Field test (17 Dec): three questions in a row were
+    "Heard: ''" with nothing to tell a quiet or wrong microphone from Whisper."""
+    try:
+        samples = language_config.to_16k_float(audio.get_raw_data(), audio.sample_rate, audio.sample_width)
+        peak, db = language_config.audio_level(samples)
+    except Exception:  # noqa: BLE001
+        peak, db = None, None
+    mode = "English" if "language" not in opts else "Hindi/Hinglish"
+    info = hindi_whisper.last_info if "language" in opts else {}
+    level = f"peak {peak:.2f}, average {db:.0f} dBFS" if peak is not None else "unknown"
+    print(f"   ⚠️ Empty transcript: {mode} mode, Whisper '{opts.get('model')}', mic level {level}"
+          + (f", Whisper said: {text!r}" if text else "")
+          + (f", rejected as {info['rejected']} (no-speech {info.get('no_speech') or 0:.2f}, "
+             f"avg log-prob {info.get('avg_logprob') or 0:.2f})" if info.get("rejected") else ""))
+    if peak is not None and peak < 0.02:
+        print("   ⚠️ The microphone recorded almost silence. Check System Settings -> Sound -> Input "
+              "(the right microphone, input volume up) and Privacy & Security -> Microphone.")
+        return ("I could not hear you, the microphone sounds almost silent. "
+                "Please check the microphone, then press space and speak after the beep.")
+    return "I didn't hear a question. Press space and speak after the beep."
+
 
 ear_errors = EarErrors()   # mic vs speech-recognition failures, with guidance
 
