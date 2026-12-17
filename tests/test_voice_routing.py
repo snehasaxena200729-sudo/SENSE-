@@ -77,3 +77,19 @@ class EnglishModeListensInEnglish(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AnotherSideOfAnItem(unittest.TestCase):
+    """Field test 17 Dec: 'My phone from the back.' was answered as 'where is my phone'."""
+
+    def test_extra_view_phrasings(self):
+        for t in ("My phone from the back.", "My phone from the backside.", "my phone back side",
+                  "This is the other side of my phone", "the back of my phone", "this is my phone's back side",
+                  "my phone from the other side", "okay, my phone from the front"):
+            self.assertEqual(answers.parse_extra_view(t), "my phone", t)
+        self.assertEqual(answers.parse_extra_view("my water bottle from the side"), "my water bottle")
+
+    def test_not_an_extra_view(self):
+        for t in ("where is my phone", "my phone", "this is my phone", "what is on the back of my phone",
+                  "is my phone at the back", "find my phone"):
+            self.assertIsNone(answers.parse_extra_view(t), t)
