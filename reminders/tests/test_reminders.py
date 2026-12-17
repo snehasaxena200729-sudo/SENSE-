@@ -81,8 +81,8 @@ class ParseTests(unittest.TestCase):
                          "ठीक है। मैं आपको रात 9 बजे दवाई की याद दिलाऊँगी।")
         self.assertEqual(translate("Okay. Every day at 8 AM, I'll remind you to दवाई लेने.", "hindi"),
                          "ठीक है। रोज़ सुबह 8 बजे मैं आपको दवाई लेने की याद दिलाऊँगी।")
-        self.assertEqual(translate("Reminder: दवाई. Say done when you have.", "hindi"),
-                         "याद दिला रही हूँ: दवाई। हो जाए तो 'हो गया' कहिए।")
+        self.assertEqual(translate("Reminder: दवाई. Say done to dismiss it, or snooze for 10 minutes.", "hindi"),
+                         "याद दिला रही हूँ: दवाई। हो जाए तो 'हो गया' कहिए, या 10 मिनट के लिए 'बाद में' कहिए।")
         self.assertIn("10 मिनट बाद", translate("Okay, I'll remind you in 10 minutes.", "hindi"))
         self.assertIsNone(translate("You have 2 reminders: a, at 9 PM; b, at 10 PM.", "hindi"))  # English then
 
@@ -119,10 +119,10 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(said, [])
         said = self.ring_all(at(21) + 5)
         self.assertEqual(len(said), 1)
-        self.assertEqual(said[0][1], "Reminder: take your medicine. Say done when you have.")
+        self.assertEqual(said[0][1], "Reminder: take your medicine. Say done to dismiss it, or snooze for 10 minutes.")
         self.assertGreaterEqual(said[0][0], at(21))
         said = self.ring_all(self.clock.t + 301)
-        self.assertEqual([s for _, s in said], ["Reminder: take your medicine."])
+        self.assertEqual([s for _, s in said], ["Reminder: take your medicine. Say done, or snooze."])
         self.assertEqual(self.r.handle("done"), "Okay.")
         self.assertEqual(self.ring_all(self.clock.t + 3600), [])
         self.assertEqual(self.r.handle("what are my reminders"), "You have no reminders.")
@@ -162,6 +162,41 @@ class ManagerTests(unittest.TestCase):
         self.assertIn("When should", self.r.handle("remind me to call mom"))
         self.assertIsNone(self.r.handle("where is my phone"))               # not a time: goes on as usual
         self.assertIsNone(self.r.handle("at 9 pm"))                          # the question is over
+
+    def test_asks_what(self):
+        # field test 17 Dec: "set reminder", then "my medicine" was answered as "where is ..."
+        self.assertIn("What should I remind you about", self.r.handle("set reminder", requests_only=True))
+        self.assertEqual(self.r.handle("my medicine", requests_only=True),
+                         "When should I remind you to take your medicine? Say for example: at 9 PM, or in 10 minutes.")
+        self.assertEqual(self.r.handle("at 9 pm"), "Okay. I'll remind you to take your medicine at 9 PM.")
+        self.r.handle("set reminder", requests_only=True)
+        self.assertEqual(self.r.handle("take my medicine at 9 pm", requests_only=True),
+                         "Okay. I'll remind you to take your medicine at 9 PM.")
+        self.r.handle("set reminder", requests_only=True)
+        self.assertEqual(self.r.handle("never mind", requests_only=True), "Okay, no reminder.")
+        self.assertIsNone(self.r.handle("where is my phone", requests_only=True))   # the question is over
+        self.r.handle("set reminder", requests_only=True)
+        self.clock.t += 120
+        self.assertIsNone(self.r.handle("where is my phone", requests_only=True))   # too late: a normal question
+
+    def test_dismiss_and_snooze_words(self):
+        # Sneha (17 Dec): "snooze and dismiss reminder should also be there"
+        self.r.handle("remind me in 1 minute to take water")
+        said = self.ring_all(NOW + 61)
+        self.assertIn("snooze", said[-1][1])
+        self.assertEqual(self.r.handle("snooze reminder"), "Okay, I'll remind you in 10 minutes.")
+        said = self.ring_all(self.clock.t + 601)
+        self.assertIn("take water", said[-1][1])
+        self.assertEqual(self.r.handle("snooze for 20 minutes"), "Okay, I'll remind you in 20 minutes.")
+        self.ring_all(self.clock.t + 1201)
+        self.assertEqual(self.r.handle("dismiss reminder"), "Okay.")
+        self.assertEqual(self.r.active(), [])
+
+    def test_where_is_my_reminder_lists(self):
+        # field test 17 Dec: "Where is my reminder?" became "remind you to where is your"
+        self.r.handle("remind me to take water in 2 minutes")
+        for said in ("where is my reminder?", "when is my reminder", "what time is my reminder"):
+            self.assertEqual(self.r.handle(said, requests_only=True), "You have 1 reminder: take water, in 2 minutes.")
 
     def test_cancel_keeps_the_row(self):
         self.r.handle("remind me to take my medicine at 9 pm")

@@ -138,7 +138,7 @@ def refresh_people():
     hint_names = list(known_people) + [n.title() for n in LEGACY_PEOPLE if n.title() not in known_people]
     # No command words here: on silence Whisper can echo this prompt back, and an
     # echoed "forget" / "rename" was obeyed as a real command (it deleted memory).
-    whisper_prompt = ", ".join(hint_names + ["water bottle", "medicine bottle", "phone",
+    whisper_prompt = ", ".join(hint_names + ["water bottle", "medicine", "medicine bottle", "phone",
                                             "laptop"] + PLACE_HINTS) + "."
 
 
@@ -207,6 +207,11 @@ track_last_seen = {}       # tid -> last time ByteTrack reported it (to prune th
 track_locked_identities = {}
 active_people_crops = {}
 active_object_crops = {}
+# Boxes too weak to announce (below MIN_CONFIDENCE) but still a phone/remote/... to the
+# detector: "my phone from the back" may use them. Field test (17 Dec): the back of a
+# phone in a white case was never confident enough to get a box, so it could not be taught.
+weak_object_crops = {}       # track id -> {"crop", "area", "category", "conf"}
+WEAK_TEACH_MIN_CONF = 0.15
 is_listening = False
 last_camera_move_time = 0
 
@@ -619,15 +624,23 @@ def learn_custom_object(custom_name):
         if personal_items.enabled and clean_name in personal_items.matcher.items:
             item_cat = personal_items.matcher.items[clean_name].category
             kinds = {item_cat, personal_matcher_confusable.get(item_cat)}
-            same = [(tid, d["area"]) for tid, d in active_object_crops.items() if d["category"] in kinds]
+            crops = active_object_crops
+            same = [(tid, d["area"]) for tid, d in crops.items() if d["category"] in kinds]
+            if not same:
+                # A side the detector is unsure about (the back of a phone in a case):
+                # use a weak box, the largest one, if it is the only kind of thing in view.
+                crops = weak_object_crops
+                same = [(tid, d["area"]) for tid, d in crops.items() if d["category"] in kinds]
+                if same:
+                    print(f"🧭 Teaching from a weak box: {[(t, round(crops[t]['conf'], 2)) for t, _ in same]}")
             target_tid, clear = personal_items.pick_teach_target(same)
             item_words = clean_name[3:] if clean_name.startswith("my ") else clean_name
             if target_tid is None or not clear:
-                speak(f"I can't see just one {item_cat} right now. Hold your {item_words} in front "
-                      f"of the camera and say it again.")
+                speak(f"I can't see your {item_words} from this side. Hold it a little further from the "
+                      f"camera, flat and still, with nothing else in your hand, and say it again.")
                 return
             n = personal_items.add_view(clean_name, get_unified_chroma_signature(
-                active_object_crops[target_tid]["crop"]), target_tid, time.time())
+                crops[target_tid]["crop"]), target_tid, time.time())
             if n:
                 track_locked_identities[target_tid] = clean_name.title()
                 speak(f"Got it. I now know {n} sides of your {item_words}.")
@@ -798,6 +811,19 @@ def answer_voice_query(user_text):
         return
     intent = answers.classify_intent(user_text)   # Roadmap E6 (rule-based, offline)
     print(f"🧭 Intent: {intent}")
+
+    # "My phone from the back" / "the back of my phone": one more look of a taught item
+    # (field test 17 Dec: it was answered as "where is my phone")
+    extra = answers.parse_extra_view(user_text)
+    if extra:
+        if personal_items.enabled and extra in personal_items.matcher.items:
+            print(f"🧭 Read as another side of: {extra}")
+            learn_custom_object(f"other side of {extra}")
+        else:
+            words = extra[3:] if extra.startswith("my ") else extra
+            speak(f"I don't know your {words} yet. Hold it in front of the camera and say: this is {extra}. "
+                  f"Then turn it around and say: my {words} from the back.")
+        return
 
     # Safety net: only ONE word heard (just a name) while a person is in front of
     # the camera is most likely a clipped "this is Sneha" (spoken before the beep).
@@ -1530,7 +1556,7 @@ def listen_in_background(whisper_opts=None):
         print(f"👂 Heard: '{text}'  ⏱ recorded {t_rec - t_mic:.1f}s, Whisper {t_done - t_rec:.1f}s, "
               f"total {t_done - t0:.1f}s since space")
         if text.lower().strip(" .!?,") in WHISPER_JUNK or multilingual_commands.is_junk(text):
-            voice_queue.put(("error", "I didn't hear a question. Press space and speak after the beep."))
+            voice_queue.put(("error", nothing_heard(audio, opts, text)))
         else:
             # Do NOT answer here: hand the text to the main thread.
             voice_queue.put(("text", text))
@@ -1541,6 +1567,30 @@ def listen_in_background(whisper_opts=None):
         voice_queue.put(("error", ear_errors.sentence(stage, e)))
     finally:
         is_listening = False
+
+def nothing_heard(audio, opts, text):
+    """Print WHY a question came back empty (mic level, mode, Whisper's verdict)
+    and pick the spoken help. Field test (17 Dec): three questions in a row were
+    "Heard: ''" with nothing to tell a quiet or wrong microphone from Whisper."""
+    try:
+        samples = language_config.to_16k_float(audio.get_raw_data(), audio.sample_rate, audio.sample_width)
+        peak, db = language_config.audio_level(samples)
+    except Exception:  # noqa: BLE001
+        peak, db = None, None
+    mode = "English" if "language" not in opts else "Hindi/Hinglish"
+    info = hindi_whisper.last_info if "language" in opts else {}
+    level = f"peak {peak:.2f}, average {db:.0f} dBFS" if peak is not None else "unknown"
+    print(f"   ⚠️ Empty transcript: {mode} mode, Whisper '{opts.get('model')}', mic level {level}"
+          + (f", Whisper said: {text!r}" if text else "")
+          + (f", rejected as {info['rejected']} (no-speech {info.get('no_speech') or 0:.2f}, "
+             f"avg log-prob {info.get('avg_logprob') or 0:.2f})" if info.get("rejected") else ""))
+    if peak is not None and peak < 0.02:
+        print("   ⚠️ The microphone recorded almost silence. Check System Settings -> Sound -> Input "
+              "(the right microphone, input volume up) and Privacy & Security -> Microphone.")
+        return ("I could not hear you, the microphone sounds almost silent. "
+                "Please check the microphone, then press space and speak after the beep.")
+    return "I didn't hear a question. Press space and speak after the beep."
+
 
 ear_errors = EarErrors()   # mic vs speech-recognition failures, with guidance
 
@@ -1735,6 +1785,7 @@ while True:
     if should_run_yolo:     # skipped frame: keep the last crops ("this is Sneha" while the image moves)
         active_people_crops.clear()
         active_object_crops.clear()
+        weak_object_crops.clear()
     frame_observations = {}   # name -> this frame's stable observation (Roadmap E2)
     enrol_candidates = []     # (eye px, track id, face embedding) while enrolling
     guide_seen = []           # confirmed sightings this frame, for "find my ..." guidance
@@ -1788,6 +1839,12 @@ while True:
                 prev_conf = track_conf.get(track_id, conf)
                 track_conf[track_id] = (1 - CONF_SMOOTHING) * prev_conf + CONF_SMOOTHING * conf
             if track_conf.get(track_id, conf) < MIN_CONFIDENCE.get(entity_name, DEFAULT_MIN_CONFIDENCE):
+                if should_run_yolo and entity_name != "person" and conf >= WEAK_TEACH_MIN_CONF:
+                    wx1, wy1, wx2, wy2 = max(0, x1), max(0, y1), min(frame_width, x2), min(frame_height, y2)
+                    wcrop = raw_frame[wy1:wy2, wx1:wx2]
+                    if wcrop.size > 0:
+                        weak_object_crops[track_id] = {"crop": wcrop, "area": (wx2 - wx1) * (wy2 - wy1),
+                                                       "category": entity_name, "conf": conf}
                 continue
 
             candidates.append({
@@ -2068,13 +2125,18 @@ while True:
 
     # Roadmap E3: speak at most one (merged) announcement, only if it matters.
     # While guiding, only safety alerts (P1) are spoken; other news waits.
-    spoken_now = notifier.tick(camera_moving=is_camera_moving, hold=is_listening or guide.active)
-    # Reminders wait for silence and never talk over a safety warning, but are never dropped
-    reminder_now = routine.tick(current_time, can_speak=spoken_now is None and not is_speaking()
-                                and not is_listening and notifier.safety_clear())
+    # Reminders wait for silence and never talk over a safety warning, but are never dropped.
+    # Field test (17 Dec): a 2-minute reminder was never said. It was asked AFTER the
+    # news: each time SENSE went quiet, the next "Orange Chair is no longer in front of
+    # you" took the gap first, so the reminder waited forever. Now a due reminder goes
+    # before ordinary news (P2/P3); safety warnings (P1) still come first.
+    reminder_now = routine.tick(current_time, can_speak=not is_speaking() and not is_listening
+                                and notifier.safety_clear())
     if reminder_now:
         speak(reminder_now)
         spoken_now = reminder_now
+    else:
+        spoken_now = notifier.tick(camera_moving=is_camera_moving, hold=is_listening or guide.active)
     if guide.active:
         # Guidance never talks over anything and always yields to hazards:
         # it speaks only when SENSE is silent and no safety alert is pending
