@@ -163,6 +163,22 @@ class ManagerTests(unittest.TestCase):
         self.assertIsNone(self.r.handle("where is my phone"))               # not a time: goes on as usual
         self.assertIsNone(self.r.handle("at 9 pm"))                          # the question is over
 
+    def test_asks_what(self):
+        # field test 17 Dec: "set reminder", then "my medicine" was answered as "where is ..."
+        self.assertIn("What should I remind you about", self.r.handle("set reminder", requests_only=True))
+        self.assertEqual(self.r.handle("my medicine", requests_only=True),
+                         "When should I remind you to take your medicine? Say for example: at 9 PM, or in 10 minutes.")
+        self.assertEqual(self.r.handle("at 9 pm"), "Okay. I'll remind you to take your medicine at 9 PM.")
+        self.r.handle("set reminder", requests_only=True)
+        self.assertEqual(self.r.handle("take my medicine at 9 pm", requests_only=True),
+                         "Okay. I'll remind you to take your medicine at 9 PM.")
+        self.r.handle("set reminder", requests_only=True)
+        self.assertEqual(self.r.handle("never mind", requests_only=True), "Okay, no reminder.")
+        self.assertIsNone(self.r.handle("where is my phone", requests_only=True))   # the question is over
+        self.r.handle("set reminder", requests_only=True)
+        self.clock.t += 120
+        self.assertIsNone(self.r.handle("where is my phone", requests_only=True))   # too late: a normal question
+
     def test_cancel_keeps_the_row(self):
         self.r.handle("remind me to take my medicine at 9 pm")
         self.r.handle("remind me to call mom at 10 pm")

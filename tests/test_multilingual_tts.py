@@ -449,6 +449,42 @@ class LanguageConfig(unittest.TestCase):
         self.assertEqual(self._run_cache({"hi": 0.9}, self._result("मेरा फोन", no_speech=0.9, avg=-0.2))[0],
                          "मेरा फोन")                                 # confident text is kept
 
+    def test_empty_with_hint_words_is_retried_without_them(self):
+        # field test 17 Dec: Hindi mode, three questions in a row heard as ''
+        import sys
+        import types
+        good = self._result("मेरा फोन कहाँ है?")
+        bad = self._result("", no_speech=0.7, avg=-1.3)
+        torch, whisper, Model, calls = self._fake_whisper({"hi": 0.9}, None)
+        prompts = []
+
+        def decode(model, feats, opts):
+            prompts.append(calls["options"]["prompt"])
+            return [bad if calls["options"]["prompt"] else good]
+        whisper.decode = decode
+        cache = lc.WhisperCache(loader=lambda n: Model())
+        saved = {k: sys.modules.get(k) for k in ("torch", "whisper")}
+        sys.modules["torch"], sys.modules["whisper"] = torch, whisper
+        try:
+            text = cache.transcribe_samples(__import__("numpy").zeros(1600, "float32"), "small", lc.AUTO, "फोन.")
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = v
+        self.assertEqual(text, "मेरा फोन कहाँ है?")
+        self.assertEqual(prompts, ["फोन.", None])
+        self.assertEqual(cache.last_info["retried"], "without hint words")
+        self.assertIsNone(cache.last_info["rejected"])
+
+    def test_audio_level(self):
+        import numpy as np
+        self.assertLess(lc.audio_level(np.zeros(1600, "float32"))[0], 0.02)
+        peak, db = lc.audio_level(np.full(1600, 0.1, "float32"))
+        self.assertAlmostEqual(peak, 0.1, places=5)
+        self.assertAlmostEqual(db, -20, places=1)
+
     def test_whisper_uses_half_the_cores_then_restores(self):
         _, calls, _ = self._run_cache({"hi": 0.9}, self._result("x"))
         self.assertEqual(calls["threads"], [4, 8])
