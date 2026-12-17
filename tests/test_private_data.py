@@ -18,7 +18,17 @@ PRIVATE_DIRS = ("private_data/", "portal/snapshots/", "portal/live/", "backups/"
 PRIVATE_NAMES = ("sos_config.json", ".env")
 # Files that look private by extension but are app resources. Add to this list
 # only after checking the file holds nothing about a real household.
-ALLOWED = set()
+ALLOWED = {
+    # Dashboard screenshots for the public showcase page (site/). They were taken
+    # with the fake household from mapping/tests/fixture_db.py: placeholder
+    # avatars, made-up names, no camera frames.
+    "site/img/desktop_overview.png",
+    "site/img/desktop_live.png",
+    "site/img/desktop_people.png",
+    "site/img/desktop_memory.png",
+    "site/img/desktop_sos.png",
+    "site/img/mobile_overview.png",
+}
 
 
 def tracked_files():
