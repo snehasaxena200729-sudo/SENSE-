@@ -77,6 +77,20 @@ _DEVANAGARI_WORDS = {
 }
 
 
+_FILLERS = re.compile(r"^(?:ok|okay|alright|all right|yes|yeah|haan|ha|so|and|now|right|good|fine)\s+")
+
+
+def _without_fillers(t):
+    """'okay, start' / 'okay i'm here' / 'yes next' -> 'start' / "i'm here" / 'next'.
+    Field test (17 Dec): 'Okay, start.' fell out of the directions to the question code."""
+    for _ in range(3):
+        new = _FILLERS.sub("", t)
+        if new == t:
+            break
+        t = new
+    return t
+
+
 def clean(text):
     t = (text or "").lower().replace("’", "'")
     if re.search(r"[\u0900-\u097f]", t):
@@ -346,7 +360,7 @@ class Navigator:
         if _HOW_FAR.search(t):
             left = sum(self.remaining[self.i:])
             return f"{about(left).capitalize()} left to {the(self.goal.name)}."
-        if t in NEXT_WORDS:
+        if t in NEXT_WORDS or _without_fillers(t) in NEXT_WORDS:
             return self._advance(heading, now)
         return None
 

@@ -165,6 +165,9 @@ FIXED = {
     # routine reminders (reminders/)
     "okay": ("ठीक है", "Theek hai"),
     "say done when you have": ("हो जाए तो 'हो गया' कहिए", "Ho jaaye to 'ho gaya' kahiye"),
+    "say done to dismiss it, or snooze for 10 minutes": ("हो जाए तो 'हो गया' कहिए, या 10 मिनट के लिए 'बाद में' कहिए",
+                                                         "Ho jaaye to 'ho gaya' kahiye, ya 10 minute ke liye 'baad mein' kahiye"),
+    "say done, or snooze": ("'हो गया' या 'बाद में' कहिए", "'Ho gaya' ya 'baad mein' kahiye"),
     "you have no reminders": ("आपका कोई रिमाइंडर नहीं है", "Aapka koi reminder nahin hai"),
     "say: what are my reminders": ("सुनने के लिए कहिए: मेरे रिमाइंडर", "Sunne ke liye kahiye: mere reminders"),
     "okay, i cancelled your reminder": ("ठीक है, मैंने आपका रिमाइंडर रद्द कर दिया", "Theek hai, maine aapka reminder cancel kar diya"),

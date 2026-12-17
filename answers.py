@@ -66,6 +66,34 @@ def classify_intent(text):
     return "WHERE"
 
 
+_SIDE = r"(?:back ?side|back|other side|reverse|rear|front ?side|front|side|top|bottom|another side|other angle|another angle)"
+_EXTRA_VIEW = [
+    # "the back of my phone", "this is the other side of my phone"
+    re.compile(r"^(?:(?:this|it|that)(?: is|'s)\s+)?(?:the |its |it's |this )?" + _SIDE + r"(?: side)? of (my [a-z ]+?)$"),
+    # "my phone from the back", "this is my phone from the backside", "my phone, back side"
+    re.compile(r"^(?:(?:this|it|that)(?: is|'s)\s+)?(my [a-z ]+?)(?: is)?\s+(?:from|on|at|seen from)?\s*(?:the |its )?"
+               + _SIDE + r"(?: side| view)?$"),
+    # "my phone's back"
+    re.compile(r"^(?:(?:this|it|that)(?: is|'s)\s+)?(my [a-z ]+?)'s " + _SIDE + r"$"),
+]
+
+
+def parse_extra_view(text):
+    """'my phone from the back' / 'the back of my phone' / "this is my phone's back side"
+    -> 'my phone': one more look of a taught item. Else None.
+    Field test (17 Dec): 'My phone from the back.' was read as 'where is my phone'."""
+    t = re.sub(r"[,.!?]+", " ", (text or "").lower().replace("’", "'"))
+    t = re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"^(?:ok|okay|and|now|so|sense|please)\s+", "", t)
+    if re.search(r"\b(?:where|what|which|how|who|find|show|is there)\b", t):
+        return None
+    for rx in _EXTRA_VIEW:
+        m = rx.match(t)
+        if m:
+            return m.group(1).strip()
+    return None
+
+
 # Words Whisper adds or mishears in front of "is <name>" when the start of
 # "this is Sneha" is clipped or masked by the beep (krish's Mac log:
 # "Is Sneha." and "Listen, is Sneha.").

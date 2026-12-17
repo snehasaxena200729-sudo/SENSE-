@@ -131,6 +131,7 @@ class WhisperCache:
         self._loader = loader
         self.name = None
         self.model = None
+        self.last_info = {}          # why the last question came back empty (printed by SENSE)
 
     def clear(self):
         if self.model is not None:
@@ -165,6 +166,7 @@ class WhisperCache:
         import torch
         import whisper
         model = self.get(name)
+        self.last_info = {"model": name}
         before = torch.get_num_threads()
         try:
             # Whisper and the camera's YOLO share one PyTorch thread pool; using all
@@ -176,14 +178,28 @@ class WhisperCache:
                 if language == AUTO:
                     _, probs = model.detect_language(features)
                     language = pick_language(probs[0])
-                options = whisper.DecodingOptions(
-                    language=WHISPER_CODES.get(language, language), without_timestamps=True,
-                    prompt=(prompt if language == WHISPER_LANGUAGE else english_prompt) or None,
-                    **DECODE_OPTIONS)
-                result = whisper.decode(model, features, options)[0]
+                hint = (prompt if language == WHISPER_LANGUAGE else english_prompt) or None
+                code = WHISPER_CODES.get(language, language)
+                result = self._decode(whisper, model, features, code, hint)
+                why = rejection(result)
+                if why and hint:
+                    # Field test (17 Dec): three questions in a row came back as '' in
+                    # Hindi mode. A list of hint words can make Whisper end at once on
+                    # real speech; ask once more without the hint words.
+                    retry = self._decode(whisper, model, features, code, None)
+                    if not rejection(retry):
+                        result, why = retry, None
+                        self.last_info["retried"] = "without hint words"
+                self.last_info.update(language=code, no_speech=getattr(result, "no_speech_prob", None),
+                                      avg_logprob=getattr(result, "avg_logprob", None), rejected=why)
         finally:
             torch.set_num_threads(before)
-        return result.text.strip() if accept(result) else ""
+        return "" if why else result.text.strip()
+
+    def _decode(self, whisper, model, features, code, hint):
+        options = whisper.DecodingOptions(language=code, without_timestamps=True, prompt=hint,
+                                          **DECODE_OPTIONS)
+        return whisper.decode(model, features, options)[0]
 
 
 AUTO = "auto"
@@ -203,17 +219,36 @@ def pick_language(probs):
     return WHISPER_LANGUAGE if hindi > probs.get("en", 0.0) else "english"
 
 
-def accept(result):
-    """False for Whisper output that is a hallucination, not speech."""
+def rejection(result):
+    """Why Whisper output is a hallucination, not speech ('repeated words',
+    'no speech', 'empty'), or None when it is kept."""
     import math
     ratio = getattr(result, "compression_ratio", float("nan"))
     if not math.isnan(ratio) and ratio > MAX_COMPRESSION_RATIO:
-        return False                   # "पर पर पर पर ..." compresses extremely well
+        return "repeated words"        # "पर पर पर पर ..." compresses extremely well
     no_speech = getattr(result, "no_speech_prob", float("nan"))
     avg = getattr(result, "avg_logprob", float("nan"))
     if not math.isnan(no_speech) and no_speech > NO_SPEECH_PROB and (math.isnan(avg) or avg < -1.0):
-        return False                   # silence (the same rule whisper.transcribe uses)
-    return True
+        return "no speech"             # silence (the same rule whisper.transcribe uses)
+    if not (getattr(result, "text", "") or "").strip():
+        return "empty"
+    return None
+
+
+def accept(result):
+    """False for Whisper output that is a hallucination, not speech."""
+    return rejection(result) is None
+
+
+def audio_level(samples):
+    """(peak, average dBFS) of 16 kHz float samples: tells a blocked or wrong
+    microphone (almost silent) from speech Whisper could not read."""
+    import numpy as np
+    if not len(samples):
+        return 0.0, -120.0
+    peak = float(np.max(np.abs(samples)))
+    rms = float(np.sqrt(np.mean(np.square(samples, dtype=np.float64))))
+    return peak, 20 * float(np.log10(max(rms, 1e-6)))
 
 
 # For tools/whisper_benchmark.py (model.transcribe): one pass, no carried-over context.

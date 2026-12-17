@@ -27,11 +27,15 @@ SNOOZE_S = 600.0
 ACK = re.compile(r"^(?:ok|okay|हो गया|हो गई|ठीक है|हाँ|हां|ले ली|कर लिया|ok done|okay done|done|i'?m done|i am done|got it|thanks|thank you|"
                  r"thank you sense|yes|i did it|i have done it|did it|taken|i took it|i've taken it|"
                  r"i have taken it|ho gaya|ho gayi|theek hai|thik hai|haan|accha|achha|le li|kar liya|"
-                 r"stop reminder|stop the reminder|stop reminding me)$")
-SNOOZE = re.compile(r"^(?:snooze|later|not now|remind me later|remind me again(?: later)?|baad mein|baad me|"
+                 r"stop reminder|stop the reminder|stop reminding me|dismiss|dismiss it|dismiss reminder|"
+                 r"dismiss the reminder|dismiss this reminder|turn off reminder|turn off the reminder|"
+                 r"reminder done|mark (?:it |the reminder )?(?:as )?done|band karo|hata do)$")
+SNOOZE = re.compile(r"^(?:snooze|snooze it|snooze reminder|snooze the reminder|snooze this reminder|later|not now|"
+                    r"remind me later|remind me again(?: later)?|baad mein|baad me|"
                     r"बाद में|baad mein yaad dilana)$")
-SNOOZE_IN = re.compile(r"^(?:snooze|remind me again|remind me)\s+(?:in|after)\s+(.+)$")
-LIST = re.compile(r"\b(?:(?:what|which) (?:are|is) my reminders?|list (?:my |all )?reminders|my reminders|"
+SNOOZE_IN = re.compile(r"^(?:snooze|snooze it|snooze (?:the |this )?reminder|remind me again|remind me)"
+                       r"\s+(?:in|after|for)\s+(.+)$")
+LIST = re.compile(r"\b(?:(?:what|which|where|when) (?:are|is) (?:my|the) reminders?|what time is my reminder|my reminder|list (?:my |all )?reminders|my reminders|"
                   r"(?:do i have )?any reminders|show (?:my )?reminders|reminders|what reminders(?: do i have)?|"
                   r"mere reminders?)\b")
 CANCEL = re.compile(r"^(?:please\s+)?(?:cancel|delete|remove|stop|clear|forget)\s+(?:the |my |all |all my |all the )?"
@@ -51,6 +55,9 @@ _SCHEMA = """CREATE TABLE IF NOT EXISTS reminders (
     announced INTEGER NOT NULL DEFAULT 1       -- 0: a guardian's new reminder SENSE has not mentioned yet
 )"""
 _COLUMNS = {"source": "TEXT NOT NULL DEFAULT 'voice'", "announced": "INTEGER NOT NULL DEFAULT 1"}
+ASK_TASK_S = 60.0            # "What should I remind you about?" waits this long for the answer
+NEVER_MIND = re.compile(r"^(?:no|nothing|never ?mind|cancel|stop|forget it|leave it|kuch nahi|kuchh nahi|rehne do|"
+                        r"कुछ नहीं|रहने दो)$")
 CHECK_EVERY_S = 5.0          # look for reminders added from the dashboard this often
 
 
@@ -85,6 +92,7 @@ class Reminders:
         migrate(self.conn)
         self._checked_at = -1e9
         self.asking = None           # task waiting for "when?"
+        self.asking_task = None      # time "What should I remind you about?" was asked
         self.last_rung = None        # (id, time) of the reminder said last
         self._next_due = None        # cache: earliest due among active rows
 
@@ -130,6 +138,10 @@ class Reminders:
         t = _clean(text)
         if not t:
             return None
+        if self.asking_task is not None:
+            reply = self._answer_task(t, now)
+            if reply is not None:
+                return reply
         if requests_only:             # requests, lists and cancels (never "done" / "okay")
             if self.asking is None and (P.is_reminder_request(t) or _is_list(t)
                                         or (CANCEL.match(t) and re.search(r"\breminders?\b", t))):
@@ -178,11 +190,34 @@ class Reminders:
         if req is None:
             return None
         if not req.task:
+            self.asking_task = now
             return "What should I remind you about? Say for example: remind me to take my medicine at 9 PM."
         if req.due is None:
             self.asking = req.task
             return f"When should I remind you to {req.task}? Say for example: at 9 PM, or in 10 minutes."
         return self._confirm(req.task, req.due, req.repeat, now)
+
+    def _answer_task(self, t, now):
+        """The answer to "What should I remind you about?": 'my medicine', 'take my
+        medicine at 9 pm', 'call mom'. Field test (17 Dec): the answer went on to the
+        question code and 'my medicine' became 'where is my medicine'. Returns None
+        when the question has timed out or a new reminder request was said instead."""
+        asked, self.asking_task = self.asking_task, None
+        if now - asked > ASK_TASK_S or P.is_reminder_request(t) or _is_list(t):
+            return None
+        if NEVER_MIND.match(t):
+            return "Okay, no reminder."
+        req = P.parse("remind me to " + t, now, self.localtime, self.mktime)
+        if req is None or not req.task:
+            self.asking_task = now
+            return "Sorry, what should I remind you about? Say for example: take my medicine at 9 PM."
+        task = req.task
+        if re.match(r"(?:your|the|a|an)\b", task) and re.search(r"\b(?:medicines?|pills?|tablets?|dawai|dawa)\b", task):
+            task = "take " + task              # 'your medicine' -> 'take your medicine'
+        if req.due is None:
+            self.asking = task
+            return f"When should I remind you to {task}? Say for example: at 9 PM, or in 10 minutes."
+        return self._confirm(task, req.due, req.repeat, now)
 
     def _confirm(self, task, due, repeat, now):
         self._add(task, due, repeat, now)
@@ -314,7 +349,8 @@ class Reminders:
                 continue
             self._set(r["id"], rings=r["rings"] + 1, last_ring=now)
             self.last_rung = (r["id"], now)
-            again = " Say done when you have." if r["rings"] == 0 else ""
+            again = (" Say done to dismiss it, or snooze for 10 minutes." if r["rings"] == 0
+                     else " Say done, or snooze.")
             print(f"⏰ Reminder {r['id']} (ring {r['rings'] + 1}): {r['task']}")
             return f"Reminder: {r['task']}.{again}"
         self._next_due = None
