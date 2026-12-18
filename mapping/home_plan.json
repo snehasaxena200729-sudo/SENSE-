@@ -76,7 +76,7 @@
                         "aliases": ["main door", "front door", "entrance", "gate", "main entrance"]},
     "pillar":          {"stand": "hall_pillar", "side": "right", "facing": "up", "aliases": ["column", "khamba"]},
     "hall sofa":       {"stand": "hall_c12", "side": "down", "aliases": ["big sofa", "living room sofa"]},
-    "mandir":          {"stand": "hall_c10", "side": "right",
+    "mandir":          {"stand": "kitchen_door", "side": "down",
                         "aliases": ["temple", "pooja place", "puja place", "mandir area"]},
     "tv cabinet":      {"stand": "hall_tv", "side": "up", "aliases": ["wall tv cabinet", "tv unit"]},
     "corner table":    {"stand": "hall_w2", "side": "left", "aliases": []},
