@@ -168,12 +168,12 @@ class NavigatorTests(unittest.TestCase):
         self.assertEqual(self.feed([(0.5, 90), (2.0, 90), (3.0, 90)]), [])   # getting into place: no cues
         first = self.ready()
         self.assertEqual(first, "Okay. Walk straight about 4 steps, to the pillar. "
-                                "Then turn about 45 degrees to your right.")
+                                "Then turn halfway to your right.")
         # the camera often under-reads a turn: 30 of the 45 degrees, held, is enough
         cues = self.feed([(0.5, 0), (2.0, 0), (4.0, 30), (4.3, 31), (4.6, 32)])
         self.assertEqual(len(cues), 1)
         self.assertEqual(cues[0], "Good. Now walk about 7 steps, through the kitchen door. "
-                                  "Then turn about 45 degrees to your right.")
+                                  "Then turn halfway to your right.")
         cues = self.feed([(5.0, 30), (6.0, 30), (8.0, 62), (8.3, 62), (8.6, 62)])
         self.assertEqual(cues, ["Good. Now walk 1 step. That is the kitchen. Then say I'm here."])
         self.assertEqual(self.nav.control("how many steps left", 62, 9), "1 step left to the kitchen.")
@@ -529,3 +529,67 @@ class DriftTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FinishingATurnTests(unittest.TestCase):
+    """Sneha's test (18 Dec): a turn counts at half of it, and the rest of that same
+    turn was read as the wrong way for the next one ("Other way. Turn left.")."""
+
+    def nav(self, steps):
+        n = Navigator(FloorPlan.load())
+        n.state, n.goal = "guiding", FloorPlan.load().find("kitchen")
+        n.steps, n.remaining = steps, [5] * len(steps)
+        n._start_step(0.0, 0.0)
+        return n
+
+    def ramp(self, n, headings, t):
+        said = []
+        for h in headings:
+            t += 0.25
+            c = n.observe(h, t)
+            if c:
+                said.append(c)
+        return said, t
+
+    def test_rest_of_a_right_turn_is_not_the_wrong_way_for_a_left(self):
+        from mapping.navigate import Step
+        n = self.nav([Step("turn sharp right", [135.0]), Step("walk, then turn left", [-90.0]),
+                      Step("end", [], arrive=True)])
+        # counted at 70 (half of it, held a moment), then the rest of the turn to 135
+        said, t = self.ramp(n, list(range(0, 71, 10)) + [70] * 3 + list(range(80, 136, 10)) + [135] * 16, 0.0)
+        self.assertEqual(said, ["walk, then turn left"])
+        said, t = self.ramp(n, [120, 100, 80, 60, 45, 45, 45, 45], t)
+        self.assertEqual(said, ["end"])
+
+    def test_rest_of_a_turn_around_is_not_the_wrong_way(self):
+        from mapping.navigate import Step
+        n = self.nav([Step("turn around, walk, then turn right", [-180.0, -90.0]), Step("end", [], arrive=True)])
+        said, t = self.ramp(n, list(range(0, 111, 10)) + [110] * 3 + list(range(120, 181, 10)) + [180] * 16, 0.0)
+        self.assertEqual(said, [])
+        said, t = self.ramp(n, [200, 230, 260, 270, 270, 270, 270], t)
+        self.assertEqual(said, ["end"])
+
+    def test_sharp_turn_is_not_cut_short_by_its_end_heading(self):
+        """'Sharp right, then halfway left' ends facing right: passing 90 on the way
+        to 135 must not skip the whole instruction."""
+        from mapping.navigate import Step
+        n = self.nav([Step("sharp right, walk, halfway left", [135.0, 90.0]), Step("end", [], arrive=True)])
+        said, t = self.ramp(n, [0, 30, 60, 90, 90, 105, 120, 135] + [135] * 16, 0.0)
+        self.assertEqual(said, [])
+        self.assertEqual(n.i, 0)
+        said, t = self.ramp(n, [120, 100, 90, 90, 90, 90], t)
+        self.assertEqual(said, ["end"])
+
+    def test_turns_in_plain_words(self):
+        from mapping.floorplan import turn_words
+        self.assertEqual(turn_words(90), "turn right")
+        self.assertEqual(turn_words(-45), "turn halfway to your left")
+        self.assertEqual(turn_words(135), "turn sharp right, between right and turning around")
+        self.assertEqual(turn_words(180), "turn around")
+        self.assertIsNone(turn_words(10))
+        plan = FloorPlan.load()
+        n = Navigator(plan)
+        n.go(plan.find("main gate"), plan.find("kitchen door"), 0, 0)
+        self.assertEqual(n.control("ready", 0, 0.1), "Okay. Turn right until the pillar is in front of you. "
+                                                    "Then walk about 7 steps, to the pillar. "
+                                                    "Then turn halfway to your left.")

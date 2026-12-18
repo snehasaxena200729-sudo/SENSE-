@@ -77,6 +77,13 @@ SETTLE_S = 1.2           # steady this long between turns: re-measure from here 
 SETTLE_NEAR_DEG = 25.0   # ...only when within this of where you should be facing
 SETTLE_TOWARD_DEG = 8.0   # ...or this, if it is already turned toward the next turn
 SETTLE_STEADY_DEG = 10.0  # ...and every reading stayed this close to their average
+# A turn counts at half of it, so the person is often still turning when the next
+# instruction starts. For this long, more turning the same way finishes that turn
+# (the reference follows it) instead of reading as the wrong way for the next one.
+# Sneha's test (18 Dec): "Other way. Turn left." right after "... Then turn left."
+FINISH_TURN_S = 1.5
+FINISH_MARGIN_DEG = 0.0   # ...and at most the part of it still to go, plus this
+WRONG_GRACE_S = 2.0      # never say "other way" this soon after an instruction or a turn
 IDLE_END_S = 300.0       # guidance ends quietly after 5 minutes with no progress
 
 
@@ -161,6 +168,9 @@ class Navigator:
         self.steps = []
         self.i = 0
         self.ref = 0.0                # heading when the current instruction was spoken
+        self.finish_dir = 0           # a turn that counted but may still be going on (+1 right, -1 left)
+        self.finish_left = 0.0        # ...and how many degrees of it may still come
+        self.turn_at = 0.0            # when the last instruction started or turn counted
         self.target_i = 0
         self.hold_since = None
         self.settle = None            # (since, heading) while you hold still between turns
@@ -270,6 +280,10 @@ class Navigator:
             targets = []
             if k == 0:
                 t0 = turn_words(leg.dir - facing)
+                aim = self._landmark_at(leg.to) if len(legs) > 1 else None
+                if t0 and aim and t0.startswith(("turn halfway", "turn sharp")):
+                    # an in-between turn is hard to judge: give something to turn towards
+                    t0 = f"turn {'right' if wrap(leg.dir - facing) > 0 else 'left'} until {the(aim)} is in front of you"
                 if t0:
                     parts.append(t0[0].upper() + t0[1:] + ".")
                     targets.append(wrap(leg.dir - facing))
@@ -319,8 +333,9 @@ class Navigator:
                    f"Then say I'm here."
         return f"That is {the(g.name)}. Then say I'm here."
 
-    def _start_step(self, heading, now):
+    def _start_step(self, heading, now, finishing=(0, 0.0)):
         self.ref = heading
+        self._finishing(*finishing, now=now)
         self.target_i = 0
         self.hold_since = None
         self.settle = None
@@ -329,6 +344,13 @@ class Navigator:
         self.step_at = now
         self.last_activity = now
         return self.steps[self.i].text
+
+    def _finishing(self, direction, left, now):
+        """direction +1/-1: the turn just counted was to the right/left and may not be
+        finished; `left` degrees of it may still come."""
+        self.finish_dir = direction
+        self.finish_left = (left + FINISH_MARGIN_DEG) if direction else 0.0
+        self.turn_at = now
 
     # ------------------------------------------------------------ talking
     def control(self, text, heading=0.0, now=0.0):
@@ -536,26 +558,42 @@ class Navigator:
         # instruction: the final turn also counts on its own, unless it brings you back
         # to where you started (left then right), which looks the same as not moving.
         final = step.targets[-1]
-        if self.target_i < len(step.targets) - 1 and abs(final) > 45 and self._reached(0.0, final, turned):
+        first = step.targets[self.target_i]
+        # ...but not when you pass the final heading on the way to the first turn
+        # ("sharp right, then halfway left" ends at a plain right: Sneha's test, 18 Dec)
+        on_the_way = first * final > 0 and abs(first) > abs(final)
+        if self.target_i < len(step.targets) - 1 and abs(final) > 45 and not on_the_way \
+                and self._reached(0.0, final, turned):
             self.target_i = len(step.targets) - 1
         target = step.targets[self.target_i]
         prev = step.targets[self.target_i - 1] if self.target_i else 0.0
+        extra = wrap(turned - prev) * self.finish_dir
+        if self.finish_dir and now - self.turn_at < FINISH_TURN_S and extra > 0 and self.finish_left > 0:
+            take = min(extra, self.finish_left)  # still finishing the last turn: measure from here
+            self.finish_left -= take
+            self.ref = wrap(self.ref + take * self.finish_dir)
+            turned = wrap(heading - self.ref)
         if self._reached(prev, target, turned):
             self.wrong_since = None
             if self.hold_since is None:
                 self.hold_since = now
             elif now - self.hold_since >= TURN_HOLD_S:
                 self.hold_since = None
+                moved = wrap(turned - prev)
+                finishing = (1 if moved > 0 else -1, max(0.0, abs(wrap(target - prev)) - abs(moved)))
                 self.target_i += 1
                 if self.target_i >= len(step.targets) and not step.arrive:
                     self.i += 1
-                    return self._start_step(heading, now)
+                    return self._start_step(heading, now, finishing=finishing)
+                self.ref = wrap(heading - target)   # measure the next turn from where you face now
+                self._finishing(*finishing, now=now)
             return None
         self.hold_since = None
         want = wrap(target - prev)
         moved = wrap(turned - prev)
         self._resettle(heading, now, moved, prev, want)
-        if abs(want) < 150 and moved * want < 0 and abs(moved) >= 45:
+        if abs(want) < 150 and moved * want < 0 and abs(moved) >= 45 \
+                and now - max(self.step_at, self.turn_at) >= WRONG_GRACE_S:
             if self.wrong_since is None:
                 self.wrong_since = now
             elif now - self.wrong_since >= TURN_HOLD_S and not self.warned_wrong:
