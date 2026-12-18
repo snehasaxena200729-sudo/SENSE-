@@ -74,6 +74,9 @@ model.add_callback("on_predict_postprocess_end", _stash_raw_detections)
 import household
 household_det, _household_msg = household.create(args.household_model)
 print(_household_msg)
+# "Careful, the gas is still on" from the household model's flame/knob classes (gas_watch.py)
+import gas_watch
+gas = gas_watch.GasWatch()
 
 
 def raw_detection_box(tracked_box, conf, cls_id):
@@ -808,6 +811,9 @@ def answer_voice_query(user_text):
     ocr_reply = ocr.handle_command(user_text, current_time) if ocr is not None else None
     if ocr_reply:  # "read this" / "keep reading" / "stop reading"; anything else goes on below
         speak(ocr_reply)
+        return
+    if gas_watch.is_gas_question(user_text):   # "is the gas on?" / "did I turn off the stove?"
+        speak(gas.answer(current_time, answers.format_time_ago))
         return
     qa_reply = qa.handle(user_text, current_time) if qa is not None else None
     if qa_reply is not None and qa_reply.kind == "spoken":   # colour, how many, left/right... (interactive/)
@@ -1831,6 +1837,9 @@ while True:
             except Exception as e:  # noqa: BLE001  the COCO model alone still works
                 print(f"🏠🔎 Household model error ({e}); using the COCO model only.")
                 household_det = None
+        gas_msg = gas.update([(d.name, d.conf) for d in detections], current_time)
+        if gas_msg:   # safety: said even in quiet mode, and between direction steps
+            notifier.push(P1, "gas:off" if gas_msg == gas_watch.NOW_OFF else "gas:on", gas_msg)
     else:
         # Foundation fix 2: no stale boxes. Objects keep their identity in
         # continuity.py while YOLO is skipped, but nothing old is shown or used.
@@ -1875,7 +1884,8 @@ while True:
 
             # Sudden-obstacle check for the OTHER YOLO classes (box growth),
             # on fresh detections only, even while walking.
-            if sense_name not in CONTINUITY_CLASSES and conf >= 0.35 and approach.update(
+            if sense_name not in CONTINUITY_CLASSES and raw_name not in gas_watch.NAMES \
+                    and conf >= 0.35 and approach.update(
                     track_id, current_time, y2 - y1, frame_height,
                     spatial.pixel_to_angle(center_x, frame_width),
                     is_person=(raw_name == "person")):
