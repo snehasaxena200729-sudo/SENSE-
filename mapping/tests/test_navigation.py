@@ -208,9 +208,9 @@ class NavigatorTests(unittest.TestCase):
     def test_first_turn_then_opposite_turn(self):
         # from the doorway of my room, facing out: straight, left, left ... ; a start
         # that begins with a turn must see that turn before the next one counts
-        first = self.go("parents' room", "mandir")            # facing the mandir: turn right first
+        first = self.go("hall sofa", "mandir")                # facing the mandir: turn right first
         self.assertIn("Stand facing the mandir.", first)
-        self.assertEqual(self.ready(), "Okay. Turn right. Then walk 2 steps, to the hall sofa. Then turn left.")
+        self.assertEqual(self.ready(), "Okay. Turn right. Then walk about 3 steps. Then turn left.")
         step = self.nav.steps[1]
         self.assertEqual(step.targets, [90.0, 0.0])
         self.assertEqual(self.feed([(2.0, 0), (2.7, 0), (3.4, 0)]), [])    # not turned yet: nothing
@@ -221,10 +221,10 @@ class NavigatorTests(unittest.TestCase):
         self.assertEqual(self.nav.i, 2)
 
     def test_a_missed_first_turn_does_not_block(self):
-        self.go("kitchen", "mandir")                           # turn left, walk 2, then turn right
+        self.go("parents' sofa", "hall sofa")                 # turn left, walk 9, then turn right
         self.assertTrue(self.ready().startswith("Okay. Turn left."))
         self.assertEqual(self.nav.steps[1].targets, [-90.0, 0.0])          # back to the start heading: must wait
-        self.go("stove", "mandir")
+        self.go("main gate", "my bed")                        # turn left, walk, then turn around
         self.ready()
         targets = self.nav.steps[1].targets
         if abs(targets[-1]) > 45:                                          # the final turn alone counts
@@ -295,7 +295,7 @@ class NavigatorTests(unittest.TestCase):
         self.assertFalse(self.nav.busy)
         self.go("kitchen")
         self.assertIn("Where in the hall", self.nav.control("in the hall", 0, 1))
-        self.assertIn("about 8 steps", self.nav.control("near the mandir", 0, 2))
+        self.assertIn("1 step away", self.nav.control("near the mandir", 0, 2))   # beside the kitchen door
 
     def test_where_answer_is_forgiving(self):
         # Sneha's Mac: "take me to the kitchen" -> "where are you now?" -> "balcony door"
@@ -624,7 +624,15 @@ class SnehaHallLayoutTests(unittest.TestCase):
     def test_balcony_door_straight_across_to_kitchen(self):
         said = self.walk("kitchen", "balcony door")
         self.assertEqual(said[1], "Okay. Turn around. Then walk about 7 steps, through the kitchen door. "
-                                  "That is the kitchen. Then say I'm here.")
+                                  "After 6 steps, the mandir is on your right. That is the kitchen. Then say I'm here.")
+
+    def test_mandir_beside_the_kitchen_door(self):
+        """Sneha (18 Dec): facing the kitchen door, the mandir is on your right."""
+        plan = FloorPlan.load()
+        mandir, door = plan.find("mandir"), plan.find("kitchen door")
+        self.assertEqual(mandir.stand, door.stand)
+        from mapping.floorplan import side_words
+        self.assertEqual(side_words(mandir.side - door.side), "on your right")
 
     def test_my_room_door_past_the_tv_cabinet(self):
         said = self.walk("my room", "main gate")
