@@ -502,6 +502,17 @@ class LanguageConfig(unittest.TestCase):
         cache.clear()
         self.assertIsNone(cache.model)
 
+    def test_saved_hindi_mode_is_announced(self):
+        self.assertIsNone(lc.startup_note(lc.ENGLISH))
+        self.assertEqual(lc.not_understood_reply(lc.ENGLISH), "Sorry, I did not understand. Please say it again.")
+        for lang in (lc.HINDI, lc.HINGLISH):
+            with self.subTest(lang=lang):
+                self.assertIn("English mode", lc.startup_note(lang))
+                reply = lc.not_understood_reply(lang)
+                self.assertIn("English mode", reply)
+                self.assertIsNotNone(tts.translate(reply, tts.HINDI))
+                self.assertIsNotNone(tts.translate(reply, tts.HINGLISH))
+
     def test_pick_language(self):
         self.assertEqual(lc.pick_language({"en": 0.6, "hi": 0.3}), "english")
         self.assertEqual(lc.pick_language({"en": 0.4, "hi": 0.3, "ur": 0.2}), "hindi")

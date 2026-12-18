@@ -283,6 +283,23 @@ def switch_reply(lang):
     return "English mode on. I will answer in English."
 
 
+def startup_note(lang):
+    """Said at start-up when the SAVED language is not English, so a Hindi mode left
+    on from an earlier run is never a surprise (Mac, 18 Dec: SENSE started in Hindi
+    mode saved the day before, and English 'ready' was written as 'फर लेटी')."""
+    if lang == HINDI:
+        return "Voice language is Hindi. Say English mode to switch."
+    if lang == HINGLISH:
+        return "Voice language is Hinglish. Say English mode to switch."
+    return None
+
+
+def not_understood_reply(lang):
+    """'Say it again', plus how to leave Hindi / Hinglish mode when it is on."""
+    note = startup_note(lang)
+    return "Sorry, I did not understand. Please say it again." + (f" {note}" if note else "")
+
+
 def _main(argv):
     import memory_db
     if len(argv) == 2 and argv[0] == "set":

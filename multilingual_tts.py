@@ -217,6 +217,9 @@ FIXED = {
     "obstacle warnings still work": ("रुकावट की चेतावनी अब भी काम कर रही है", "Rukawat ki chetavani ab bhi kaam kar rahi hai"),
     "sorry, i did not understand": ("माफ़ कीजिए, मैं समझ नहीं पाई", "Maaf kijiye, main samajh nahin paayi"),
     "please say it again": ("कृपया फिर से बोलिए", "Kripya phir se boliye"),
+    "voice language is hindi": ("आवाज़ की भाषा हिंदी है", "Awaaz ki bhasha Hindi hai"),
+    "voice language is hinglish": ("आवाज़ की भाषा हिंग्लिश है", "Awaaz ki bhasha Hinglish hai"),
+    "say english mode to switch": ("अंग्रेज़ी के लिए 'English mode' कहिए", "English ke liye 'English mode' kahiye"),
     "i heard you, but i did not catch which item or person you asked about": (
         "मैंने सुना, लेकिन समझ नहीं पाई कि आप किस चीज़ या व्यक्ति के बारे में पूछ रहे हैं",
         "Maine suna, lekin samajh nahin paayi ki aap kis cheez ya vyakti ke baare mein pooch rahe hain"),
