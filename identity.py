@@ -59,6 +59,7 @@ class EntityResolver:
     COLOR_WINDOW = 30          # frames of colour readings kept per track
     COLOR_MIN_VOTES = 8        # need at least this many readings to name
     COLOR_MAJORITY = 0.60      # winning colour must have >= 60% of readings
+    RECOLOUR_MAJORITY = 0.80   # a named object is renamed only on a clear, full window
     MATCH_THRESHOLD = 0.50     # minimum appearance correlation to re-identify
     PROXIMITY_RADIUS_PX = 200  # position bonus fades to 0 at this distance
     PROXIMITY_WEIGHT = 0.30    # how much position can add to the score
@@ -74,6 +75,7 @@ class EntityResolver:
         self.entity_claimed_at = {}   # entity_id -> (tid, time)
         self.track_last_seen = {}     # tid -> time (for pruning old buffers)
         self.dirty = set()            # entity ids that changed since last save
+        self.renamed = []             # (old name, new name) waiting for memory_db.rename
         self._counter = 0
         for eid in self.entities:
             try:
@@ -123,8 +125,7 @@ class EntityResolver:
         self.track_last_seen[tid] = now
         # Colour vote for this track
         votes = self.color_votes.setdefault(tid, deque(maxlen=self.COLOR_WINDOW))
-        if color:
-            votes.append(color)
+        votes.append(color or "")      # "" = no clear colour (colour_name.py): a vote too
 
         eid = self.track_to_entity.get(tid)
         if eid is not None and self.entities.get(eid, {}).get("category") != category:
@@ -167,10 +168,29 @@ class EntityResolver:
         if ent.get("name") is None and len(votes) >= self.COLOR_MIN_VOTES:
             winner, count = Counter(votes).most_common(1)[0]
             if count / len(votes) >= self.COLOR_MAJORITY:
-                ent["color"] = winner
-                ent["name"] = self._unique_name(f"{winner} {category}", eid)
-                self.dirty.add(eid)
+                self._set_colour(eid, ent, winner, category)
+        elif ent.get("name") and len(votes) >= self.COLOR_WINDOW:
+            # Field test 18 Dec: names frozen by the old colour reader ("orange chair"
+            # for a brown chair) stayed forever. A full window that clearly says
+            # something else renames the object once ("orange chair" -> "chair").
+            winner, count = Counter(votes).most_common(1)[0]
+            if winner != (ent.get("color") or "") and count / len(votes) >= self.RECOLOUR_MAJORITY:
+                old = ent["name"]
+                self._set_colour(eid, ent, winner, category)
+                if ent["name"] != old:
+                    self.renamed.append((old, ent["name"]))
+                votes.clear()
         return eid
+
+    def _set_colour(self, eid, ent, colour, category):
+        ent["color"] = colour or None
+        ent["name"] = self._unique_name(f"{colour} {category}" if colour else category, eid)
+        self.dirty.add(eid)
+
+    def pop_renamed(self):
+        """[(old name, new name)] since the last call, for the memory database."""
+        out, self.renamed = self.renamed, []
+        return out
 
     def name_of(self, eid):
         """Stable memory name ('white cup'), or None if not settled yet."""
