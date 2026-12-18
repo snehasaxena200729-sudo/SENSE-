@@ -9,7 +9,7 @@ two lists of boxes are merged before SENSE's usual checks:
   * its class names become SENSE names ("cell_phone" / "Mobile" -> "phone"),
   * its track ids are moved up by ID_OFFSET so they never clash with COCO's,
   * when both models see the same kind of thing in the same place, ONE box is
-    kept (this model's: it was trained on this home), so nothing is said twice.
+    kept, under one steady track id (see Merger), so nothing is said twice.
 
 Where the weights are looked for, first match wins:
     --household-model PATH   (command line)
@@ -29,7 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ENV_KEY = "SENSE_HOUSEHOLD_MODEL"
 CANDIDATES = ("models/household.pt", "household.pt", "models/best.pt", "best.pt", "weights.pt")
 ID_OFFSET = 1_000_000          # household track ids start here (COCO's are small numbers)
-SAME_THING_IOU = 0.5           # two boxes of the same SENSE name overlapping this much are one thing
+LINK_IOU = 0.3                 # two boxes of the same SENSE name overlapping this much are one thing
 MIN_ULTRALYTICS = (8, 4, 0)    # first version with YOLO26
 
 # Roboflow class names -> the SENSE word (what is said, remembered and asked for).
@@ -135,17 +135,60 @@ def _iou(a, b):
     return inter / union if union > 0 else 0.0
 
 
-def merge(coco, house, coco_to_sense):
-    """COCO + household boxes, without the same thing twice: a COCO box is dropped
-    when a household box of the same SENSE name overlaps it (SAME_THING_IOU).
+class Merger:
+    """COCO + household boxes, the same thing said once, with ONE steady track id.
+
+    Field test 18 Dec: a bottle in the hand was never announced. Swapping the
+    COCO box for the household box (and back) gave the object a new track id
+    each time, so it never reached the 4 steady frames SENSE needs, and a weak
+    household box could replace a strong COCO one. Now:
+      * when both models see the same kind of thing in the same place, the COCO
+        box is kept (its tracker is the steady one) with the higher of the two
+        scores, and the household box is dropped;
+      * the household track is linked to that COCO track, so when COCO loses
+        the object for a frame (a bottle half hidden by fingers), the household
+        box carries on under the SAME id and class name;
+      * things only the household model knows (keys, inhaler, ...) pass as they are.
     coco_to_sense: COCO class name -> SENSE name (or None for classes SENSE ignores)."""
-    keep = []
-    for c in coco:
-        s = "person" if c.name == "person" else coco_to_sense(c.name)
-        if s and any(h.name == s and _iou(c.xyxy, h.xyxy) >= SAME_THING_IOU for h in house):
-            continue
-        keep.append(c)
-    return keep + list(house)
+
+    LINK_KEEP_S = 5.0
+
+    def __init__(self, coco_to_sense):
+        self.coco_to_sense = coco_to_sense
+        self.links = {}      # household track id -> (coco id, coco name, coco cls id, time)
+
+    def _sense(self, d):
+        return "person" if d.name == "person" else self.coco_to_sense(d.name)
+
+    def merge(self, coco, house, now=0.0):
+        out = list(coco)
+        senses = [self._sense(c) for c in coco]
+        for h in house:
+            best, best_iou = None, LINK_IOU
+            for i, c in enumerate(out[:len(coco)]):
+                if senses[i] == h.name:
+                    ov = _iou(c.xyxy, h.xyxy)
+                    if ov >= best_iou:
+                        best, best_iou = i, ov
+            if best is not None:
+                c = out[best]
+                self.links[h.track_id] = (c.track_id, c.name, c.cls_id, now)
+                if h.conf > c.conf:
+                    out[best] = Det(c.name, c.track_id, h.conf, c.xyxy, c.cls_id, c.source)
+                continue
+            link = self.links.get(h.track_id)
+            if link and now - link[3] <= self.LINK_KEEP_S and link[0] not in {c.track_id for c in coco}:
+                out.append(Det(link[1], link[0], h.conf, h.xyxy, -1, "household"))
+            else:
+                out.append(h)
+        if len(self.links) > 500:
+            self.links = {k: v for k, v in self.links.items() if now - v[3] <= self.LINK_KEEP_S}
+        return out
+
+
+def merge(coco, house, coco_to_sense, now=0.0):
+    """One-frame merge (no memory between frames); see Merger."""
+    return Merger(coco_to_sense).merge(coco, house, now)
 
 
 class FrameReport:

@@ -76,6 +76,7 @@ import household
 household_det, _household_msg = household.create(args.household_model)
 print(_household_msg)
 detector_report = household.FrameReport()
+household_merger = household.Merger(lambda n: ALLOWED_ITEMS.get(n))   # one steady id per thing
 # "Careful, the gas is still on" from the household model's flame/knob classes (gas_watch.py)
 import gas_watch
 gas = gas_watch.GasWatch()
@@ -189,7 +190,8 @@ last_guide_seen = (0.0, [])                              # (time, observations) 
 # confident ON AVERAGE (exponential moving average per track) and consistent
 # for several frames before SENSE believes it. Small items are confused most.
 MIN_CONFIDENCE = {"phone": 0.55, "remote": 0.55, "mouse": 0.55, "cup": 0.50,
-                  "bottle": 0.45, "book": 0.50, "laptop": 0.50, "person": 0.50}
+                  "bottle": 0.45, "book": 0.50, "laptop": 0.50, "person": 0.50,
+                  "chair": 0.60}   # chair: phantom "orange chair" in the field test of 18 Dec
 DEFAULT_MIN_CONFIDENCE = 0.50
 CONF_SMOOTHING = 0.3            # EMA weight of the newest frame
 MIN_FRAMES_TO_CONFIRM = 4       # was 2
@@ -1843,7 +1845,7 @@ while True:
                 household_det = None
         detector_report.report(detections, house_dets, house_ms)
         if house_dets is not None:
-            detections = household.merge(detections, house_dets, lambda n: ALLOWED_ITEMS.get(n))
+            detections = household_merger.merge(detections, house_dets, current_time)
         gas_msg = gas.update([(d.name, d.conf) for d in detections], current_time)
         if gas_msg:   # safety: said even in quiet mode, and between direction steps
             notifier.push(P1, "gas:off" if gas_msg == gas_watch.NOW_OFF else "gas:on", gas_msg)

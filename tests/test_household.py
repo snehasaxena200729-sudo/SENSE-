@@ -77,12 +77,36 @@ def D(name, tid, box, conf=0.8, source="coco"):
 class Merge(unittest.TestCase):
     COCO_TO_SENSE = {"cell phone": "phone", "bottle": "bottle", "chair": "chair"}.get
 
-    def test_same_thing_kept_once(self):
-        coco = [D("cell phone", 3, (100, 100, 200, 300)), D("chair", 4, (400, 100, 600, 500))]
-        house = [D("phone", H.ID_OFFSET + 1, (105, 98, 202, 296), source="household")]
+    def test_same_thing_kept_once_as_the_coco_track(self):
+        coco = [D("cell phone", 3, (100, 100, 200, 300), conf=0.4), D("chair", 4, (400, 100, 600, 500))]
+        house = [D("phone", H.ID_OFFSET + 1, (105, 98, 202, 296), conf=0.9, source="household")]
         out = H.merge(coco, house, self.COCO_TO_SENSE)
-        self.assertEqual([d.name for d in out], ["chair", "phone"])
-        self.assertEqual(out[1].source, "household")
+        self.assertEqual([(d.name, d.track_id) for d in out], [("cell phone", 3), ("chair", 4)])
+        self.assertEqual(out[0].conf, 0.9)            # the stronger score of the two
+
+    def test_weak_household_box_does_not_replace_a_strong_coco_box(self):
+        coco = [D("bottle", 5, (100, 100, 200, 300), conf=0.8)]
+        house = [D("bottle", H.ID_OFFSET + 7, (100, 100, 200, 300), conf=0.2, source="household")]
+        out = H.merge(coco, house, self.COCO_TO_SENSE)
+        self.assertEqual([(d.name, d.track_id, d.conf) for d in out], [("bottle", 5, 0.8)])
+
+    def test_bottle_in_hand_keeps_one_id_when_coco_loses_it(self):
+        """Field test 18 Dec: the id flipped between the two models every frame."""
+        m = H.Merger(self.COCO_TO_SENSE)
+        hb = lambda c=0.7: D("bottle", H.ID_OFFSET + 2, (100, 100, 160, 300), conf=c, source="household")
+        ids = []
+        for t in range(8):
+            coco = [D("bottle", 9, (102, 101, 161, 298), conf=0.6)] if t % 2 == 0 else []
+            out = m.merge(coco, [hb()], now=t * 0.1)
+            self.assertEqual(len(out), 1)
+            ids.append((out[0].track_id, out[0].name))
+        self.assertEqual(set(ids), {(9, "bottle")})
+
+    def test_link_is_forgotten_after_a_while(self):
+        m = H.Merger(self.COCO_TO_SENSE)
+        hb = D("bottle", H.ID_OFFSET + 2, (100, 100, 160, 300), source="household")
+        m.merge([D("bottle", 9, (100, 100, 160, 300))], [hb], now=0)
+        self.assertEqual(m.merge([], [hb], now=10)[0].track_id, H.ID_OFFSET + 2)
 
     def test_different_things_or_places_both_kept(self):
         coco = [D("cell phone", 3, (100, 100, 200, 300)), D("bottle", 5, (100, 100, 200, 300))]
