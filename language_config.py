@@ -255,6 +255,46 @@ def audio_level(samples):
 TRANSCRIBE_OPTIONS = {"fp16": False, "temperature": 0.0, "condition_on_previous_text": False}
 
 
+# A whole English transcript is not trusted below this average log-probability:
+# the same limit whisper.transcribe uses to decide a pass "failed". With the old
+# default (temperature fallback) Whisper then retried with random sampling, which
+# is where "...this التي justification foridosub desarrollate..." came from
+# (Mac, 18 Dec, when Sneha only said "ready").
+MIN_AVG_LOGPROB = -1.0
+
+
+def transcript_doubt(result):
+    """Why a recognize_whisper(show_dict=True) result is not real speech
+    ('repeated words', 'low confidence', 'no speech'), or None when it is kept."""
+    if not isinstance(result, dict):
+        return None
+    segs = [s for s in (result.get("segments") or []) if isinstance(s, dict) and (s.get("text") or "").strip()]
+    if not segs:
+        return None
+    if any((s.get("compression_ratio") or 0) > MAX_COMPRESSION_RATIO for s in segs):
+        return "repeated words"
+    weights = [max(1, len(s["text"].strip())) for s in segs]
+    logprob = sum((s.get("avg_logprob") or 0.0) * w for s, w in zip(segs, weights)) / sum(weights)
+    if logprob < MIN_AVG_LOGPROB:
+        return f"low confidence ({logprob:.2f})"
+    if all((s.get("no_speech_prob") or 0) > NO_SPEECH_PROB for s in segs) and logprob < -0.5:
+        return "no speech"
+    return None
+
+
+def foreign_script(text):
+    """True when Whisper wrote letters that are neither Roman nor Devanagari
+    (Arabic, Cyrillic, Chinese, ...): SENSE never expects those, so the
+    transcript is a mishearing, not a question."""
+    import unicodedata
+    for ch in text or "":
+        if ch.isalpha() and not ch.isascii():
+            name = unicodedata.name(ch, "")
+            if not name.startswith(("LATIN", "DEVANAGARI")):
+                return True
+    return False
+
+
 def to_16k_float(raw, rate, width):
     """Microphone bytes (any rate, 8/16/32-bit mono) -> 16 kHz float32 for Whisper.
 

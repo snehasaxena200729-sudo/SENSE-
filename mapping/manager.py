@@ -262,6 +262,10 @@ class HomeMap:
                   if not p["name"].startswith(("my ", "parents'"))]
         return [n for n in names if n != "my room"][:12]
 
+    def guiding(self):
+        """True while directions are running (SENSE is waiting for 'ready' / 'next')."""
+        return bool(self.nav is not None and self.nav.busy and self.teach is None)
+
     @_safe
     def guide(self, text, now=None, heading=0.0):
         """While directions are running: 'next', 'repeat', 'stop', 'how many steps left',
@@ -352,6 +356,9 @@ class _Disabled:
 
     observe = handle
     guide = handle
+
+    def guiding(self):
+        return False
 
 
 def create(session_id, conn=None, cfg=None, download=True):
