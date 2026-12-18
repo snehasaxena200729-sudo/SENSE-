@@ -44,6 +44,9 @@ parser.add_argument("--source", default="0",
                     help="Camera index (e.g. 0) or path to a video file for repeatable testing")
 parser.add_argument("--scene-model", default="yolov8n-oiv7.pt",
                     help="door/stairs model; try yolov8s-oiv7.pt if tools/check_doors.py shows it sees your door better")
+parser.add_argument("--household-model", default=None,
+                    help="your own Roboflow/YOLO weights (.pt), run beside the COCO model "
+                         "(default: models/household.pt in the sense folder, if it is there)")
 args = parser.parse_args()
 video_source = int(args.source) if args.source.isdigit() else args.source
 
@@ -66,6 +69,11 @@ def _stash_raw_detections(predictor):
 
 
 model.add_callback("on_predict_postprocess_end", _stash_raw_detections)
+
+# Sneha's household-object model (household.py), run beside the COCO model.
+import household
+household_det, _household_msg = household.create(args.household_model)
+print(_household_msg)
 
 
 def raw_detection_box(tracked_box, conf, cls_id):
@@ -254,6 +262,10 @@ HAZARD_ITEMS = {
     "suitcase": "suitcase", "bench": "bench", "bicycle": "bicycle",
 }
 ALLOWED_ITEMS.update(HAZARD_ITEMS)
+if household_det is not None:                 # its classes are SENSE names already
+    for _hn in household_det.classes():
+        if _hn != "person":
+            ALLOWED_ITEMS.setdefault(_hn, _hn)
 HAZARD_NAMES = set(HAZARD_ITEMS.values())
 # "my cup" = ONE physical cup, never every cup (personal/)
 personal_items = personal.create(SESSION_ID, known_objects, set(ALLOWED_ITEMS.values()))
@@ -1811,10 +1823,19 @@ while True:
         # own per-class confidence gates below still decide what is announced.
         results = model.track(frame, persist=True, conf=0.10, tracker="bytetrack.yaml", verbose=False)
         boxes = results[0].boxes
+        detections = household.from_boxes(boxes, model.names)
+        if household_det is not None:
+            try:
+                detections = household.merge(detections, household_det.track(frame),
+                                             lambda n: ALLOWED_ITEMS.get(n))
+            except Exception as e:  # noqa: BLE001  the COCO model alone still works
+                print(f"🏠🔎 Household model error ({e}); using the COCO model only.")
+                household_det = None
     else:
         # Foundation fix 2: no stale boxes. Objects keep their identity in
         # continuity.py while YOLO is skipped, but nothing old is shown or used.
         boxes = None
+        detections = []
     continuity_dets = []
 
     candidates = []
@@ -1826,20 +1847,20 @@ while True:
     enrol_candidates = []     # (eye px, track id, face embedding) while enrolling
     guide_seen = []           # confirmed sightings this frame, for "find my ..." guidance
 
-    if boxes is not None and boxes.id is not None:
-        for box in boxes:
-            raw_name = model.names[int(box.cls[0])]
-            track_id = int(box.id[0])
-            conf = float(box.conf[0])
+    if detections:
+        for det in detections:       # COCO and household boxes (household.py), one shape
+            raw_name = det.name
+            track_id = det.track_id
+            conf = det.conf
             track_last_seen[track_id] = current_time
-            x1, y1, x2, y2 = map(int, box.xyxy[0])
+            x1, y1, x2, y2 = det.xyxy
             center_x = int((x1 + x2) / 2)
             center_y = int((y1 + y2) / 2)
 
             # Persistent identity + proximity for things you can walk into
             sense_name = "person" if raw_name == "person" else HAZARD_ITEMS.get(raw_name)
             if sense_name in CONTINUITY_CLASSES:
-                rb = raw_detection_box((x1, y1, x2, y2), conf, int(box.cls[0]))
+                rb = raw_detection_box((x1, y1, x2, y2), conf, det.cls_id)
                 bx = (max(0, rb[0]), max(0, rb[1]), min(frame_width, rb[2]), min(frame_height, rb[3]))
                 if sense_name == "person":
                     eye_t, eye_px_c = face_eye_px.get(track_id, (0.0, None))
@@ -1889,7 +1910,7 @@ while True:
                 "conf": conf,
                 "box": (x1, y1, x2, y2),
                 "center": (center_x, center_y),
-                "cls_id": int(box.cls[0]),
+                "cls_id": det.cls_id,
             })
 
     if should_run_yolo:
