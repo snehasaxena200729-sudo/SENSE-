@@ -50,6 +50,17 @@ _NOT_NEXT = {"read", "red", "reed", "head", "bed", "dead", "need", "text", "nest
 # sentence from noise (Mac, 18 Dec: 'ahhhhh, he is at a easy spot like this...'
 # for "ready"). Ask again instead of answering it as a question.
 GARBLED_WORDS = 10
+# Words that make a short reply a real SENSE command or question, which must still
+# go through while directions run ("read this", "who is here", "where is my phone").
+CHATTER_MAX_WORDS = 3
+COMMAND_WORDS = {
+    "where", "what", "what's", "whats", "who", "who's", "whose", "which", "how", "when", "why",
+    "read", "find", "show", "tell", "describe", "colour", "color", "count", "remind", "reminder",
+    "reminders", "time", "date", "day", "call", "help", "look", "see", "take", "lead", "guide",
+    "navigate", "remember", "learn", "teach", "save", "forget", "mode", "hindi", "english",
+    "hinglish", "louder", "softer", "slower", "faster", "volume", "speed", "dismiss", "snooze",
+    "this", "is", "my", "sos", "emergency", "bachao", "kahan", "kya", "kaun", "kitna", "kitne",
+}
 REPEAT_WORDS = {
     "repeat", "again", "say again", "say it again", "say that again", "repeat that", "what",
     "pardon", "sorry", "what did you say", "come again", "one more time", "repeat please",
@@ -411,7 +422,24 @@ class Navigator:
             return self._advance(heading, now)
         if len(t.split()) > GARBLED_WORDS:
             return "Sorry, I didn't catch that. Say ready, repeat, or stop."
+        if self._chatter(t):
+            return "I'm still giving directions. Say next, repeat, or stop."
         return None
+
+    def _chatter(self, t):
+        """A short reply that is no SENSE command ('then...', 'good idea', 'hmm'):
+        while guiding it stays here instead of reaching the question code, which
+        answered 'good idea' with 'I can see the chair is orange' (Sneha, 18 Dec)."""
+        words = t.split()
+        if not words or len(words) > CHATTER_MAX_WORDS or set(words) & COMMAND_WORDS:
+            return False
+        try:                          # any intent SENSE knows ("be quiet", "speak slower")
+            import answers
+            if answers.classify_intent(t) != "WHERE":
+                return False
+        except Exception:             # noqa: BLE001  never let this break directions
+            pass
+        return not any(re.search(r"\b%s\b" % re.escape(n), t) for n in self.plan.names() if len(n) > 2)
 
     def _heard_place(self, raw, t):
         """The place in an answer to 'where are you now?'. More forgiving than a
