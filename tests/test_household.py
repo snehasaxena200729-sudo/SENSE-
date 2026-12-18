@@ -1,0 +1,92 @@
+"""household.py: Sneha's Roboflow model beside the COCO model (no model files needed)."""
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import household as H  # noqa: E402
+
+
+class Names(unittest.TestCase):
+    def test_sense_names(self):
+        self.assertEqual(H.sense_name("Cell_Phone"), "phone")
+        self.assertEqual(H.sense_name("water-bottle"), "bottle")
+        self.assertEqual(H.sense_name("Spectacles"), "glasses")
+        self.assertEqual(H.sense_name("Hair  Brush"), "hair brush")
+        self.assertEqual(H.sense_name("sofa"), "couch")
+
+    def test_ultralytics_version(self):
+        self.assertTrue(H.ultralytics_ok("8.4.0"))
+        self.assertTrue(H.ultralytics_ok("8.4.247"))
+        self.assertFalse(H.ultralytics_ok("8.3.253"))
+        self.assertFalse(H.ultralytics_ok("8.0.196"))
+
+
+class Weights(unittest.TestCase):
+    def test_search_order(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(H.find_weights(env={}, root=d))
+            os.makedirs(os.path.join(d, "models"))
+            open(os.path.join(d, "best.pt"), "w").close()
+            self.assertEqual(H.find_weights(env={}, root=d), os.path.join(d, "best.pt"))
+            open(os.path.join(d, "models", "household.pt"), "w").close()
+            self.assertEqual(H.find_weights(env={}, root=d), os.path.join(d, "models", "household.pt"))
+            self.assertEqual(H.find_weights(env={H.ENV_KEY: "x.pt"}, root=d), os.path.join(d, "x.pt"))
+            self.assertEqual(H.find_weights("/a/b.pt", env={H.ENV_KEY: "x.pt"}, root=d), "/a/b.pt")
+
+    def test_missing_file_is_not_an_error(self):
+        det, msg = H.create("/no/such/file.pt")
+        self.assertIsNone(det)
+        self.assertIn("not found", msg)
+
+    def test_loader(self):
+        class FakeModel:
+            names = {0: "Cell_Phone", 1: "keys", 2: "Medicine"}
+        with tempfile.NamedTemporaryFile(suffix=".pt") as f:
+            det, msg = H.create(f.name, loader=lambda p: FakeModel())
+        self.assertEqual(det.classes(), ["keys", "medicine", "phone"])
+        self.assertIn("Household model on", msg)
+
+
+def D(name, tid, box, conf=0.8, source="coco"):
+    return H.Det(name, tid, conf, box, 0 if source == "coco" else -1, source)
+
+
+class Merge(unittest.TestCase):
+    COCO_TO_SENSE = {"cell phone": "phone", "bottle": "bottle", "chair": "chair"}.get
+
+    def test_same_thing_kept_once(self):
+        coco = [D("cell phone", 3, (100, 100, 200, 300)), D("chair", 4, (400, 100, 600, 500))]
+        house = [D("phone", H.ID_OFFSET + 1, (105, 98, 202, 296), source="household")]
+        out = H.merge(coco, house, self.COCO_TO_SENSE)
+        self.assertEqual([d.name for d in out], ["chair", "phone"])
+        self.assertEqual(out[1].source, "household")
+
+    def test_different_things_or_places_both_kept(self):
+        coco = [D("cell phone", 3, (100, 100, 200, 300)), D("bottle", 5, (100, 100, 200, 300))]
+        house = [D("phone", H.ID_OFFSET + 1, (500, 100, 600, 300), source="household"),
+                 D("keys", H.ID_OFFSET + 2, (100, 100, 200, 300), source="household")]
+        out = H.merge(coco, house, self.COCO_TO_SENSE)
+        self.assertEqual(len(out), 4)
+
+    def test_from_boxes_offsets_ids(self):
+        class B:
+            def __init__(self, k, i, c, xyxy):
+                self.cls, self.id, self.conf, self.xyxy = [k], [i], [c], [xyxy]
+
+        class Boxes(list):
+            id = True
+        boxes = Boxes([B(0, 7, 0.9, (1.2, 2.0, 30.7, 40.0))])
+        out = H.from_boxes(boxes, {0: "Mobile"}, "household", H.ID_OFFSET, H.sense_name)
+        self.assertEqual((out[0].name, out[0].track_id, out[0].cls_id, out[0].xyxy),
+                         ("phone", H.ID_OFFSET + 7, -1, (1, 2, 30, 40)))
+        coco = H.from_boxes(boxes, {0: "cell phone"})
+        self.assertEqual((coco[0].name, coco[0].track_id, coco[0].cls_id), ("cell phone", 7, 0))
+        Boxes.id = None
+        self.assertEqual(H.from_boxes(boxes, {0: "x"}), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
