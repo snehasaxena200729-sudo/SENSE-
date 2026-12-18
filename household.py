@@ -148,6 +148,24 @@ def merge(coco, house, coco_to_sense):
     return keep + list(house)
 
 
+class FrameReport:
+    """Prints, for the first few detector frames, how many boxes each model gave and
+    how long the household model took, so a log shows at once which part is quiet."""
+
+    def __init__(self, frames=5, printer=print):
+        self.left = frames
+        self.printer = printer
+
+    def report(self, coco, house, house_ms):
+        if self.left <= 0:
+            return
+        self.left -= 1
+        h = "off" if house is None else f"{len(house)} boxes in {house_ms:.0f} ms"
+        names = sorted({d.name for d in coco} | {d.name for d in (house or [])})
+        self.printer(f"🔎 Detector check: standard model {len(coco)} boxes, household model {h}"
+                     + (f" ({', '.join(names[:8])})" if names else ""))
+
+
 class HouseholdDetector:
     """The loaded model; track(frame) -> [Det] with SENSE names and offset ids."""
 
@@ -165,9 +183,16 @@ class HouseholdDetector:
         return from_boxes(res[0].boxes, self.raw_names, "household", ID_OFFSET, sense_name)
 
 
-def create(cli_path=None, loader=None):
-    """(HouseholdDetector or None, message to print). Never raises."""
-    path = find_weights(cli_path)
+OFF_WORDS = {"off", "none", "no", "0", "false"}
+
+
+def create(cli_path=None, loader=None, env=None):
+    """(HouseholdDetector or None, message to print). Never raises.
+    --household-model off (or SENSE_HOUSEHOLD_MODEL=off) turns the model off."""
+    env = os.environ if env is None else env
+    if str(cli_path or env.get(ENV_KEY, "")).strip().lower() in OFF_WORDS:
+        return None, "🏠🔎 Household model: off (turned off with --household-model off)."
+    path = find_weights(cli_path, env)
     if path is None:
         return None, ("🏠🔎 Household model: none (put your Roboflow weights in the sense folder as "
                       "models/household.pt to use it).")

@@ -46,7 +46,8 @@ parser.add_argument("--scene-model", default="yolov8n-oiv7.pt",
                     help="door/stairs model; try yolov8s-oiv7.pt if tools/check_doors.py shows it sees your door better")
 parser.add_argument("--household-model", default=None,
                     help="your own Roboflow/YOLO weights (.pt), run beside the COCO model "
-                         "(default: models/household.pt in the sense folder, if it is there)")
+                         "(default: models/household.pt in the sense folder, if it is there; "
+                         "'off' turns it off)")
 args = parser.parse_args()
 video_source = int(args.source) if args.source.isdigit() else args.source
 
@@ -74,6 +75,7 @@ model.add_callback("on_predict_postprocess_end", _stash_raw_detections)
 import household
 household_det, _household_msg = household.create(args.household_model)
 print(_household_msg)
+detector_report = household.FrameReport()
 # "Careful, the gas is still on" from the household model's flame/knob classes (gas_watch.py)
 import gas_watch
 gas = gas_watch.GasWatch()
@@ -1830,13 +1832,18 @@ while True:
         results = model.track(frame, persist=True, conf=0.10, tracker="bytetrack.yaml", verbose=False)
         boxes = results[0].boxes
         detections = household.from_boxes(boxes, model.names)
+        house_dets, house_ms = None, 0.0
         if household_det is not None:
             try:
-                detections = household.merge(detections, household_det.track(frame),
-                                             lambda n: ALLOWED_ITEMS.get(n))
+                _t0 = time.time()
+                house_dets = household_det.track(frame)
+                house_ms = (time.time() - _t0) * 1000
             except Exception as e:  # noqa: BLE001  the COCO model alone still works
                 print(f"🏠🔎 Household model error ({e}); using the COCO model only.")
                 household_det = None
+        detector_report.report(detections, house_dets, house_ms)
+        if house_dets is not None:
+            detections = household.merge(detections, house_dets, lambda n: ALLOWED_ITEMS.get(n))
         gas_msg = gas.update([(d.name, d.conf) for d in detections], current_time)
         if gas_msg:   # safety: said even in quiet mode, and between direction steps
             notifier.push(P1, "gas:off" if gas_msg == gas_watch.NOW_OFF else "gas:on", gas_msg)
