@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -52,6 +53,7 @@ class TestGuard(unittest.TestCase):
                 "keep reading", "when did you see my phone", "where was my bottle before", "is sneha",
                 "stop looking", "what's around me", "what time did you see the cup"]
 
+    @mock.patch("interactive.config.SCENE_DESCRIBE", False)    # SENSE_SCENE=on takes the overview ones
     def test_existing_commands_untouched(self):
         h = make_hooks(known=["Sneha"])
         qa = InteractiveQA(h, log=lambda *_: None)

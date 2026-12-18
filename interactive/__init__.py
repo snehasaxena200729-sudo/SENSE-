@@ -24,8 +24,13 @@ def create(hooks, log=print):
     llm = OllamaLLM(log=log) if config.LLM_ENABLED else None
     if llm is None:
         log("💬 Local AI model switched off (SENSE_LLM=off). Rule-based answers only.")
-    qa = InteractiveQA(hooks, llm=llm, log=log)
-    log("💬 Interactive questions on: colour, how many, left/right, describe, earlier, date and time.")
+    vision = None
+    if config.VISION_ENABLED:
+        from .vision import OllamaVision
+        vision = OllamaVision(log=log)       # warmed up at start, like the text model
+    qa = InteractiveQA(hooks, llm=llm, log=log, vision=vision)
+    log("💬 Interactive questions on: colour, how many, left/right, describe, earlier, date and time."
+        + (" Scene descriptions on (SENSE_SCENE)." if config.SCENE_DESCRIBE else ""))
     return qa
 
 
