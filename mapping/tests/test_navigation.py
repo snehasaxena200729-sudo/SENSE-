@@ -168,12 +168,12 @@ class NavigatorTests(unittest.TestCase):
         self.assertEqual(self.feed([(0.5, 90), (2.0, 90), (3.0, 90)]), [])   # getting into place: no cues
         first = self.ready()
         self.assertEqual(first, "Okay. Walk straight about 4 steps, to the pillar. "
-                                "Then turn about 45 degrees to your right.")
+                                "Then turn halfway to your right.")
         # the camera often under-reads a turn: 30 of the 45 degrees, held, is enough
         cues = self.feed([(0.5, 0), (2.0, 0), (4.0, 30), (4.3, 31), (4.6, 32)])
         self.assertEqual(len(cues), 1)
         self.assertEqual(cues[0], "Good. Now walk about 7 steps, through the kitchen door. "
-                                  "Then turn about 45 degrees to your right.")
+                                  "Then turn halfway to your right.")
         cues = self.feed([(5.0, 30), (6.0, 30), (8.0, 62), (8.3, 62), (8.6, 62)])
         self.assertEqual(cues, ["Good. Now walk 1 step. That is the kitchen. Then say I'm here."])
         self.assertEqual(self.nav.control("how many steps left", 62, 9), "1 step left to the kitchen.")
@@ -208,9 +208,9 @@ class NavigatorTests(unittest.TestCase):
     def test_first_turn_then_opposite_turn(self):
         # from the doorway of my room, facing out: straight, left, left ... ; a start
         # that begins with a turn must see that turn before the next one counts
-        first = self.go("parents' room", "mandir")            # facing the mandir: turn right first
+        first = self.go("hall sofa", "mandir")                # facing the mandir: turn right first
         self.assertIn("Stand facing the mandir.", first)
-        self.assertEqual(self.ready(), "Okay. Turn right. Then walk 2 steps, to the hall sofa. Then turn left.")
+        self.assertEqual(self.ready(), "Okay. Turn right. Then walk about 3 steps. Then turn left.")
         step = self.nav.steps[1]
         self.assertEqual(step.targets, [90.0, 0.0])
         self.assertEqual(self.feed([(2.0, 0), (2.7, 0), (3.4, 0)]), [])    # not turned yet: nothing
@@ -221,10 +221,10 @@ class NavigatorTests(unittest.TestCase):
         self.assertEqual(self.nav.i, 2)
 
     def test_a_missed_first_turn_does_not_block(self):
-        self.go("kitchen", "mandir")                           # turn left, walk 2, then turn right
+        self.go("parents' sofa", "hall sofa")                 # turn left, walk 9, then turn right
         self.assertTrue(self.ready().startswith("Okay. Turn left."))
         self.assertEqual(self.nav.steps[1].targets, [-90.0, 0.0])          # back to the start heading: must wait
-        self.go("stove", "mandir")
+        self.go("main gate", "my bed")                        # turn left, walk, then turn around
         self.ready()
         targets = self.nav.steps[1].targets
         if abs(targets[-1]) > 45:                                          # the final turn alone counts
@@ -238,8 +238,13 @@ class NavigatorTests(unittest.TestCase):
                 self.assertIn("Walk straight", self.nav.control(heard, 0, 1))
                 self.nav.reset()
         self.go("kitchen", "main gate")
-        for heard in ("not ready", "wait", "where is the red bottle", "red"):
-            with self.subTest(heard=heard):
+        self.assertIsNone(self.nav.control("where is the red bottle", 0, 1))
+        for heard in ("not ready", "wait", "red", "then...", "Good idea.", "hmm"):
+            with self.subTest(heard=heard):     # stays in the directions, does not move on
+                self.assertEqual(self.nav.control(heard, 0, 1),
+                                 "I'm still giving directions. Say next, repeat, or stop.")
+        for heard in ("read this", "who is here", "be quiet", "what time is it", "this is Sneha"):
+            with self.subTest(heard=heard):     # real commands still go through
                 self.assertIsNone(self.nav.control(heard, 0, 1))
         garbage = ("Ahhhhh, he is at a easy spot like this. It's the red man from a pedal guard "
                    "handle for wearing-off space all rear...")
@@ -290,7 +295,7 @@ class NavigatorTests(unittest.TestCase):
         self.assertFalse(self.nav.busy)
         self.go("kitchen")
         self.assertIn("Where in the hall", self.nav.control("in the hall", 0, 1))
-        self.assertIn("about 6 steps", self.nav.control("near the mandir", 0, 2))
+        self.assertIn("1 step away", self.nav.control("near the mandir", 0, 2))   # beside the kitchen door
 
     def test_where_answer_is_forgiving(self):
         # Sneha's Mac: "take me to the kitchen" -> "where are you now?" -> "balcony door"
@@ -529,3 +534,108 @@ class DriftTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FinishingATurnTests(unittest.TestCase):
+    """Sneha's test (18 Dec): a turn counts at half of it, and the rest of that same
+    turn was read as the wrong way for the next one ("Other way. Turn left.")."""
+
+    def nav(self, steps):
+        n = Navigator(FloorPlan.load())
+        n.state, n.goal = "guiding", FloorPlan.load().find("kitchen")
+        n.steps, n.remaining = steps, [5] * len(steps)
+        n._start_step(0.0, 0.0)
+        return n
+
+    def ramp(self, n, headings, t):
+        said = []
+        for h in headings:
+            t += 0.25
+            c = n.observe(h, t)
+            if c:
+                said.append(c)
+        return said, t
+
+    def test_rest_of_a_right_turn_is_not_the_wrong_way_for_a_left(self):
+        from mapping.navigate import Step
+        n = self.nav([Step("turn sharp right", [135.0]), Step("walk, then turn left", [-90.0]),
+                      Step("end", [], arrive=True)])
+        # counted at 70 (half of it, held a moment), then the rest of the turn to 135
+        said, t = self.ramp(n, list(range(0, 71, 10)) + [70] * 3 + list(range(80, 136, 10)) + [135] * 16, 0.0)
+        self.assertEqual(said, ["walk, then turn left"])
+        said, t = self.ramp(n, [120, 100, 80, 60, 45, 45, 45, 45], t)
+        self.assertEqual(said, ["end"])
+
+    def test_rest_of_a_turn_around_is_not_the_wrong_way(self):
+        from mapping.navigate import Step
+        n = self.nav([Step("turn around, walk, then turn right", [-180.0, -90.0]), Step("end", [], arrive=True)])
+        said, t = self.ramp(n, list(range(0, 111, 10)) + [110] * 3 + list(range(120, 181, 10)) + [180] * 16, 0.0)
+        self.assertEqual(said, [])
+        said, t = self.ramp(n, [200, 230, 260, 270, 270, 270, 270], t)
+        self.assertEqual(said, ["end"])
+
+    def test_sharp_turn_is_not_cut_short_by_its_end_heading(self):
+        """'Sharp right, then halfway left' ends facing right: passing 90 on the way
+        to 135 must not skip the whole instruction."""
+        from mapping.navigate import Step
+        n = self.nav([Step("sharp right, walk, halfway left", [135.0, 90.0]), Step("end", [], arrive=True)])
+        said, t = self.ramp(n, [0, 30, 60, 90, 90, 105, 120, 135] + [135] * 16, 0.0)
+        self.assertEqual(said, [])
+        self.assertEqual(n.i, 0)
+        said, t = self.ramp(n, [120, 100, 90, 90, 90, 90], t)
+        self.assertEqual(said, ["end"])
+
+    def test_turns_in_plain_words(self):
+        from mapping.floorplan import turn_words
+        self.assertEqual(turn_words(90), "turn right")
+        self.assertEqual(turn_words(-45), "turn halfway to your left")
+        self.assertEqual(turn_words(135), "turn sharp right, between right and turning around")
+        self.assertEqual(turn_words(180), "turn around")
+        self.assertIsNone(turn_words(10))
+        plan = FloorPlan.load()
+        n = Navigator(plan)
+        n.go(plan.find("main gate"), plan.find("kitchen door"), 0, 0)
+        self.assertEqual(n.control("ready", 0, 0.1), "Okay. Turn right until the pillar is in front of you. "
+                                                    "Then walk about 7 steps, to the pillar. "
+                                                    "Then turn halfway to your left.")
+
+
+class SnehaHallLayoutTests(unittest.TestCase):
+    """Sneha (18 Dec): the balcony door is straight across from the kitchen door (6 steps),
+    the diagonal to the kitchen door starts at the pillar, and her room door is in line
+    with the corner table and the TV cabinet."""
+
+    def walk(self, goal, start):
+        plan = FloorPlan.load()
+        nav = Navigator(plan)
+        said = [nav.go(plan.find(goal), plan.find(start), 0, 0), nav.control("ready", 0, 0.1)]
+        while nav.busy and "I'm here" not in said[-1]:
+            said.append(nav.control("next", 0, 1))
+        return said
+
+    def test_gate_to_kitchen_door_and_back_mirror(self):
+        there = self.walk("kitchen door", "main gate")
+        self.assertIn("Walk straight about 4 steps, to the pillar. Then turn halfway to your right.", there[1])
+        self.assertIn("walk about 7 steps", there[2])
+        back = self.walk("main gate", "kitchen door")
+        self.assertIn("Then walk about 7 steps, to the pillar. Then turn halfway to your left.", back[1])
+        self.assertIn("walk about 4 steps. The main gate will be in front of you.", back[2])
+
+    def test_balcony_door_straight_across_to_kitchen(self):
+        said = self.walk("kitchen", "balcony door")
+        self.assertEqual(said[1], "Okay. Turn around. Then walk about 7 steps, through the kitchen door. "
+                                  "After 6 steps, the mandir is on your right. That is the kitchen. Then say I'm here.")
+
+    def test_mandir_beside_the_kitchen_door(self):
+        """Sneha (18 Dec): facing the kitchen door, the mandir is on your right."""
+        plan = FloorPlan.load()
+        mandir, door = plan.find("mandir"), plan.find("kitchen door")
+        self.assertEqual(mandir.stand, door.stand)
+        from mapping.floorplan import side_words
+        self.assertEqual(side_words(mandir.side - door.side), "on your right")
+
+    def test_my_room_door_past_the_tv_cabinet(self):
+        said = self.walk("my room", "main gate")
+        self.assertIn("to the corner table", said[1])
+        self.assertIn("the tv cabinet is on your left", said[2])
+        self.assertIn("through your room door", said[2])
