@@ -230,6 +230,23 @@ class NavigatorTests(unittest.TestCase):
         if abs(targets[-1]) > 45:                                          # the final turn alone counts
             self.assertEqual(len(self.feed([(3.0, targets[-1]), (3.7, targets[-1])])), 1)
 
+    def test_misheard_ready_and_garbage(self):
+        """Mac, 18 Dec: 'ready' came back misspelled or as a long made-up sentence."""
+        for heard in ("Reddy.", "ready ready", "I am redy", "Yeah.", "Already."):
+            with self.subTest(heard=heard):
+                self.go("kitchen", "main gate")
+                self.assertIn("Walk straight", self.nav.control(heard, 0, 1))
+                self.nav.reset()
+        self.go("kitchen", "main gate")
+        for heard in ("not ready", "wait", "where is the red bottle", "red"):
+            with self.subTest(heard=heard):
+                self.assertIsNone(self.nav.control(heard, 0, 1))
+        garbage = ("Ahhhhh, he is at a easy spot like this. It's the red man from a pedal guard "
+                   "handle for wearing-off space all rear...")
+        self.assertEqual(self.nav.control(garbage, 0, 1), "Sorry, I didn't catch that. Say ready, repeat, or stop.")
+        self.assertTrue(self.nav.busy)
+        self.assertIn("Walk straight", self.nav.control("ready", 0, 2))
+
     def test_repeat_next_stop(self):
         first = self.go("stove", "main gate")
         self.assertEqual(self.nav.control("repeat", 0, 1), self.nav.steps[0].text)

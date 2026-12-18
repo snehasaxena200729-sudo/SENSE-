@@ -218,7 +218,8 @@ last_camera_move_time = 0
 # Voice hand-off queue (listener thread -> main thread).
 # The listener thread only records and transcribes, then puts the text here.
 # The main loop answers it, so all shared dicts are touched by ONE thread only.
-# Items are tuples: ("text", transcript) or ("error", message_to_speak).
+# Items are tuples: ("text", transcript), ("unclear", transcript not trusted)
+# or ("error", message_to_speak).
 voice_queue = queue.Queue()
 
 # Event detection now lives in events.py (Roadmap E2).
@@ -1544,20 +1545,34 @@ def listen_in_background(whisper_opts=None):
             # English mode means English: without a language Whisper guessed the language
             # itself, and on Sneha's Mac (16 Dec) it wrote English speech in Devanagari
             # ("किषन, काब है?"). Hindi is only listened for in Hindi / Hinglish mode.
-            text = recognizer.recognize_whisper(
+            # One pass at temperature 0 (no random retries, which invent sentences
+            # from noise), and the per-segment scores to judge the result by.
+            result = recognizer.recognize_whisper(
                 audio,
                 model=opts["model"],
                 language="english",
-                initial_prompt=whisper_prompt
-            ).strip()
+                initial_prompt=whisper_prompt,
+                show_dict=True,
+                **language_config.TRANSCRIBE_OPTIONS
+            )
+            text = (result.get("text", "") if isinstance(result, dict) else str(result)).strip()
+            doubt = language_config.transcript_doubt(result)
         else:                                 # Hindi / Hinglish (language_config.py)
             text = transcribe_hindi(audio, opts)
+            doubt = None
+        if not doubt and language_config.foreign_script(text):
+            doubt = "letters SENSE never expects"
         t_done = time.time()
         heard_as = "" if "language" not in opts else f" [heard as {hindi_whisper.last_info.get('language', '?')}]"
         print(f"👂 Heard: '{text}'{heard_as}  ⏱ recorded {t_rec - t_mic:.1f}s, Whisper {t_done - t_rec:.1f}s, "
               f"total {t_done - t0:.1f}s since space")
         if text.lower().strip(" .!?,") in WHISPER_JUNK or multilingual_commands.is_junk(text):
             voice_queue.put(("error", nothing_heard(audio, opts, text)))
+        elif doubt and not answers.is_sos_command(text):
+            # A mishearing must not be answered as a question (it was answered as
+            # "where is the red bottle"). An SOS is always passed on.
+            print(f"   ⚠️ Not trusted ({doubt}), asking again.")
+            voice_queue.put(("unclear", text))
         else:
             # Do NOT answer here: hand the text to the main thread.
             voice_queue.put(("text", text))
@@ -1636,6 +1651,10 @@ def process_voice_queue():
             return
         if kind == "text":
             answer_voice_query(payload)
+        elif kind == "unclear":
+            guiding = home_map is not None and getattr(home_map, "guiding", lambda: False)()
+            speak("Sorry, I didn't catch that. " + ("Say ready, repeat, or stop." if guiding
+                                                     else "Please say it again."))
         else:
             speak(payload)
 
