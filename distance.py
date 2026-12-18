@@ -60,6 +60,15 @@ OBJECT_SIZES = {
     "tv": (1.00, 0.35), "dog": (0.70, 0.50), "cat": (0.45, 0.30),
     "suitcase": (0.65, 0.25), "bench": (1.50, 0.30), "bicycle": (1.70, 0.15),
     "door": (2.00, 0.08), "stairs": (1.00, 0.45), "person": (1.70, 0.15),
+    # household.py (Sneha's Roboflow model): everyday things, longest side
+    "glasses": (0.14, 0.25), "keys": (0.09, 0.40), "wallet": (0.11, 0.30),
+    "medicine": (0.10, 0.50), "charger": (0.12, 0.50), "slippers": (0.27, 0.15),
+    "shoes": (0.29, 0.15), "bag": (0.40, 0.40), "pen": (0.14, 0.15),
+    "toothbrush": (0.19, 0.15), "comb": (0.18, 0.25), "watch": (0.22, 0.30),
+    "umbrella": (0.85, 0.35), "plate": (0.26, 0.20), "bowl": (0.16, 0.30),
+    "spoon": (0.17, 0.20), "pillow": (0.60, 0.25), "fan": (1.20, 0.40),
+    "dustbin": (0.40, 0.35), "bucket": (0.35, 0.30), "towel": (0.70, 0.50),
+    "earphones": (0.12, 0.60), "headphones": (0.20, 0.30), "tablet": (0.25, 0.25),
 }
 # When the longest side is cut off by the frame, the OTHER axis may still be
 # measurable: (height, width) as (metres, relative uncertainty). A door seen up
