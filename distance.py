@@ -69,6 +69,10 @@ OBJECT_SIZES = {
     "spoon": (0.17, 0.20), "pillow": (0.60, 0.25), "fan": (1.20, 0.40),
     "dustbin": (0.40, 0.35), "bucket": (0.35, 0.30), "towel": (0.70, 0.50),
     "earphones": (0.12, 0.60), "headphones": (0.20, 0.30), "tablet": (0.25, 0.25),
+    "earbuds": (0.06, 0.40), "pill organiser": (0.20, 0.30), "medicine strip": (0.12, 0.30),
+    "medicine box": (0.12, 0.40), "pill bottle": (0.09, 0.35), "inhaler": (0.10, 0.25),
+    "spacer": (0.25, 0.30), "gas stove": (0.70, 0.25), "bp monitor": (0.15, 0.30),
+    "thermometer": (0.13, 0.25), "light switch": (0.09, 0.30), "jug": (0.25, 0.30),
 }
 # When the longest side is cut off by the frame, the OTHER axis may still be
 # measurable: (height, width) as (metres, relative uncertainty). A door seen up

@@ -54,14 +54,28 @@ SYNONYMS = {
     "mouse": "mouse", "computer mouse": "mouse",
     "charger": "charger", "phone charger": "charger",
     "slipper": "slippers", "slippers": "slippers", "chappal": "slippers", "shoe": "shoes", "shoes": "shoes",
+    # Sneha's model (household-object-detection v1, 37 classes): one SENSE word per thing
+    "earbud": "earbuds", "earbuds": "earbuds",
+    "pill organizer": "pill organiser", "pill organiser box": "pill organiser", "pill organiser": "pill organiser",
+    "medicine blister strip": "medicine strip", "medicine strip": "medicine strip",
+    "medicine box": "medicine box", "pillbottle": "pill bottle", "pill bottle": "pill bottle",
+    "l shape inhaler": "inhaler", "inhaler": "inhaler",
+    "gasstove": "gas stove", "gas stove": "gas stove",
+    "blood pressure monitor": "bp monitor", "celsius": "thermometer", "thermometer": "thermometer",
+    "light switch": "light switch",
 }
+# Classes SENSE does not announce from this model: doors and stairs come from the
+# door/stairs detector (hazards.py) with distance checks, and "wall" is everywhere.
+IGNORE = {"wall", "door", "stairs"}
 
 
 def sense_name(raw):
-    """'Cell_Phone' -> 'phone', 'water-bottle' -> 'bottle', 'Hair Brush' -> 'hair brush'."""
+    """'Cell_Phone' -> 'phone', 'water-bottle' -> 'bottle', 'Hair Brush' -> 'hair brush';
+    None for a class SENSE ignores ('wall')."""
     t = re.sub(r"[_\-]+", " ", str(raw)).strip().lower()
     t = re.sub(r"\s+", " ", t)
-    return SYNONYMS.get(t, t)
+    t = SYNONYMS.get(t, t)
+    return None if t in IGNORE else t
 
 
 def find_weights(cli_path=None, env=None, root=HERE):
@@ -106,7 +120,10 @@ def from_boxes(boxes, names, source="coco", id_offset=0, rename=None):
     for box in boxes:
         k = int(box.cls[0])
         raw = names[k]
-        out.append(Det(rename(raw) if rename else raw, int(box.id[0]) + id_offset, float(box.conf[0]),
+        name = rename(raw) if rename else raw
+        if not name:
+            continue
+        out.append(Det(name, int(box.id[0]) + id_offset, float(box.conf[0]),
                        tuple(int(v) for v in box.xyxy[0]), k if source == "coco" else -1, source))
     return out
 
@@ -137,7 +154,7 @@ class HouseholdDetector:
     def __init__(self, model, path=""):
         self.model = model
         self.path = path
-        self.names = {int(k): sense_name(v) for k, v in dict(model.names).items()}
+        self.names = {int(k): sense_name(v) for k, v in dict(model.names).items() if sense_name(v)}
         self.raw_names = dict(model.names)
 
     def classes(self):

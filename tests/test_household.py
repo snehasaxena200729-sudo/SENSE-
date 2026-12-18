@@ -17,6 +17,26 @@ class Names(unittest.TestCase):
         self.assertEqual(H.sense_name("Hair  Brush"), "hair brush")
         self.assertEqual(H.sense_name("sofa"), "couch")
 
+    def test_sneha_model_classes(self):
+        """The 37 class names in models/household.pt (Roboflow, 18 Dec 2026)."""
+        raw = ["Blood-Pressure-Monitor", "Celsius", "Earbud", "Light-switch", "Phone-charger", "Pill-Organizer",
+               "SPECTACLES", "Slippers", "Stairs", "Water Bottle", "bottle", "cell-phone", "cup", "door",
+               "flame_off", "flame_on", "gasstove", "inhaler", "jug", "knob_off", "knob_on", "l_shape_inhaler",
+               "medicine blister strip", "medicine_box", "medicine_strip", "pen", "phone", "pill bottle",
+               "pill organiser box", "pillbottle", "remote", "remote control", "shoe", "spacer", "thermometer",
+               "wall", "wallet"]
+        names = {H.sense_name(r) for r in raw} - {None}
+        self.assertEqual(names, {
+            "bp monitor", "thermometer", "earbuds", "light switch", "charger", "pill organiser", "glasses",
+            "slippers", "bottle", "phone", "cup", "flame off", "flame on", "gas stove", "inhaler", "jug",
+            "knob off", "knob on", "medicine strip", "medicine box", "pen", "pill bottle", "remote", "shoes",
+            "spacer", "wallet"})
+        for r in ("wall", "door", "Stairs"):
+            self.assertIsNone(H.sense_name(r))
+        import distance
+        missing = names - set(distance.OBJECT_SIZES) - {"flame off", "flame on", "knob off", "knob on"}
+        self.assertEqual(missing, set())
+
     def test_ultralytics_version(self):
         self.assertTrue(H.ultralytics_ok("8.4.0"))
         self.assertTrue(H.ultralytics_ok("8.4.247"))
