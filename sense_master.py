@@ -77,6 +77,9 @@ household_det, _household_msg = household.create(args.household_model)
 print(_household_msg)
 detector_report = household.FrameReport()
 household_merger = household.Merger(lambda n: ALLOWED_ITEMS.get(n))   # one steady id per thing
+TRACKER_CFG = household.tracker_config()     # SENSE_TRACKER=botsort: steadier ids while the camera shakes
+if TRACKER_CFG != "bytetrack.yaml":
+    print(f"🔎 Tracker: {TRACKER_CFG} (camera-motion compensation)")
 # "Careful, the gas is still on" from the household model's flame/knob classes (gas_watch.py)
 import gas_watch
 gas = gas_watch.GasWatch()
@@ -358,6 +361,9 @@ try:  # optional question answering (interactive/ package). It only READS what t
         doors=lambda now: [(st.angle, door_ranger.describe_visible(st, now, globals().get("frame_width", 1280),
                                                                    globals().get("f_px"))[0])
                            for st in door_ranger.visible_doors(now)] if scene_hazards is not None else []))
+    if household_det is not None:   # "what colour is my wallet?": the household model can see it
+        import interactive.text as _qa_text
+        _qa_text.add_detectable(n for n in household_det.classes() if n in ALLOWED_ITEMS.values())
 except Exception as e:
     qa = None
     print(f"💬 Interactive questions off ({e})")
@@ -1831,7 +1837,7 @@ while True:
         # tracks alive with LOW-score boxes (0.1-0.25) during blur or partial
         # occlusion; filtering them out before tracking broke tracks. SENSE's
         # own per-class confidence gates below still decide what is announced.
-        results = model.track(frame, persist=True, conf=0.10, tracker="bytetrack.yaml", verbose=False)
+        results = model.track(frame, persist=True, conf=0.10, tracker=TRACKER_CFG, verbose=False)
         boxes = results[0].boxes
         detections = household.from_boxes(boxes, model.names)
         house_dets, house_ms = None, 0.0
@@ -1878,7 +1884,7 @@ while True:
             # Persistent identity + proximity for things you can walk into
             sense_name = "person" if raw_name == "person" else HAZARD_ITEMS.get(raw_name)
             if sense_name in CONTINUITY_CLASSES:
-                rb = raw_detection_box((x1, y1, x2, y2), conf, det.cls_id)
+                rb = raw_detection_box((x1, y1, x2, y2), det.lookup_conf, det.cls_id)
                 bx = (max(0, rb[0]), max(0, rb[1]), min(frame_width, rb[2]), min(frame_height, rb[3]))
                 if sense_name == "person":
                     eye_t, eye_px_c = face_eye_px.get(track_id, (0.0, None))
@@ -1930,6 +1936,7 @@ while True:
                 "box": (x1, y1, x2, y2),
                 "center": (center_x, center_y),
                 "cls_id": det.cls_id,
+                "lookup_conf": det.lookup_conf,   # the detector's own score (household.Merger)
             })
 
     if should_run_yolo:
@@ -2056,7 +2063,7 @@ while True:
 
             # "Find my ..." guidance: the detector's own box (not ByteTrack's
             # Kalman-smoothed one, which lags behind while you walk or turn)
-            gb = raw_detection_box(cand["box"], cand["conf"], cand["cls_id"])
+            gb = raw_detection_box(cand["box"], cand["lookup_conf"], cand["cls_id"])
             gb = (max(0, gb[0]), max(0, gb[1]), min(frame_width, gb[2]), min(frame_height, gb[3]))
             g_est = est if winner_name == "person" else distance.object_distance(
                 winner_name, gb, frame_width, frame_height, f_px, focal_unc=FOCAL_UNC)
@@ -2081,6 +2088,12 @@ while True:
                 is_trackable = entity_settled
                 obs_angle = spatial.world_angle(center_x, frame_width, cumulative_camera_heading)
 
+                # One physical object, one live entry: when its confirmed class flips
+                # (phone -> remote) the old name is dropped at once instead of being
+                # listed beside the new one for 2.5 s ("I see a phone and a remote")
+                # (tools/stress_detection.py, announce area: 14% of flickering objects)
+                for _stale in [k for k, v in live_memory.items() if v.get("tid") == tid and k != display_name]:
+                    del live_memory[_stale]
                 live_memory[display_name] = {
                     "last_zone": zone,
                     "last_seen": current_time,
@@ -2090,6 +2103,7 @@ while True:
                     "last_y": center_y,
                     "world_angle": obs_angle,
                     "category": winner_name,
+                    "tid": tid,
                 }
 
                 if is_trackable:
@@ -2188,7 +2202,7 @@ while True:
     if should_run_yolo:
         last_guide_seen = (current_time, guide_seen)
         if qa is not None:
-            qa.frame_done(current_time, frame_width, frame_height, frame_gray)
+            qa.frame_done(current_time, frame_width, frame_height, frame_gray, raw_frame)
         if guide.active and guide_target["kind"] in ("item", "person"):
             guide.observe(current_time, [o for o in guide_seen if guide_matches(o)], cumulative_camera_heading)
     if guide.active and guide_target["kind"] in ("door", "stairs") and scene_hazards is not None \

@@ -185,7 +185,8 @@ def colour_answer(q, snap, now, hooks, ctx):
         items = [item]
     if not items:
         return colour_from_memory(q, subj, now, hooks)
-    readings = [(i, read_colour(i.crop, hooks.colour_name, i.box, snap.frame_w, snap.frame_h, snap.scene_brightness()))
+    readings = [(i, read_colour(i.crop, hooks.colour_name, i.box, snap.frame_w, snap.frame_h, snap.scene_brightness(),
+                           snap.colour_cast()))
                 for i in items[:3]]
     if len(items) == 1:
         item, r = readings[0]
@@ -381,7 +382,8 @@ def describe_answer(q, snap, now, hooks, ctx):
         if not item.person:
             s += " I don't recognise them."
         return s + (f" I can see {len(items) - 1} more." if len(items) > 1 else "")
-    r = read_colour(item.crop, hooks.colour_name, item.box, snap.frame_w, snap.frame_h, snap.scene_brightness())
+    r = read_colour(item.crop, hooks.colour_name, item.box, snap.frame_w, snap.frame_h, snap.scene_brightness(),
+                           snap.colour_cast())
     if r.status == "clear":
         s += f" It looks {r.name}."
     elif r.status == "partial":
