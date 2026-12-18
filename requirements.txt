@@ -4,7 +4,7 @@
 #   pip freeze > requirements.lock.txt
 # on the machine where SENSE works.
 
-ultralytics          # YOLOv8 + built-in ByteTrack (also installs torch)
+ultralytics>=8.4.0   # YOLOv8, YOLO26 (household model) + built-in ByteTrack (also installs torch)
 lap                  # needed by ByteTrack; install now so Ultralytics never pip-installs it at runtime
 opencv-python>=4.8   # 4.8+ needed for the face models (YuNet 2023). camera, Lucas-Kanade optical flow, histograms, HUD window
 numpy
