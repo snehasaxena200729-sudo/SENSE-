@@ -21,6 +21,7 @@ with your back to the main gate", "stand in the kitchen doorway, facing out").
 No thread, no camera access, no storage: the main loop calls in.
 """
 
+import difflib
 import re
 
 from .floorplan import DIRS, side_words, steps_words, turn_words, wrap
@@ -34,7 +35,21 @@ NEXT_WORDS = {
     "agla", "aage", "ho gaya", "pahunch gayi", "pahunch gaya",
     "ready", "i'm ready", "im ready", "i am ready", "ready now", "i'm there now", "start", "let's go",
     "lets go", "go", "haan", "ha", "theek hai", "thik hai",
+    "yeah", "yep", "yup", "sure", "alright", "all right", "got it", "already", "ready ready",
 }
+# Short answers Whisper often misspells ("reddy", "radi", "nex"): one of these,
+# close enough, in a reply of a few words is taken as "next".
+_FUZZY_NEXT = ("ready", "next", "done", "okay")
+FUZZY_CUTOFF = 0.8          # "reddy"/"readi" match "ready"; "red"/"head" do not
+FUZZY_MAX_WORDS = 3
+# Real words one letter away from "ready" / "next" / "done": "read this" is a
+# SENSE command (read text aloud) and must never move the directions on.
+_NOT_NEXT = {"read", "red", "reed", "head", "bed", "dead", "need", "text", "nest", "none", "gone", "bone",
+             "dune", "dome", "nose", "note", "kay", "key"}
+# While guiding, a reply this long is not "ready" or "next": Whisper made up a
+# sentence from noise (Mac, 18 Dec: 'ahhhhh, he is at a easy spot like this...'
+# for "ready"). Ask again instead of answering it as a question.
+GARBLED_WORDS = 10
 REPEAT_WORDS = {
     "repeat", "again", "say again", "say it again", "say that again", "repeat that", "what",
     "pardon", "sorry", "what did you say", "come again", "one more time", "repeat please",
@@ -89,6 +104,16 @@ def _without_fillers(t):
             break
         t = new
     return t
+
+
+def _sounds_like_next(t):
+    """'reddy' / 'ready ready ready' / 'i am reddy' -> True. Only a short reply, and
+    only one of a few words, so a question is never mistaken for 'next'."""
+    words = _without_fillers(t).split()
+    if not words or len(words) > FUZZY_MAX_WORDS or {"not", "no", "wait", "don't", "dont"} & set(words):
+        return False
+    return any(difflib.get_close_matches(w, _FUZZY_NEXT, n=1, cutoff=FUZZY_CUTOFF)
+               for w in words if w not in _NOT_NEXT)
 
 
 def clean(text):
@@ -360,8 +385,10 @@ class Navigator:
         if _HOW_FAR.search(t):
             left = sum(self.remaining[self.i:])
             return f"{about(left).capitalize()} left to {the(self.goal.name)}."
-        if t in NEXT_WORDS or _without_fillers(t) in NEXT_WORDS:
+        if t in NEXT_WORDS or _without_fillers(t) in NEXT_WORDS or _sounds_like_next(t):
             return self._advance(heading, now)
+        if len(t.split()) > GARBLED_WORDS:
+            return "Sorry, I didn't catch that. Say ready, repeat, or stop."
         return None
 
     def _heard_place(self, raw, t):
