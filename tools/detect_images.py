@@ -368,3 +368,60 @@ def run_tracking(photos, coco, rng, clips_per_kind=24, log=print, tracker="bytet
                             "ids": len(set(seen))})
         log(f"   tracking: {kind} done ({len(out)} objects so far)")
     return out
+
+
+# ------------------------------------------------------------------ frame_pick.py before/after
+def _found(coco, img, gts):
+    d = predict(coco, img, COCO_NAMES, "coco")
+    rows, _, _ = score_image(gts, d, [], d)
+    rows = [r for r in rows if not r["small"]]
+    return sum(r["coco"] for r in rows), len(rows)
+
+
+def run_frame_pick(photos, coco, seed=0, log=print):
+    """Before/after numbers for frame_pick.py, with the REAL SharpPicker and LowLight.
+
+    blur:  per photo a 15-frame walk whose motion blur changes every frame
+           (1 to 27 px, as head bob does); YOLO on every 3rd frame (old rule)
+           vs the frame SharpPicker chooses in each group of 3 (same budget).
+    dark:  per photo 4 still frames of a dark room, each with its own sensor
+           noise; YOLO on the newest frame (old) vs LowLight's output."""
+    import frame_pick
+    COCO_NAMES.update(dict(coco.names))
+    rng = np.random.default_rng(seed)
+    cache = {}
+    out = {"blur_old": [0, 0], "blur_new": [0, 0]}
+    for pi, (p, g) in enumerate(photos):
+        base = cv2.imread(p)
+        ang = rng.uniform(0, 180)
+        ks = rng.choice([1, 5, 9, 15, 21, 27], 15)
+        frames = [_motion_blur(base, int(k), ang) if k > 1 else base for k in ks]
+        picker = frame_pick.SharpPicker(enabled=True)
+        old = frame_pick.SharpPicker(enabled=False)
+        for i, f in enumerate(frames):
+            gray = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
+            for key, pk in (("blur_new", picker), ("blur_old", old)):
+                if pk.should_run(gray, i, False) and i >= 3:      # first group only fills the history
+                    if (pi, i) not in cache:
+                        cache[(pi, i)] = _found(coco, f, g)
+                    a, b = cache[(pi, i)]
+                    out[key][0] += a
+                    out[key][1] += b
+        if (pi + 1) % 32 == 0:
+            log(f"   frame pick: blur {pi + 1}/{len(photos)} photos")
+    for cond in ("dark room", "very dark"):
+        o, n = [0, 0], [0, 0]
+        for pi, (p, g) in enumerate(photos):
+            base = cv2.imread(p)
+            ll = frame_pick.LowLight(enabled=True)
+            det = None
+            for k in range(4):
+                f, _ = CONDITIONS[cond](base, g, np.random.default_rng(seed * 7919 + 1000 * pi + k))
+                det = ll.frame_for_detector(f, cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), True)
+            for acc, img in ((o, f), (n, det)):
+                a, b = _found(coco, img, g)
+                acc[0] += a
+                acc[1] += b
+        out[f"{cond}_old"], out[f"{cond}_new"] = o, n
+        log(f"   frame pick: {cond} done")
+    return out

@@ -5,11 +5,12 @@
     python tools/stress_detection.py --household-model models/household.pt   # with Sneha's real household model
     python tools/stress_detection.py --compare-botsort --report report.md
 
-11,194 cases in 7 areas:
+11,194 cases in 7 areas, plus the `frames` area (384 real-YOLO cases, before/after numbers for frame_pick.py):
 
 | Area | Cases | What is checked |
 | --- | ---: | --- |
 | images | 2,048 | 128 COCO photos x 16 conditions (dim, dark, very dark, bright window, warm bulb, motion blur, out of focus, tilted 15/30 degrees, a hand over 30%/50%, 2x/3x further away, webcam grain, heavy JPEG). REAL yolov8s + a second model through household.py and household.Merger |
+| frames | 384 | frame_pick.py before/after on REAL yolov8s: sharpest-frame pick while walking, low-light averaging (see "Blur and dark rooms") |
 | tracking | 114 clips | moving-camera clips cut from the photos (pan, hand shake, walking closer, a motion-blur burst, a hand passing in front), REAL ByteTrack, and BoT-SORT for comparison |
 | merge | 1,800 | household.Merger: same thing from both models, COCO dropping frames, household-only things, two things side by side, both models losing it, the two models disagreeing on the class |
 | colour | 2,016 | the real colour classifier and read_colour() on 9 colours x 7 lights |
@@ -181,6 +182,43 @@ RESULT: PASS (11,194 cases)
   never. When the detector flickers between two classes (phone / remote) on 30% of frames, 14% of
   objects are confirmed under both names during the clip; "what do you see" now lists one name per
   object (see below).
+
+## Blur and dark rooms: what was tried (all behind flags, off by default)
+
+```
+== frames: frame_pick.py before/after, REAL yolov8s (128 photos x 3 tests)
+   walking, blur changing per frame    30.6% ->  38.4%   SENSE_SHARP_PICK=on, same YOLO budget
+   dark room, camera still             41.6% ->  44.0%   SENSE_LOWLIGHT=on
+   very dark room, camera still        29.8% ->  33.0%   SENSE_LOWLIGHT=on
+```
+
+| Tried | Result | Kept? |
+| --- | --- | --- |
+| Brighten a dark frame: CLAHE, automatic gamma, both | **worse**: dark room 40.8% -> 36.2 to 39.6%, very dark 30.1% -> 21.5 to 27.9%; also 0-2 points worse on normal photos. Brightening lifts the sensor noise with the picture | no |
+| Average the last 4 still frames, then gamma (`SENSE_LOWLIGHT=on`) | dark room +2.4, very dark +3.2 points. Only while the camera is still and the frame is dark; crops for colour and faces still come from the real frame | flag |
+| Sharpen (unsharp mask) a blurred frame | +1 point | no |
+| Pick the sharpest frame of each group of 3 while walking (`SENSE_SHARP_PICK=on`) | +7.8 points with the same number of YOLO runs (picking with hindsight would give +14) | flag |
+| Lower thresholds where it is safe (`SENSE_CONF_PROFILE=recall`) | see below | flag |
+
+**Per-class thresholds** (original, dim and warm-bulb photos; "extra" = boxes at that score with no
+label of any kind under them, a rough count of phantoms, since COCO labels are incomplete):
+
+```
+class      n    @0.25 rec/extra  @0.35        @0.45        @0.50        @0.60     SENSE now
+person     648   81.0%/ 71   76.5%/ 38   70.4%/ 20   66.7%/ 19   59.3%/ 13   0.50
+chair      102   67.6%/ 46   53.9%/ 36   35.3%/ 18   25.5%/ 12   12.7%/  3   0.60
+book        84   21.4%/  0   15.5%/  0    9.5%/  0    7.1%/  0    4.8%/  0   0.50
+bag         60   41.7%/  3   23.3%/  2   16.7%/  1   13.3%/  0   10.0%/  0   0.50
+cup         54   70.4%/  8   61.1%/  3   59.3%/  1   59.3%/  0   50.0%/  0   0.50
+plant       42   71.4%/  4   64.3%/  0   59.5%/  0   54.8%/  0   47.6%/  0   0.50
+table       39   61.5%/  2   59.0%/  0   43.6%/  0   41.0%/  0   33.3%/  0   0.50
+bottle      39   51.3%/ 24   41.0%/ 13   35.9%/  8   33.3%/  8   28.2%/  4   0.45
+```
+
+Chairs, people and bottles produce phantom boxes as soon as the threshold drops, so the field-tuned
+values stay. Books, tables, plants, bags and cups gain a lot with no or almost no extra boxes:
+`SENSE_CONF_PROFILE=recall` lowers only those (book/table/plant 0.35, bag 0.40, cup/bench 0.45).
+Small sample (39 to 84 objects per class): try it at home before the demo.
 
 ## Bugs found and fixed
 

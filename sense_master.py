@@ -77,6 +77,12 @@ household_det, _household_msg = household.create(args.household_model)
 print(_household_msg)
 detector_report = household.FrameReport()
 household_merger = household.Merger(lambda n: ALLOWED_ITEMS.get(n))   # one steady id per thing
+import frame_pick
+sharp_picker = frame_pick.SharpPicker()       # SENSE_SHARP_PICK=on
+low_light = frame_pick.LowLight()             # SENSE_LOWLIGHT=on
+if sharp_picker.enabled or low_light.enabled:
+    print(f"🔎 Detector frames: sharpest-of-3 while moving {'on' if sharp_picker.enabled else 'off'}, "
+          f"low-light averaging {'on' if low_light.enabled else 'off'}")
 TRACKER_CFG = household.tracker_config()     # SENSE_TRACKER=botsort: steadier ids while the camera shakes
 if TRACKER_CFG != "bytetrack.yaml":
     print(f"🔎 Tracker: {TRACKER_CFG} (camera-motion compensation)")
@@ -196,6 +202,13 @@ MIN_CONFIDENCE = {"phone": 0.55, "remote": 0.55, "mouse": 0.55, "cup": 0.50,
                   "bottle": 0.45, "book": 0.50, "laptop": 0.50, "person": 0.50,
                   "chair": 0.60}   # chair: phantom "orange chair" in the field test of 18 Dec
 DEFAULT_MIN_CONFIDENCE = 0.50
+# SENSE_CONF_PROFILE=recall (off by default): lower thresholds only for classes where
+# tools/stress_detection.py found no extra unlabelled boxes when lowered (COCO photos,
+# 3 lighting conditions): books 7% -> 16% found, tables 41% -> 59%, plants 55% -> 64%.
+# Chairs, people and bottles keep theirs: lower scores there brought phantom boxes.
+CONF_PROFILES = {"recall": {"book": 0.35, "table": 0.35, "plant": 0.35, "bag": 0.40, "cup": 0.45,
+                            "bench": 0.45}}
+MIN_CONFIDENCE.update(CONF_PROFILES.get(os.environ.get("SENSE_CONF_PROFILE", "").strip().lower(), {}))
 CONF_SMOOTHING = 0.3            # EMA weight of the newest frame
 MIN_FRAMES_TO_CONFIRM = 4       # was 2
 MIN_CLASS_SHARE = 0.6           # winning class must have 60% of the votes
@@ -1830,21 +1843,25 @@ while True:
     # -------------------------------------------------------------
     # SUB-SYSTEM B: PERCEPTION & TRACKING (YOLOv8s + ByteTrack)
     # -------------------------------------------------------------
-    should_run_yolo = camera_is_stable or (frame_count % 3 == 0)
+    # frame_pick.py (both off by default): SENSE_SHARP_PICK runs YOLO on the sharpest
+    # frame of each group of 3 while moving; SENSE_LOWLIGHT averages still dark frames
+    should_run_yolo = sharp_picker.should_run(frame_gray, frame_count, camera_is_stable)
+    det_frame = low_light.frame_for_detector(raw_frame, frame_gray, camera_is_stable) \
+        if should_run_yolo else frame
 
     if should_run_yolo:
         # Foundation fix 2: conf=0.10 (was 0.30). ByteTrack's second stage keeps
         # tracks alive with LOW-score boxes (0.1-0.25) during blur or partial
         # occlusion; filtering them out before tracking broke tracks. SENSE's
         # own per-class confidence gates below still decide what is announced.
-        results = model.track(frame, persist=True, conf=0.10, tracker=TRACKER_CFG, verbose=False)
+        results = model.track(det_frame, persist=True, conf=0.10, tracker=TRACKER_CFG, verbose=False)
         boxes = results[0].boxes
         detections = household.from_boxes(boxes, model.names)
         house_dets, house_ms = None, 0.0
         if household_det is not None:
             try:
                 _t0 = time.time()
-                house_dets = household_det.track(frame)
+                house_dets = household_det.track(det_frame)
                 house_ms = (time.time() - _t0) * 1000
             except Exception as e:  # noqa: BLE001  the COCO model alone still works
                 print(f"🏠🔎 Household model error ({e}); using the COCO model only.")
