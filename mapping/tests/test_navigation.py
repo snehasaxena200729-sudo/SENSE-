@@ -238,8 +238,13 @@ class NavigatorTests(unittest.TestCase):
                 self.assertIn("Walk straight", self.nav.control(heard, 0, 1))
                 self.nav.reset()
         self.go("kitchen", "main gate")
-        for heard in ("not ready", "wait", "where is the red bottle", "red"):
-            with self.subTest(heard=heard):
+        self.assertIsNone(self.nav.control("where is the red bottle", 0, 1))
+        for heard in ("not ready", "wait", "red", "then...", "Good idea.", "hmm"):
+            with self.subTest(heard=heard):     # stays in the directions, does not move on
+                self.assertEqual(self.nav.control(heard, 0, 1),
+                                 "I'm still giving directions. Say next, repeat, or stop.")
+        for heard in ("read this", "who is here", "be quiet", "what time is it", "this is Sneha"):
+            with self.subTest(heard=heard):     # real commands still go through
                 self.assertIsNone(self.nav.control(heard, 0, 1))
         garbage = ("Ahhhhh, he is at a easy spot like this. It's the red man from a pedal guard "
                    "handle for wearing-off space all rear...")
