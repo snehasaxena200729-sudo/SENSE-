@@ -1072,7 +1072,13 @@ def spoken_name(name):
     return "the " + lower
 
 
+# Everyday words for things the detector calls something else ("take me to the
+# sofa" was "I can't look for that": the detector's word is "couch").
+FIND_SYNONYMS = {"sofa": "couch", "settee": "couch", "television": "tv", "telly": "tv"}
+
+
 def find_target(user_text):
+    user_text = re.sub(r"[a-z]+", lambda m: FIND_SYNONYMS.get(m.group(0), m.group(0)), user_text.lower())
     candidates = set(known_objects.keys()) | {p.lower() for p in known_people}
     candidates |= set(ALLOWED_ITEMS.values())
     candidates |= {n.lower() for n in live_memory if n not in ("Unfamiliar Person", "Person")}
@@ -1332,7 +1338,8 @@ def start_find(user_text, now):
         found = personal_q[1].title() if personal_q else find_target(user_text)
         if not found:
             speak("I can't look for that. I can find a bottle, cup, phone, remote, book, laptop, mouse, "
-                  "chair, bed, table, door, stairs, people I know by face, and items you taught me.")
+                  "chair, sofa, bed, table, door, stairs, people I know by face, and items you taught me. "
+                  "To walk to a room or a place in your home, say: take me to the kitchen.")
             return
         name = found.lower()
         if name in {p.lower() for p in known_people}:

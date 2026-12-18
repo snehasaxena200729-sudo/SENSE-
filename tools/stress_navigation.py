@@ -140,10 +140,30 @@ class Walker:
             self.spot = None
         self.drift += self.rng.uniform(-6, 6)          # the camera heading drifts as you walk
 
+    def face_toward(self, stand, side):
+        """'Turn right until the pillar is in front of you': face the straight walk that
+        reaches `stand`, turning the way said ('right' / 'left')."""
+        for _b, deg, _k in PLAN.adj[self.spot]:
+            spot, seen = self.spot, set()
+            while spot is not None and spot not in seen:
+                seen.add(spot)
+                nxt = [b for b, d, k in PLAN.adj[spot] if d == deg]
+                spot = nxt[0] if nxt else None
+                if spot == stand:
+                    d = ((deg - self.facing + 180) % 360) - 180
+                    if (d > 0) == (side == "right"):
+                        self.facing = deg
+                        return
+                    break
+        self.spot = None                          # cannot do what was said: lost
+
     def turn(self, words):
-        m = re.match(r"turn about (\d+) degrees to your (right|left)", words)
+        m = re.match(r"turn (right|left) until (?:the |your )?(.+?) is in front of you", words)
         if m:
-            d = int(m.group(1)) * (1 if m.group(2) == "right" else -1)
+            return self.face_toward(plan_name(m.group(2)).stand, m.group(1))
+        m = re.match(r"turn (halfway to your|sharp) (right|left)", words)
+        if m:
+            d = (45 if m.group(1) == "halfway to your" else 135) * (1 if m.group(2) == "right" else -1)
         else:
             d = {"turn right": 90, "turn left": -90, "turn around": 180}[words]
         self.facing = (self.facing + d) % 360
@@ -159,10 +179,13 @@ _ANCHOR_NEXT = re.compile(r"Stand next to (?:the |your )?(.+?), with it " + _SID
 _ANCHOR_FACE = re.compile(r"Stand facing (?:the |your )?(.+?)\.")
 _ANCHOR_DOOR = re.compile(r"Go to the door of (?:the |your )?(.+?) and stand in the doorway, facing (into|out of) the room\.")
 _TOKENS = re.compile(r"(Stand with your back to [^.]+\.|Stand next to [^.]+\.|Stand facing [^.]+\.|Go to the door of [^.]+\."
-                     r"|Turn (?:right|left)\.|Turn around\.|Turn about \d+ degrees to your (?:right|left)\.|"
+                     r"|Turn (?:right|left)\.|Turn around\.|Turn halfway to your (?:right|left)\.|"
+                     r"Turn sharp (?:right|left), between (?:right|left) and turning around\.|"
+                     r"Turn (?:right|left) until [^.]+ is in front of you\.|"
                      r"(?:Then walk|Walk straight|Good\. Now walk) (?:about )?(\d+) steps?(?:, through [^.,]+)?(?:, to [^.]+)?\.|"
                      r"After (\d+) steps?, (?:the |your )?(.+?) is " + _SIDES + r"\.|"
-                     r"Then (turn (?:right|left)|turn around|turn about \d+ degrees to your (?:right|left))\.|"
+                     r"Then (turn (?:right|left)|turn around|turn halfway to your (?:right|left)|"
+                     r"turn sharp (?:right|left), between (?:right|left) and turning around)\.|"
                      r"(?:The |Your )?([^.]+?) will be " + _SIDES + r"\.)")
 
 

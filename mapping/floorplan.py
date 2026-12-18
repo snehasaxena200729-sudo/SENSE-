@@ -44,7 +44,12 @@ def wrap(deg):
 
 
 def turn_words(delta):
-    """'turn right' / 'turn about 45 degrees to your left' / 'turn around' / None (straight on)."""
+    """'turn right' / 'turn halfway to your left' / 'turn sharp right, between right and turning around' /
+    'turn around' / None (straight on).
+
+    Plain words, never degrees: "turn about 135 degrees to your right" was not
+    understood (Sneha's test, 18 Dec). Every turn is snapped to the nearest
+    eighth of a circle, which is all a person can turn by feel anyway."""
     d = wrap(delta)
     a = abs(d)
     side = "right" if d > 0 else "left"
@@ -52,9 +57,11 @@ def turn_words(delta):
         return None
     if a >= 160:
         return "turn around"
-    if 70 <= a <= 110:
+    if a < 65:
+        return f"turn halfway to your {side}"
+    if a <= 115:
         return "turn " + side
-    return f"turn about {int(round(a / 15.0) * 15)} degrees to your {side}"
+    return f"turn sharp {side}, between {side} and turning around"
 
 
 def side_words(delta):
