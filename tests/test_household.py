@@ -110,3 +110,25 @@ class Merge(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SwitchAndReportTests(unittest.TestCase):
+    def test_off_switch(self):
+        for v in ("off", "OFF", "none"):
+            det, msg = H.create(v, loader=lambda p: 1 / 0, env={})
+            self.assertIsNone(det)
+            self.assertIn("off", msg)
+        det, msg = H.create(None, loader=lambda p: 1 / 0, env={H.ENV_KEY: "off"})
+        self.assertIsNone(det)
+        self.assertIn("turned off", msg)
+
+    def test_frame_report_prints_a_few_frames(self):
+        lines = []
+        r = H.FrameReport(frames=2, printer=lines.append)
+        coco = [H.Det("cup", 1, 0.9, (0, 0, 5, 5), 41, "coco")]
+        r.report(coco, None, 0)
+        r.report([], [H.Det("keys", 1_000_001, 0.8, (0, 0, 5, 5), -1, "household")], 42.4)
+        r.report(coco, None, 0)
+        self.assertEqual(lines, [
+            "🔎 Detector check: standard model 1 boxes, household model off (cup)",
+            "🔎 Detector check: standard model 0 boxes, household model 1 boxes in 42 ms (keys)"])
