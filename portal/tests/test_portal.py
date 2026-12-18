@@ -287,6 +287,34 @@ class WorkflowTests(PortalBase):
         self.assertEqual(self.c.req("POST", "/api/sos/dismiss", {})[1]["sos_active"], False)
         self.c.req("POST", "/api/sos/config", {"telegram_bot_token": "", "telegram_chat_id": ""})
 
+    def test_delete_sos_snapshot(self):
+        from guardian import paths
+        from sos import store as sos_store
+        conn = sqlite3.connect(self.db)
+        sos_store.migrate(conn)
+        a, _ = sos_store.create(conn, "voice", "help", now=1.0)
+        folder = paths.subdir(paths.SOS_SNAPSHOTS, self.private)
+        os.makedirs(folder, exist_ok=True)
+        photo = os.path.join(folder, "snap_test.jpg")
+        with open(photo, "wb") as f:
+            f.write(b"jpg")
+        sos_store.set_snapshot(conn, a["id"], "snap_test.jpg")
+        sos_store.finish_delivery(conn, a["id"], sos_store.SENDING, {}, now=1.0)
+        url = f"/api/sos/alerts/{a['id']}/snapshot"
+        self.assertEqual(self.c.req("POST", url + "/delete", {})[0], 409)       # still being sent
+        sos_store.finish_delivery(conn, a["id"], sos_store.SENT, {}, now=2.0)
+        self.assertEqual(self.c.req("GET", url, raw=True)[0], 200)
+        self.assertEqual(self.c.req("POST", url + "/delete", {})[0], 200)
+        self.assertFalse(os.path.exists(photo))
+        self.assertEqual(self.c.req("GET", url, raw=True)[0], 404)
+        self.assertEqual(self.c.req("POST", url + "/delete", {})[0], 404)
+        alerts = self.c.req("GET", "/api/sos/alerts")[1]["alerts"]
+        row = [x for x in alerts if x["id"] == a["id"]][0]
+        self.assertFalse(row["has_snapshot"])                                   # alert itself kept
+        self.assertEqual(self.client().req("POST", url + "/delete", {})[0], 401)
+        sos_store.dismiss(conn, None, now=3.0)
+        conn.close()
+
     def test_body_limits(self):
         st, d, _ = self.c.req("POST", "/api/settings/speed", {"mode": "fast"}, headers={"Content-Type": "text/plain"})
         self.assertEqual(st, 415)
