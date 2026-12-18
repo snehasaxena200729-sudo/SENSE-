@@ -176,6 +176,11 @@ FIXED = {
     "person detected": ("सामने एक व्यक्ति है", "Saamne ek vyakti hai"),
     "stop": ("रुकिए", "Rukiye"),
     "something is right in front of you": ("ठीक आपके सामने कुछ है", "Theek aapke saamne kuch hai"),
+    # gas_watch.py
+    "careful, the gas is still on": ("सावधान, गैस अभी भी चालू है", "Savdhaan, gas abhi bhi chalu hai"),
+    "careful, a gas knob is still on": ("सावधान, गैस का एक नॉब अभी भी चालू है", "Savdhaan, gas ka ek knob abhi bhi chalu hai"),
+    "good, the gas is off now": ("अच्छा, अब गैस बंद है", "Achha, ab gas band hai"),
+    "no, the gas is off": ("नहीं, गैस बंद है", "Nahin, gas band hai"),
     # emergency (sos/trigger.py)
     "emergency alert triggered": ("आपातकालीन अलर्ट चालू हो गया है", "Emergency alert chalu ho gaya hai"),
     "sending an alert to your guardian now": ("आपके अभिभावक को अभी अलर्ट भेजा जा रहा है",
