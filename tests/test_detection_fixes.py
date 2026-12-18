@@ -52,6 +52,19 @@ class OneLiveEntryPerTrack(unittest.TestCase):
         self.assertIn('"tid": tid,', src)
 
 
+class ConfidenceProfile(unittest.TestCase):
+    def test_recall_profile_never_lowers_safety_classes(self):
+        import detect_images as D
+        prof = D.sense_constants(("CONF_PROFILES",))["CONF_PROFILES"]["recall"]
+        for cls in ("chair", "person", "bottle", "phone", "remote"):
+            self.assertNotIn(cls, prof)
+        for cls, v in prof.items():
+            self.assertLess(v, D.MIN_CONFIDENCE.get(cls, D.DEFAULT_MIN_CONFIDENCE))
+            self.assertGreaterEqual(v, 0.35)
+        src = open(os.path.join(ROOT, "sense_master.py"), encoding="utf-8").read()
+        self.assertIn('os.environ.get("SENSE_CONF_PROFILE", "")', src)   # off unless asked for
+
+
 class Tracker(unittest.TestCase):
     def test_default_and_botsort(self):
         self.assertEqual(H.tracker_config({}), "bytetrack.yaml")

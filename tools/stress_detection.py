@@ -12,6 +12,7 @@ Areas and case counts (default):
 
   images    2,048  128 COCO photos x 16 conditions, REAL yolov8s + a second model
                    through household.py + household.Merger       (tools/detect_images.py)
+  frames      384  frame_pick.py before/after: sharpest-frame pick while walking, low-light averaging
   tracking    120  moving-camera clips, REAL ByteTrack: track id changes per object
   merge     1,800  household.Merger invariants on simulated two-model boxes
   colour    2,016  9 colours x 7 lights, the REAL colour classifier + read_colour()
@@ -48,7 +49,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import detect_logic as L  # noqa: E402
 
-AREAS = ("images", "tracking", "merge", "colour", "distance", "announce", "scene")
+AREAS = ("images", "tracking", "frames", "merge", "colour", "distance", "announce", "scene")
 
 
 def pct(a, b):
@@ -148,6 +149,18 @@ def area_tracking(rep, clips, header=True):
     cls = Counter(c["cls"] for c in clips if c["switches"])
     rep.p("   id changes by class: " + (", ".join(f"{k} {v}" for k, v in cls.most_common(6)) or "none"))
     rep.data["tracking" if header else "tracking_botsort"] = {k: {"objects": len(v), "switches": sum(c["switches"] for c in v)} for k, v in by.items()}
+
+
+def area_frames(rep, fp, n_photos):
+    rep.cases["frames"] = n_photos * 3
+    rep.p(f"\n== frames: frame_pick.py before/after, REAL yolov8s ({n_photos} photos x 3 tests)")
+
+    def row(name, old, new, how):
+        rep.p(f"   {name:34s} {pct(*fp[old]).strip():>6s} -> {pct(*fp[new]).strip():>6s}   {how}")
+    row("walking, blur changing per frame", "blur_old", "blur_new", "SENSE_SHARP_PICK=on, same YOLO budget")
+    row("dark room, camera still", "dark room_old", "dark room_new", "SENSE_LOWLIGHT=on")
+    row("very dark room, camera still", "very dark_old", "very dark_new", "SENSE_LOWLIGHT=on")
+    rep.data["frames"] = {k: v[0] / max(1, v[1]) for k, v in fp.items()}
 
 
 # ------------------------------------------------------------------ logic areas
@@ -314,13 +327,13 @@ def main(argv=None):
     a = ap.parse_args(argv)
     areas = list(a.only or AREAS)
     if a.logic_only:
-        areas = [x for x in areas if x not in ("images", "tracking")]
+        areas = [x for x in areas if x not in ("images", "tracking", "frames")]
     rep = Report()
     t0 = time.time()
     rep.p(f"SENSE detection stress test (seed {a.seed}): {', '.join(areas)}")
     r = random.Random(a.seed)
     raw = {}
-    if "images" in areas or "tracking" in areas:
+    if "images" in areas or "tracking" in areas or "frames" in areas:
         import numpy as np
         import detect_images as D
         photos = D.coco128(a.photos)[:a.limit_photos] if a.limit_photos else D.coco128(a.photos)
@@ -339,6 +352,10 @@ def main(argv=None):
                 raw["tracking_botsort"] = D.run_tracking(photos, coco, random.Random(a.seed), tracker="botsort.yaml")
                 rep.p("   ... the same clips with SENSE_TRACKER=botsort (camera-motion compensation):")
                 area_tracking(rep, raw["tracking_botsort"], header=False)
+        if "frames" in areas:
+            fp = D.run_frame_pick(photos, coco, a.seed)
+            raw["frames"] = fp
+            area_frames(rep, fp, len(photos))
     k = a.scale
     if "merge" in areas:
         area_merge(rep, int(1800 * k), r)

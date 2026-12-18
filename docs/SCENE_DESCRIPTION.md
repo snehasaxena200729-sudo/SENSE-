@@ -12,6 +12,9 @@ Everything here is **off by default**. With no flags set, SENSE answers exactly 
 | `SENSE_VISION_TIMEOUT` | 10 | Seconds to wait for the picture model before saying the YOLO description |
 | `SENSE_COLOUR_WB=on` | off | Correct a warm bulb's tint before naming colours (see "Colour" below) |
 | `SENSE_TRACKER=botsort` | bytetrack | BoT-SORT with camera-motion compensation: steadier track ids while the camera shakes |
+| `SENSE_SHARP_PICK=on` | off | While walking, YOLO runs on the sharpest frame of each group of 3 (same budget): blur 30.6% -> 38.4% found |
+| `SENSE_LOWLIGHT=on` | off | In a dark room with a still camera, YOLO sees the average of 4 frames: dark 41.6% -> 44.0%, very dark 29.8% -> 33.0% |
+| `SENSE_CONF_PROFILE=recall` | (none) | Lower thresholds for books, tables, plants, bags, cups only (see docs/DETECTION_STRESS.md) |
 
 ## Try it
 
