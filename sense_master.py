@@ -761,7 +761,7 @@ def answer_voice_query(user_text):
             return
     if ml.status == multilingual_commands.AMBIGUOUS:
         print(f"🌐 Not sure what this means, asking again: '{user_text}'")
-        speak("Sorry, I did not understand. Please say it again.")
+        speak(language_config.not_understood_reply(language_config.current(memory_db.get_setting)))
         return
     if ml.status == multilingual_commands.TRANSLATED:
         print(f"🌐 {ml.language}: '{user_text}' -> '{ml.text}'")
@@ -1553,7 +1553,8 @@ def listen_in_background(whisper_opts=None):
         else:                                 # Hindi / Hinglish (language_config.py)
             text = transcribe_hindi(audio, opts)
         t_done = time.time()
-        print(f"👂 Heard: '{text}'  ⏱ recorded {t_rec - t_mic:.1f}s, Whisper {t_done - t_rec:.1f}s, "
+        heard_as = "" if "language" not in opts else f" [heard as {hindi_whisper.last_info.get('language', '?')}]"
+        print(f"👂 Heard: '{text}'{heard_as}  ⏱ recorded {t_rec - t_mic:.1f}s, Whisper {t_done - t_rec:.1f}s, "
               f"total {t_done - t0:.1f}s since space")
         if text.lower().strip(" .!?,") in WHISPER_JUNK or multilingual_commands.is_junk(text):
             voice_queue.put(("error", nothing_heard(audio, opts, text)))
@@ -1648,6 +1649,15 @@ elif unverifiable_people():
     n = len(unverifiable_people())
     startup += (f" {n} {'person was' if n == 1 else 'people were'} taught with the old clothing method. "
                 f"Please introduce them again by face.")
+# Say which language SENSE listens in: the choice is saved, so Hindi mode from an
+# earlier run stays on after a restart (Mac, 18 Dec) and must not be a surprise.
+_voice_lang = language_config.current(memory_db.get_setting)
+_listen = language_config.whisper_options(_voice_lang, memory_db.get_setting)
+print(f"🌐 Voice language: {_voice_lang} (Whisper '{_listen['model']}', "
+      + ("English only)" if "language" not in _listen else "English or Hindi per question)")
+      + (". Say 'English mode' to switch." if _voice_lang != language_config.ENGLISH else ""))
+if language_config.startup_note(_voice_lang):
+    startup += " " + language_config.startup_note(_voice_lang)
 missed_reminder = routine.startup()
 if missed_reminder:
     startup += " " + missed_reminder
