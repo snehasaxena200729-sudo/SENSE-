@@ -6,6 +6,8 @@
     "Directions can also be half-way: up-right, down-right, down-left, up-left (45 degrees).",
     "Sneha (16 Dec): standing at the pillar with the main gate behind you, the kitchen door is",
     "about 45 degrees to the right and 7 to 8 steps away.",
+    "Sneha (18 Dec): the balcony door is straight across from the kitchen door, 6 steps; the",
+    "diagonal starts at the pillar; my room door is in line with the corner table and TV cabinet.",
     "Edit any 'steps' number here if a walk feels too short or too long; nothing else needs to change.",
     "Check after editing:  python -m mapping.floorplan check"
   ],
@@ -18,9 +20,8 @@
     ["hall_w8",     "up",    2, "hall_w6"],
     ["hall_w6",     "up",    4, "hall_w2"],
     ["hall_w8",     "right", 3, "hall_c8"],
-    ["hall_c8",     "right", 3, "kitchen_door"],
     ["hall_w6",     "right", 3, "hall_c6"],
-    ["hall_c6",     "right", 3, "myroom_door"],
+    ["hall_c6",     "right", 3, "kitchen_door"],
     ["hall_c6",     "down",  2, "hall_c8"],
     ["hall_c8",     "down",  2, "hall_c10"],
     ["hall_c10",    "down",  2, "hall_c12"],
@@ -28,6 +29,7 @@
     ["hall_pillar", "up-right", 7, "kitchen_door"],
     ["hall_c12",    "right", 3, "parents_door"],
     ["hall_w2",     "right", 4, "hall_tv"],
+    ["hall_tv",     "right", 2, "myroom_door"],
 
     ["kitchen_door", "right", 1, "kitchen_1"],
     ["kitchen_1",    "right", 4, "kitchen_5"],
