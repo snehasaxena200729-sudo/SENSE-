@@ -295,7 +295,7 @@ class NavigatorTests(unittest.TestCase):
         self.assertFalse(self.nav.busy)
         self.go("kitchen")
         self.assertIn("Where in the hall", self.nav.control("in the hall", 0, 1))
-        self.assertIn("about 6 steps", self.nav.control("near the mandir", 0, 2))
+        self.assertIn("about 8 steps", self.nav.control("near the mandir", 0, 2))
 
     def test_where_answer_is_forgiving(self):
         # Sneha's Mac: "take me to the kitchen" -> "where are you now?" -> "balcony door"
@@ -598,3 +598,36 @@ class FinishingATurnTests(unittest.TestCase):
         self.assertEqual(n.control("ready", 0, 0.1), "Okay. Turn right until the pillar is in front of you. "
                                                     "Then walk about 7 steps, to the pillar. "
                                                     "Then turn halfway to your left.")
+
+
+class SnehaHallLayoutTests(unittest.TestCase):
+    """Sneha (18 Dec): the balcony door is straight across from the kitchen door (6 steps),
+    the diagonal to the kitchen door starts at the pillar, and her room door is in line
+    with the corner table and the TV cabinet."""
+
+    def walk(self, goal, start):
+        plan = FloorPlan.load()
+        nav = Navigator(plan)
+        said = [nav.go(plan.find(goal), plan.find(start), 0, 0), nav.control("ready", 0, 0.1)]
+        while nav.busy and "I'm here" not in said[-1]:
+            said.append(nav.control("next", 0, 1))
+        return said
+
+    def test_gate_to_kitchen_door_and_back_mirror(self):
+        there = self.walk("kitchen door", "main gate")
+        self.assertIn("Walk straight about 4 steps, to the pillar. Then turn halfway to your right.", there[1])
+        self.assertIn("walk about 7 steps", there[2])
+        back = self.walk("main gate", "kitchen door")
+        self.assertIn("Then walk about 7 steps, to the pillar. Then turn halfway to your left.", back[1])
+        self.assertIn("walk about 4 steps. The main gate will be in front of you.", back[2])
+
+    def test_balcony_door_straight_across_to_kitchen(self):
+        said = self.walk("kitchen", "balcony door")
+        self.assertEqual(said[1], "Okay. Turn around. Then walk about 7 steps, through the kitchen door. "
+                                  "That is the kitchen. Then say I'm here.")
+
+    def test_my_room_door_past_the_tv_cabinet(self):
+        said = self.walk("my room", "main gate")
+        self.assertIn("to the corner table", said[1])
+        self.assertIn("the tv cabinet is on your left", said[2])
+        self.assertIn("through your room door", said[2])
