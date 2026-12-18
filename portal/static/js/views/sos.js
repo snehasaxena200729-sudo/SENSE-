@@ -62,7 +62,18 @@ export default function sos(el, app) {
       .then((b) => { if (b) img.src = URL.createObjectURL(b); });
     const m = modal({ heading: 'SOS snapshot', headIcon: 'image',
       body: [h('div', { class: 'live-frame' }, img), h('p', { class: 'muted small' }, 'Stored only on the SENSE computer. Sent only with this alert, only to you.')],
-      actions: [h('button', { class: 'btn', onclick: () => m.close() }, 'Close')] });
+      actions: [h('button', { class: 'btn danger', onclick: async () => { if (await deleteSnapshot(a)) m.close(); } }, icon('trash', 'sm'), 'Delete snapshot'),
+        h('button', { class: 'btn', onclick: () => m.close() }, 'Close')] });
+  }
+
+  async function deleteSnapshot(a) {
+    const ok = await confirmDialog({ heading: 'Delete this snapshot?', danger: true, confirmLabel: 'Delete',
+      text: 'The photo is removed from the SENSE computer for good. The alert stays in the history.' });
+    if (!ok) return false;
+    try { await api.post(`/api/sos/alerts/${a.id}/snapshot/delete`); toast('Snapshot deleted.', 'ok'); }
+    catch (e) { toast(e.message, 'error'); return false; }
+    load();
+    return true;
   }
 
   async function trigger() {

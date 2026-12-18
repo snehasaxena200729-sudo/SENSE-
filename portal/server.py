@@ -107,6 +107,7 @@ ROUTES = [
     Route("POST", r"/api/sos/retry", lambda c, m: api.sos_retry(c)),
     Route("POST", r"/api/sos/config", lambda c, m: api.sos_config_set(c)),
     Route("POST", r"/api/sos/test", lambda c, m: api.sos_test(c)),
+    Route("POST", r"/api/sos/alerts/(\d+)/snapshot/delete", _id(api.sos_snapshot_delete)),
     Route("POST", r"/api/reminders/add", lambda c, m: api.reminders_add(c)),
     Route("POST", r"/api/reminders/(\d+)/cancel", _id(api.reminders_cancel)),
     Route("POST", r"/api/settings/speed", lambda c, m: api.set_speed(c)),

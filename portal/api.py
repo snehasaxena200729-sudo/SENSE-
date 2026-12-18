@@ -349,6 +349,22 @@ def sos_snapshot_path(ctx, aid):
     return paths.resolve(paths.SOS_SNAPSHOTS, a["snapshot_file"], ctx.base)
 
 
+def sos_snapshot_delete(ctx, aid):
+    """Delete one alert's snapshot photo. The alert itself stays in the history."""
+    a = sos_store.get(ctx.conn, aid)
+    if not a:
+        _bad("That alert does not exist.", 404)
+    if not a["snapshot_file"]:
+        _bad("This alert has no snapshot.", 404)
+    if a["delivery_status"] in (sos_store.PENDING, sos_store.SENDING):
+        _bad("This snapshot is being sent right now. Try again in a moment.", 409)
+    path = paths.resolve(paths.SOS_SNAPSHOTS, a["snapshot_file"], ctx.base)
+    if path and os.path.exists(path):
+        os.remove(path)
+    sos_store.set_snapshot(ctx.conn, aid, None)
+    return {"status": "ok", "alert_id": aid}
+
+
 def sos_config_get(ctx):
     return sos_config.masked(sos_config.load(ctx.base), sos_config.from_env())
 
