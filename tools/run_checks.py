@@ -334,6 +334,13 @@ def main():
     results.append(("accuracy report (simulated)", r.returncode == 0,
                     [] if r.returncode == 0 else tail[-30:], tail[-1] if tail else "?"))
 
+    print("== Detection logic: 7,832 cases (tools/stress_detection.py --logic-only)")
+    r = subprocess.run([sys.executable, os.path.join("tools", "stress_detection.py"), "--logic-only"], cwd=ROOT,
+                       capture_output=True, text=True)
+    tail = (r.stdout or r.stderr).strip().splitlines()
+    results.append(("detection logic stress test", r.returncode == 0,
+                    [] if r.returncode == 0 else tail[-15:], tail[-1] if tail else "?"))
+
     print("== Hindi / Hinglish: 10,000-case stress test (tools/stress_multilingual.py)")
     r = subprocess.run([sys.executable, os.path.join("tools", "stress_multilingual.py")], cwd=ROOT,
                        capture_output=True, text=True)
