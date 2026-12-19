@@ -73,6 +73,7 @@ model.add_callback("on_predict_postprocess_end", _stash_raw_detections)
 
 # Sneha's household-object model (household.py), run beside the COCO model.
 import household
+import colour_name
 household_det, _household_msg = household.create(args.household_model)
 print(_household_msg)
 detector_report = household.FrameReport()
@@ -506,40 +507,10 @@ def get_unified_chroma_signature(crop):
     cv2.normalize(hist, hist, 0, 1, cv2.NORM_MINMAX)
     return hist.astype(np.float32)
 
-def get_dominant_color_name(crop):
-    """Accurately identifies white, black, gray, and vibrant colors under warm indoor lighting."""
-    if crop is None or crop.size == 0:
-        return ""
-    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    h = hsv[:, :, 0]
-    s = hsv[:, :, 1]
-    v = hsv[:, :, 2]
-    
-    # S < 70 means the pixel has low saturation (it's white, gray, or black!)
-    color_mask = (s >= 70) & (v >= 60)
-    color_count = np.count_nonzero(color_mask)
-    total_pixels = crop.shape[0] * crop.shape[1]
-    
-    # If less than 15% of pixels are strongly colored, it's a neutral object!
-    if color_count < (total_pixels * 0.15):
-        median_v = np.median(v)
-        if median_v < 60:
-            return "black"
-        elif median_v > 125:
-            return "white"
-        else:
-            return "gray"
-            
-    # Vibrant saturated color
-    median_h = np.median(h[color_mask])
-    if median_h < 10 or median_h >= 170: return "red"
-    elif median_h < 25: return "orange"
-    elif median_h < 35: return "yellow"
-    elif median_h < 85: return "green"
-    elif median_h < 100: return "cyan"
-    elif median_h < 130: return "blue"
-    elif median_h < 170: return "purple"
-    return ""
+def get_dominant_color_name(crop, category=None):
+    """'white', 'brown', ... or '' when unsure (colour_name.py: core of the box, no
+    skin, dark red/orange is brown, no word for furniture or mixed colours)."""
+    return colour_name.dominant_colour(crop, category)
 
 def match_custom_object(crop, base_category, threshold=0.55):
     """Matches crop against your personal saved items."""
@@ -2047,7 +2018,7 @@ while True:
                         # frames and the name is frozen once settled, so one
                         # physical object keeps ONE memory record (identity.py).
                         sig = get_unified_chroma_signature(crop) if crop.size > 0 else None
-                        color_now = get_dominant_color_name(crop) if crop.size > 0 else ""
+                        color_now = get_dominant_color_name(crop, winner_name) if crop.size > 0 else ""
                         eid = resolver.resolve(tid, winner_name, sig, color_now,
                                                (center_x, center_y), current_time,
                                                learn=camera_is_stable)
@@ -2166,6 +2137,12 @@ while True:
             speak(map_msg)
 
     # Persist newly named object identities (rare) and free old track buffers
+    for old_name, new_name in resolver.pop_renamed():   # colour re-read: keep memory and history
+        try:
+            memory_db.rename(old_name, new_name)
+            print(f"🎨 Renamed '{old_name}' -> '{new_name}' (colour re-read)")
+        except Exception as e:  # noqa: BLE001
+            print(f"Rename note: {e}")
     for eid, ent in resolver.pop_dirty():
         if ent.get("name"):
             memory_db.save_entity(eid, ent["name"], ent["category"], ent["color"], ent["sig"], ent["last_seen"])
