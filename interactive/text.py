@@ -8,7 +8,7 @@ import difflib
 import re
 
 COLOUR_WORDS = ("red", "orange", "yellow", "green", "cyan", "blue", "purple",
-                "white", "black", "gray")
+                "white", "black", "gray", "brown")
 COLOUR_ALIASES = {"grey": "gray", "pink": "red", "violet": "purple", "brown": "orange",
                   "silver": "gray", "navy": "blue", "teal": "cyan"}
 

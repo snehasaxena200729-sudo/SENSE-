@@ -46,7 +46,8 @@ from notifier import P1, P2, Notifier  # noqa: E402
 def _real_function(name):
     """A function from sense_master.py, run as written (importing it would start the app)."""
     tree = ast.parse(open(os.path.join(ROOT, "sense_master.py"), encoding="utf-8").read())
-    ns = {"cv2": cv2, "np": np}
+    import colour_name
+    ns = {"cv2": cv2, "np": np, "colour_name": colour_name}
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name == name:
             exec(compile(ast.Module([node], []), "sense_master.py", "exec"), ns)
