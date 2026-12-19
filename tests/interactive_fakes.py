@@ -11,6 +11,7 @@ import types
 import numpy as np
 
 import answers
+import colour_name
 import cv2
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -19,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def _load_real(fn_names):
     src = open(os.path.join(ROOT, "sense_master.py"), encoding="utf-8").read()
     tree = ast.parse(src)
-    ns = {"cv2": cv2, "np": np}
+    ns = {"cv2": cv2, "np": np, "colour_name": colour_name}
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name in fn_names:
             exec(compile(ast.Module([node], []), "sense_master.py", "exec"), ns)

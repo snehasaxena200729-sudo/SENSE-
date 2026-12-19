@@ -30,6 +30,7 @@ ENV_KEY = "SENSE_HOUSEHOLD_MODEL"
 CANDIDATES = ("models/household.pt", "household.pt", "models/best.pt", "best.pt", "weights.pt")
 ID_OFFSET = 1_000_000          # household track ids start here (COCO's are small numbers)
 LINK_IOU = 0.3                 # two boxes of the same SENSE name overlapping this much are one thing
+RENAME_IOU = 0.5               # different names need more overlap to be the same thing
 MIN_ULTRALYTICS = (8, 4, 0)    # first version with YOLO26
 
 # Roboflow class names -> the SENSE word (what is said, remembered and asked for).
@@ -155,6 +156,9 @@ class Merger:
       * the household track is linked to that COCO track, so when COCO loses
         the object for a frame (a bottle half hidden by fingers), the household
         box carries on under the SAME id and class name;
+      * when the two models name the same box differently (COCO "bottle", household
+        "pill bottle"), the household name wins, on the COCO track (field test 18 Dec:
+        a medicine jar was called "Red Bottle");
       * things only the household model knows (keys, inhaler, ...) pass as they are.
     coco_to_sense: COCO class name -> SENSE name (or None for classes SENSE ignores)."""
 
@@ -162,7 +166,8 @@ class Merger:
 
     def __init__(self, coco_to_sense):
         self.coco_to_sense = coco_to_sense
-        self.links = {}      # household track id -> (coco id, coco name, coco cls id, time)
+        self.links = {}      # household track id -> (coco id, name to use, coco cls id, time)
+        self.renames = {}    # coco track id -> (household name, time)
 
     def _sense(self, d):
         return "person" if d.name == "person" else self.coco_to_sense(d.name)
@@ -170,32 +175,57 @@ class Merger:
     def merge(self, coco, house, now=0.0):
         out = list(coco)
         senses = [self._sense(c) for c in coco]
-        for h in house:
-            best, best_iou = None, LINK_IOU
-            for i, c in enumerate(out[:len(coco)]):
-                if senses[i] == h.name:
-                    ov = _iou(c.xyxy, h.xyxy)
-                    if ov >= best_iou:
-                        best, best_iou = i, ov
-            if best is not None:
+        taken = set()                    # COCO boxes already matched by a household box
+        rest = []
+        for h in house:                  # 1) same kind of thing in the same place
+            best = self._best(out, senses, h, taken, same=True)
+            if best is None:
+                rest.append(h)
+                continue
+            c = out[best]
+            taken.add(best)
+            self.links[h.track_id] = (c.track_id, c.name, c.cls_id, now)
+            if h.conf > c.conf:
+                # keep the stronger score, and the COCO score beside it: the raw-box
+                # lookup in sense_master matches on the detector's own score (stress
+                # test 18 Dec: without it every merged box fell back to ByteTrack's
+                # lagging Kalman box)
+                out[best] = Det(c.name, c.track_id, h.conf, c.xyxy, c.cls_id, c.source,
+                                raw_conf=c.lookup_conf)
+        for h in rest:                   # 2) same place, different name: the household name wins
+            best = self._best(out, senses, h, taken, same=False)
+            if best is not None:         # ("bottle" -> "pill bottle": trained on this home)
                 c = out[best]
-                self.links[h.track_id] = (c.track_id, c.name, c.cls_id, now)
-                if h.conf > c.conf:
-                    # keep the stronger score, and the COCO score beside it: the
-                    # raw-box lookup in sense_master matches on the detector's own
-                    # score (stress test 18 Dec: without it every merged box fell
-                    # back to ByteTrack's lagging Kalman box)
-                    out[best] = Det(c.name, c.track_id, h.conf, c.xyxy, c.cls_id, c.source,
-                                    raw_conf=c.lookup_conf)
+                taken.add(best)
+                # the COCO detector's own score stays findable (raw_conf, see step 1)
+                out[best] = Det(h.name, c.track_id, max(h.conf, c.conf), c.xyxy, c.cls_id, "household",
+                                raw_conf=c.lookup_conf)
+                self.renames[c.track_id] = (h.name, now)
+                self.links[h.track_id] = (c.track_id, h.name, c.cls_id, now)
                 continue
             link = self.links.get(h.track_id)
             if link and now - link[3] <= self.LINK_KEEP_S and link[0] not in {c.track_id for c in coco}:
                 out.append(Det(link[1], link[0], h.conf, h.xyxy, -1, "household"))
             else:
                 out.append(h)
-        if len(self.links) > 500:
+        for i, c in enumerate(out[:len(coco)]):   # COCO alone for a moment: keep the better name
+            r = self.renames.get(c.track_id)
+            if i not in taken and r and now - r[1] <= self.LINK_KEEP_S:
+                out[i] = Det(r[0], c.track_id, c.conf, c.xyxy, c.cls_id, c.source, raw_conf=c.raw_conf)
+        if len(self.links) > 500 or len(self.renames) > 500:
             self.links = {k: v for k, v in self.links.items() if now - v[3] <= self.LINK_KEEP_S}
+            self.renames = {k: v for k, v in self.renames.items() if now - v[1] <= self.LINK_KEEP_S}
         return out
+
+    def _best(self, out, senses, h, taken, same):
+        best, best_iou = None, LINK_IOU if same else RENAME_IOU
+        for i, s in enumerate(senses):
+            if i in taken or s == "person" or (s == h.name) != same:
+                continue
+            ov = _iou(out[i].xyxy, h.xyxy)
+            if ov >= best_iou:
+                best, best_iou = i, ov
+        return best
 
 
 def merge(coco, house, coco_to_sense, now=0.0):

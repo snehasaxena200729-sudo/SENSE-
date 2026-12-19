@@ -139,7 +139,8 @@ def read_colour(crop, name_fn, box=None, frame_w=None, frame_h=None, scene_v=Non
             status = "ambiguous"
         share = 1.0 - coloured
     elif name:
-        share = shares.get(name, 0.0)
+        # brown = dark red/orange (colour_name.py); these bands do not split by darkness
+        share = shares.get("red", 0.0) + shares.get("orange", 0.0) if name == "brown" else shares.get(name, 0.0)
         ranked = sorted(((v, k) for k, v in shares.items()), reverse=True)
         if share < C.AMBIGUOUS_SHARE and len(ranked) > 1 and ranked[1][0] >= C.RUNNER_UP_SHARE:
             # two real hues (half blue, half green): the median hue of the existing

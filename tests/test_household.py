@@ -112,12 +112,31 @@ class Merge(unittest.TestCase):
         m.merge([D("bottle", 9, (100, 100, 160, 300))], [hb], now=0)
         self.assertEqual(m.merge([], [hb], now=10)[0].track_id, H.ID_OFFSET + 2)
 
-    def test_different_things_or_places_both_kept(self):
-        coco = [D("cell phone", 3, (100, 100, 200, 300)), D("bottle", 5, (100, 100, 200, 300))]
+    def test_different_places_both_kept(self):
+        coco = [D("cell phone", 3, (100, 100, 200, 300)), D("bottle", 5, (300, 100, 400, 300))]
         house = [D("phone", H.ID_OFFSET + 1, (500, 100, 600, 300), source="household"),
-                 D("keys", H.ID_OFFSET + 2, (100, 100, 200, 300), source="household")]
+                 D("keys", H.ID_OFFSET + 2, (700, 100, 760, 160), source="household")]
         out = H.merge(coco, house, self.COCO_TO_SENSE)
         self.assertEqual(len(out), 4)
+
+    def test_household_name_wins_on_the_same_box(self):
+        """Field test 18 Dec: a medicine jar was 'Red Bottle'; her model says 'pill bottle'."""
+        m = H.Merger(self.COCO_TO_SENSE)
+        coco = [D("bottle", 5, (100, 100, 200, 300), conf=0.7)]
+        jar = D("pill bottle", H.ID_OFFSET + 2, (102, 104, 198, 296), conf=0.6, source="household")
+        out = m.merge(coco, [jar], now=0)
+        self.assertEqual([(d.name, d.track_id, d.conf) for d in out], [("pill bottle", 5, 0.7)])
+        # next frame only COCO sees it: same id, still "pill bottle"
+        self.assertEqual([(d.name, d.track_id) for d in m.merge(coco, [], now=0.1)], [("pill bottle", 5)])
+        # only the household model sees it: same id again
+        self.assertEqual([(d.name, d.track_id) for d in m.merge([], [jar], now=0.2)], [("pill bottle", 5)])
+        # long after, COCO's own name comes back
+        self.assertEqual([d.name for d in m.merge(coco, [], now=20)], ["bottle"])
+
+    def test_person_is_never_renamed(self):
+        coco = [D("person", 1, (100, 100, 200, 300))]
+        house = [D("phone", H.ID_OFFSET + 1, (100, 100, 200, 300), source="household")]
+        self.assertEqual([d.name for d in H.merge(coco, house, self.COCO_TO_SENSE)], ["person", "phone"])
 
     def test_from_boxes_offsets_ids(self):
         class B:

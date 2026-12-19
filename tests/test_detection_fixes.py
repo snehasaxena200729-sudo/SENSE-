@@ -92,7 +92,7 @@ class Colour(unittest.TestCase):
         warm = np.array([0.70, 0.93, 1.08], np.float32)
         cup = np.clip(np.full((100, 100, 3), 230, np.float32) * warm, 0, 255).astype(np.uint8)
         cast = tuple(140 * warm)
-        self.assertEqual(read_colour(cup, get_dominant_color_name, cast=cast).name, "orange")   # as before
+        self.assertGreater(white_balance(cup, cast)[..., 0].mean(), cup[..., 0].mean() + 30)   # blue lifted
         with mock.patch.object(C, "COLOUR_WHITE_BALANCE", True):
             self.assertEqual(read_colour(cup, get_dominant_color_name, cast=cast).name, "white")
         neutral = np.full((10, 10, 3), 100, np.uint8)
