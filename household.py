@@ -111,6 +111,13 @@ class Det:
     xyxy: tuple
     cls_id: int        # COCO class index; -1 for household boxes (no raw-box lookup)
     source: str        # "coco" or "household"
+    raw_conf: float = None   # the COCO detector's own score when Merger raised `conf`
+                             # (sense_master finds the raw box by class AND score)
+
+    @property
+    def lookup_conf(self):
+        """The score to find this box's raw detector box with (raw_detection_box)."""
+        return self.conf if self.raw_conf is None else self.raw_conf
 
 
 def from_boxes(boxes, names, source="coco", id_offset=0, rename=None):
@@ -179,13 +186,20 @@ class Merger:
             taken.add(best)
             self.links[h.track_id] = (c.track_id, c.name, c.cls_id, now)
             if h.conf > c.conf:
-                out[best] = Det(c.name, c.track_id, h.conf, c.xyxy, c.cls_id, c.source)
+                # keep the stronger score, and the COCO score beside it: the raw-box
+                # lookup in sense_master matches on the detector's own score (stress
+                # test 18 Dec: without it every merged box fell back to ByteTrack's
+                # lagging Kalman box)
+                out[best] = Det(c.name, c.track_id, h.conf, c.xyxy, c.cls_id, c.source,
+                                raw_conf=c.lookup_conf)
         for h in rest:                   # 2) same place, different name: the household name wins
             best = self._best(out, senses, h, taken, same=False)
             if best is not None:         # ("bottle" -> "pill bottle": trained on this home)
                 c = out[best]
                 taken.add(best)
-                out[best] = Det(h.name, c.track_id, max(h.conf, c.conf), c.xyxy, c.cls_id, "household")
+                # the COCO detector's own score stays findable (raw_conf, see step 1)
+                out[best] = Det(h.name, c.track_id, max(h.conf, c.conf), c.xyxy, c.cls_id, "household",
+                                raw_conf=c.lookup_conf)
                 self.renames[c.track_id] = (h.name, now)
                 self.links[h.track_id] = (c.track_id, h.name, c.cls_id, now)
                 continue
@@ -197,7 +211,7 @@ class Merger:
         for i, c in enumerate(out[:len(coco)]):   # COCO alone for a moment: keep the better name
             r = self.renames.get(c.track_id)
             if i not in taken and r and now - r[1] <= self.LINK_KEEP_S:
-                out[i] = Det(r[0], c.track_id, c.conf, c.xyxy, c.cls_id, c.source)
+                out[i] = Det(r[0], c.track_id, c.conf, c.xyxy, c.cls_id, c.source, raw_conf=c.raw_conf)
         if len(self.links) > 500 or len(self.renames) > 500:
             self.links = {k: v for k, v in self.links.items() if now - v[3] <= self.LINK_KEEP_S}
             self.renames = {k: v for k, v in self.renames.items() if now - v[1] <= self.LINK_KEEP_S}
@@ -250,11 +264,23 @@ class HouseholdDetector:
         return sorted(set(self.names.values()))
 
     def track(self, frame, conf=0.10):
-        res = self.model.track(frame, persist=True, conf=conf, tracker="bytetrack.yaml", verbose=False)
+        res = self.model.track(frame, persist=True, conf=conf, tracker=tracker_config(), verbose=False)
         return from_boxes(res[0].boxes, self.raw_names, "household", ID_OFFSET, sense_name)
 
 
 OFF_WORDS = {"off", "none", "no", "0", "false"}
+
+# Which Ultralytics tracker SENSE uses, for both models. SENSE_TRACKER=botsort
+# uses BoT-SORT with camera-motion compensation (sparse optical flow, no ReID
+# model): in tools/stress_detection.py's hand-shake clips it kept one track id for
+# 92% of objects instead of 71% with ByteTrack. Default: ByteTrack, as before.
+TRACKERS = {"bytetrack": "bytetrack.yaml", "botsort": "botsort.yaml"}
+
+
+def tracker_config(env=None):
+    env = os.environ if env is None else env
+    name = str(env.get("SENSE_TRACKER", "bytetrack")).strip().lower().replace(".yaml", "")
+    return TRACKERS.get(name, "bytetrack.yaml")
 
 
 def create(cli_path=None, loader=None, env=None):

@@ -47,6 +47,21 @@ def _core(crop, frac=C.CORE_FRACTION):
     return crop[dy:h - dy, dx:w - dx]
 
 
+def _denoise(crop):
+    """Webcam grain in a dim room gives single pixels a strong random hue: a grey
+    mug with 15% "coloured" noise pixels was called green or cyan
+    (tools/stress_detection.py, colour area, 18 Dec). A small median filter removes
+    lone pixels and keeps real colour areas."""
+    if not C.COLOUR_DENOISE:
+        return crop
+    try:
+        import cv2
+    except Exception:          # pragma: no cover
+        return crop
+    k = 5 if min(crop.shape[:2]) >= 60 else 3
+    return cv2.medianBlur(np.ascontiguousarray(crop), k)
+
+
 def _hsv(crop):
     """BGR -> HSV without needing OpenCV here (OpenCV is used when present)."""
     try:
@@ -79,13 +94,35 @@ def hue_shares(hsv):
     return shares, n / float(mask.size)
 
 
-def read_colour(crop, name_fn, box=None, frame_w=None, frame_h=None, scene_v=None):
+def white_balance(crop, cast):
+    """Grey-world correction with the whole frame's average colour `cast` (B, G, R).
+
+    A yellow 2700 K bulb makes the whole picture orange, and a white cup in it
+    was called orange (stress test, 18 Dec: white, grey and yellow under a warm
+    bulb were wrong in 2 of 3 cases). Most rooms average out to grey, so the
+    frame's own tint tells us the light's colour; dividing it out gives the
+    object's colour under neutral light. Gains are limited (0.6-1.7) so a room
+    with one big red wall is not turned green, and a frame without a clear tint
+    is left as it is."""
+    if cast is None:
+        return crop
+    c = np.asarray(cast, np.float32)
+    if c.min() < 8 or c.max() / c.min() < C.WB_MIN_CAST:
+        return crop
+    gains = np.clip(c.mean() / c, 0.6, 1.7)
+    return np.clip(crop.astype(np.float32) * gains, 0, 255).astype(np.uint8)
+
+
+def read_colour(crop, name_fn, box=None, frame_w=None, frame_h=None, scene_v=None, cast=None):
+    """cast: the frame's average (B, G, R), used only when COLOUR_WHITE_BALANCE is on."""
     if crop is None or getattr(crop, "size", 0) == 0:
         return ColourReading("none")
     h, w = crop.shape[:2]
     if h < C.MIN_CROP_PX or w < C.MIN_CROP_PX:
         return ColourReading("too_small")
-    core = _core(crop)
+    core = _denoise(_core(crop))
+    if C.COLOUR_WHITE_BALANCE:
+        core = white_balance(core, cast)
     hsv = _hsv(core)
     # A black object is dark too, so "too dark" needs a dark ROOM (whole frame),
     # not just a dark crop. Without the frame, only near-total darkness counts.

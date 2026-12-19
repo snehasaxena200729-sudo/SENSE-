@@ -49,7 +49,7 @@ cp ~/sense_memory_backup.db sense_memory.db
 
 | Say | What SENSE does |
 | --- | --- |
-| "What do you see?" | Lists what is visible right now, with distance |
+| "What do you see?" | Lists what is visible right now, with distance. With `SENSE_SCENE=on`: hazards first, then things grouped and placed ("a table in front of you, with two cups on it; a bottle left of the laptop"); "Describe the room in detail" for more, optionally by an offline picture model (`SENSE_VISION=on`). See `docs/SCENE_DESCRIPTION.md` |
 | "Where is my phone?" | Answers live if it's visible. Otherwise gives the last place it was seen, the direction from where you face *now* ("turn about 90 degrees to your right"), a nearby object ("next to the laptop"), and how sure it is |
 | "Find my bottle" / "Help me find my phone" / "Take me to the door" | **Guides you to it** with short cues as you turn and walk: "a little to your left", "straight ahead, a few steps away", then "your bottle should be within reach". If it is not in view, it uses memory ("I last saw it 2 minutes ago, on your left, next to the laptop. Turn about 90 degrees to your left") and updates the turn as you turn. Hazard warnings always come first. See `docs/FIND_MODE.md` |
 | "Where is the door?" | "The door is approximately 5 feet ahead on your right." If it is out of view: "I can't see the door right now. When I last saw it, 20 seconds ago, it was approximately 5 feet away. From where you face now, it is to your left." Never a number it can't back up: "There is a door ahead, but I cannot estimate its distance reliably." |
@@ -114,6 +114,7 @@ SENSE also speaks **on its own**:
 | `tests/` | Unit tests: `python -m unittest discover -s tests -v` |
 | `tools/run_checks.py` | **All automated checks in one command**: unit + regression tests, and full-app scenarios on clips made by `tools/make_test_videos.py` (walk towards objects, stand still, turn the head, walk to a door, introduce someone / leave / come back / strangers) |
 | `tools/smoke_run.py` | Runs the real app headless on a video and prints what it would have said (`--loop --stats-every 250 --json out.json` for long stress runs) |
+| `tools/stress_detection.py` | 11,194 detection cases: real YOLO on COCO photos under 16 conditions (dark, blur, tilt, hand over it, far away ...), two-model merge, tracking on a moving camera, colour, distance, announcing, scene descriptions. Results and failure patterns: `docs/DETECTION_STRESS.md` |
 | `tools/stress_logic.py` | 10,000 randomised iterations of the continuity, naming, notifier and database logic with invariant checks |
 
 The other `.py` files in the root are earlier learning prototypes and are not used by the app.

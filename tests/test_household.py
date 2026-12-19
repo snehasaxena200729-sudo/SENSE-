@@ -83,6 +83,10 @@ class Merge(unittest.TestCase):
         out = H.merge(coco, house, self.COCO_TO_SENSE)
         self.assertEqual([(d.name, d.track_id) for d in out], [("cell phone", 3), ("chair", 4)])
         self.assertEqual(out[0].conf, 0.9)            # the stronger score of the two
+        # ...but the raw-box lookup still uses the COCO detector's own score
+        # (tools/stress_detection.py, 18 Dec: it fell back to the lagging tracker box)
+        self.assertEqual(out[0].lookup_conf, 0.4)
+        self.assertEqual(out[1].lookup_conf, out[1].conf)
 
     def test_weak_household_box_does_not_replace_a_strong_coco_box(self):
         coco = [D("bottle", 5, (100, 100, 200, 300), conf=0.8)]
