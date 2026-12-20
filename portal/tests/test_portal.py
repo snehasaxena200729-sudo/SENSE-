@@ -223,6 +223,31 @@ class WorkflowTests(PortalBase):
         self.assertEqual(d["recent"][0]["state"], "cancelled")
         self.assertEqual(self.c.req("POST", "/api/reminders/99999/cancel", {})[0], 404)
 
+    def test_home_map_view_and_save(self):
+        from unittest import mock
+        layout_file = os.path.join(self.tmp, "home_layout.json")
+        with mock.patch.dict(os.environ, {"SENSE_HOME_LAYOUT": layout_file}):
+            st, d, _ = self.c.req("GET", "/api/homemap")
+            self.assertEqual(st, 200)
+            self.assertFalse(d["saved"])
+            self.assertIn("kitchen", d["layout"]["rooms"])
+            self.assertIn("stove", d["layout"]["items"])
+            self.assertTrue(any(x["name"] == "main gate" for x in d["doors"]))
+            lay = d["layout"]
+            lay["rooms"]["kitchen"]["w"] = 11
+            st, d2, _ = self.c.req("POST", "/api/homemap/save", {"layout": lay})
+            self.assertEqual(st, 200)
+            self.assertTrue(d2["saved"])
+            self.assertEqual(d2["layout"]["rooms"]["kitchen"]["w"], 11)
+            self.assertTrue(os.path.isfile(layout_file))
+            for bad in ({"layout": {"rooms": {"garage": {"x": 0, "y": 0, "w": 2, "h": 2}}}},
+                        {"layout": {"step_m": "long"}}, {"layout": []}, {}):
+                self.assertEqual(self.c.req("POST", "/api/homemap/save", bad)[0], 400, bad)
+            self.assertEqual(self.c.req("GET", "/api/homemap")[1]["layout"]["rooms"]["kitchen"]["w"], 11)
+        anon = self.client()
+        self.assertEqual(anon.req("GET", "/api/homemap")[0], 401)
+        self.assertEqual(anon.req("POST", "/api/homemap/save", {"layout": {}})[0], 401)
+
     def test_voice_language_setting(self):
         self.assertEqual(self.c.req("GET", "/api/settings")[1]["voice_language"], "english")
         st, d, _ = self.c.req("POST", "/api/settings/language", {"language": "Hindi"})

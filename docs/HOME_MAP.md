@@ -203,3 +203,37 @@ a room, "You are in X" must never name the wrong room.
 5. "Your phone is in the bedroom".
 
 See the roadmap in the project thread.
+
+## The 3D home map (from the 2D floor plan)
+
+SENSE turns the floor plan (`mapping/home_plan.json`, the walks in your steps) into
+a model of the home: every room a box with walls, every door a gap in a wall, and
+every place (the stove, the beds, the mandir, the pillar) a piece of furniture with
+a size and height. `mapping/home_model.py` does this; nothing needs to be drawn by hand.
+
+**On the guardian dashboard: Home Map.**
+- **3D view**: turn the house with a drag, zoom with scroll or pinch, tap a room or a
+  thing to see its size and what is in it. The cyan figure is the room SENSE last
+  placed the user in. Works without the internet (three.js is bundled in
+  `portal/static/vendor/three`, MIT licence).
+- **Edit in 2D**: drag a room to move it (its furniture moves with it), drag a corner to
+  resize it, drag a thing to move it, or type exact numbers. "Turn 90°" swaps a
+  thing's width and depth. The dots are SENSE's walking spots: keep each inside its
+  room, and the **Check** card says when one isn't. "One step" sets how long a step is
+  (0.7 m to start with). **Save map** writes `mapping/home_layout.json` (kept out of git,
+  like the household database). "Rebuild from the floor plan" starts again from the
+  automatic shapes.
+
+Saving changes only the shapes. The walks, and so every spoken direction, stay
+exactly as they are in `home_plan.json`.
+
+**SENSE uses the same model.** Ask:
+- "What is in the kitchen?" / "What's in this room?"
+- "How big is my room?" / "How big is this room?"
+
+SENSE answers, for example, "The kitchen is about 7 metres by 2 metres, about 10 by 3
+of your steps. In it: the kitchen cupboard, the kitchen fridge, the stove, the kitchen
+slab and the kitchen sink." "This room" is the room SENSE recognises or the one you last
+named. A map saved on the dashboard is picked up without restarting SENSE.
+
+    python -m mapping.home_model        # print every room, its size and what is in it
