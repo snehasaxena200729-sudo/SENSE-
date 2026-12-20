@@ -252,7 +252,15 @@ questions as a move. After **Save map** SENSE knows it by name: "take me to the 
 "what is in the hall?". Added objects are kept under `"added"` and can be removed from the
 **Added objects** card.
 
-Apart from moved and added things, saving changes only the shapes. The walks, and so every spoken
+**Walking paths and steps.** In Edit in 2D pick **Walking paths**. Every path shows its
+number of steps. Click a path to change its steps (or go back to the floor plan's number);
+click a dot, then another dot or an empty place on the floor, to draw a new path. SENSE asks
+which way and how many of the user's steps, prefilled from the drawing. A path from one room
+into another must start or end at a door, otherwise it is refused. **Show paths** draws them in
+the 3D view (drawn paths in amber). Saved under `"paths"` and `"steps"`; SENSE uses them for
+directions at once, and `home_plan.json` stays as it is.
+
+Apart from moved and added things and paths, saving changes only the shapes. The walks, and so every spoken
 direction, stay exactly as they are in `home_plan.json`.
 
 **SENSE uses the same model.** Ask:

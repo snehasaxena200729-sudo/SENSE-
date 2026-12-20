@@ -56,6 +56,59 @@ def moved_spot(name):
 _NEW_NAME = re.compile(r"^[a-z0-9][a-z0-9' ]{1,38}[a-z0-9']$")
 
 
+PATH_SPOT = re.compile(r"^path_[0-9]{1,3}$")
+
+
+def walk_key(a, b):
+    return "|".join(sorted((a, b)))
+
+
+def apply_paths(data, paths=None, steps=None):
+    """The plan with walking paths drawn on the dashboard, and step counts changed there.
+
+    paths = [{"from": "hall_c8", "to": "path_1", "dir": "left", "steps": 3}, ...]
+      "to" is a spot that exists, or a new point named path_<number>.
+    steps = {"gate|hall_pillar": 5}: a new step count for a walk (either way round)."""
+    if not paths and not steps:
+        return data
+    out = json.loads(json.dumps(data))
+    walks = out.setdefault("walks", [])
+    if steps:
+        if not isinstance(steps, dict):
+            raise PlanError("step changes must be an object")
+        for k, n in steps.items():
+            hit = [w for w in walks if len(w) == 4 and walk_key(w[0], w[3]) == "|".join(sorted(str(k).split("|")))]
+            if not hit:
+                raise PlanError(f"step change '{k}': there is no walk between those spots")
+            if isinstance(n, bool) or not isinstance(n, (int, float)) or not 0.5 <= n <= 60:
+                raise PlanError(f"step change '{k}': steps must be a number from 0.5 to 60")
+            for w in hit:
+                w[2] = round(float(n) * 2) / 2
+    if paths:
+        if not isinstance(paths, list):
+            raise PlanError("paths must be a list")
+        spots = {w[0] for w in walks} | {w[3] for w in walks}
+        pairs = {walk_key(w[0], w[3]) for w in walks}
+        for i, pth in enumerate(paths, 1):
+            if not isinstance(pth, dict):
+                raise PlanError(f"path {i} must be an object")
+            a, b, d, n = pth.get("from"), pth.get("to"), pth.get("dir"), pth.get("steps")
+            if a not in spots:
+                raise PlanError(f"path {i}: it must start at a walking spot")
+            if not isinstance(b, str) or (b not in spots and not PATH_SPOT.match(b)) or b == a:
+                raise PlanError(f"path {i}: it must end at another walking spot or a new point")
+            if d not in DIRS:
+                raise PlanError(f"path {i}: direction must be one of {', '.join(DIRS)}")
+            if isinstance(n, bool) or not isinstance(n, (int, float)) or not 0.5 <= n <= 60:
+                raise PlanError(f"path {i}: steps must be a number from 0.5 to 60")
+            if walk_key(a, b) in pairs:
+                raise PlanError(f"path {i}: there is already a path between those spots")
+            walks.append([a, d, round(float(n) * 2) / 2, b])
+            spots.add(b)
+            pairs.add(walk_key(a, b))
+    return out
+
+
 def apply_added(data, added):
     """The plan with things ADDED on the dashboard (a second sofa, a new chair).
 
@@ -127,21 +180,25 @@ def apply_moves(data, moved, _new=False):
     return out
 
 
+CHANGE_KEYS = ("moved", "added", "paths", "steps")
+
+
 def read_changes(path=None):
-    """(moved, added) from the saved map, or ({}, {})."""
+    """What the saved map changes in the plan: {"moved", "added", "paths", "steps"}."""
     path = path or layout_path()
+    out = {k: None for k in CHANGE_KEYS}
     if not os.path.isfile(path):
-        return {}, {}
+        return out
     try:
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
-        return d.get("moved") or {}, d.get("added") or {}
+        return {k: d.get(k) for k in CHANGE_KEYS}
     except (OSError, ValueError, AttributeError):
-        return {}, {}
+        return out
 
 
 def read_moves(path=None):
-    return read_changes(path)[0]
+    return read_changes(path)["moved"] or {}
 
 
 def wrap(deg):
@@ -243,12 +300,14 @@ class Match:
 
 
 class FloorPlan:
-    def __init__(self, data, moved=None, added=None):
-        """data: home_plan.json. moved / added: things moved or added on the dashboard."""
+    def __init__(self, data, moved=None, added=None, paths=None, steps=None):
+        """data: home_plan.json. moved / added / paths / steps: changes made on the dashboard."""
         self.base_data = data
         self.moved = dict(moved or {})
         self.added = dict(added or {})
-        data = apply_moves(apply_added(data, self.added), self.moved)
+        self.paths = list(paths or [])
+        self.steps = dict(steps or {})
+        data = apply_moves(apply_added(apply_paths(data, self.paths, self.steps), self.added), self.moved)
         self.data = data
         self.adj = {}                    # spot -> [(other spot, dir, steps)]
         for w in data.get("walks", []):
@@ -289,19 +348,28 @@ class FloorPlan:
         self._room_of = self._assign_rooms()
         if len(self._component(next(iter(self.adj)))) != len(self.adj):
             raise PlanError("some spots cannot be reached from the others")
+        if self.paths:
+            # a drawn path must not join two rooms except through a door
+            base = FloorPlan(self.base_data)
+            for spot, room in base._room_of.items():
+                if self._room_of.get(spot) != room:
+                    raise PlanError("a path joins two rooms without going through a door: start or end "
+                                    "paths between rooms at a door")
 
     # ------------------------------------------------------------ loading
     @classmethod
-    def load(cls, path=None, moved=None, added=None):
+    def load(cls, path=None, moved=None, added=None, paths=None, steps=None):
         """The plan, with the things the guardian moved on the dashboard (home_layout.json)."""
         path = path or os.environ.get("SENSE_HOME_PLAN") or DEFAULT_PATH
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-        saved_moved, saved_added = read_changes()
-        moved = saved_moved if moved is None else moved
-        added = saved_added if added is None else added
+        saved = read_changes()
+        moved = saved["moved"] if moved is None else moved
+        added = saved["added"] if added is None else added
+        paths = saved["paths"] if paths is None else paths
+        steps = saved["steps"] if steps is None else steps
         try:
-            return cls(data, moved, added)
+            return cls(data, moved, added, paths, steps)
         except PlanError as e:
             print(f"🏠 Moved or added things in the home map ignored ({e})")
             return cls(data)

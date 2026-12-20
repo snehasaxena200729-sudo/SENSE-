@@ -122,6 +122,33 @@ function snapLine(layout, key, axis, coord, from, to, tol = 0.6) {
   return best ? best[1] : coord;
 }
 
+// Every walk as the draft has it: the plan's walks with changed step counts, plus drawn paths.
+export function walksFor(data, layout) {
+  const out = data.walks.filter((w) => w.source !== 'drawn').map((w) => {
+    const n = (layout.steps || {})[w.key];
+    return { ...w, steps: n !== undefined ? n : (w.plan_steps !== null && w.plan_steps !== undefined ? w.plan_steps : w.steps) };
+  });
+  (layout.paths || []).forEach((p, i) => out.push({ a: p.from, b: p.to, dir: p.dir, steps: p.steps,
+    key: [p.from, p.to].sort().join('|'), source: 'drawn', index: i }));
+  return out;
+}
+
+// Saved spots, plus the new points of paths drawn since the last save (placed by their steps).
+export function spotsFor(data, layout) {
+  const out = data.spots.slice();
+  const at = Object.fromEntries(out.map((sp) => [sp.id, sp]));
+  for (const p of layout.paths || []) {
+    if (at[p.to] || !at[p.from]) continue;
+    const [vx, vy] = vec(dirDeg(p.dir));
+    const f = at[p.from];
+    const x = f.x + vx * p.steps, y = f.y + vy * p.steps;
+    const sp = { id: p.to, x, y, room: f.room, room_key: f.room_key, door: false, moved: false, label: 'a new point', fresh: true };
+    out.push(sp);
+    at[p.to] = sp;
+  }
+  return out;
+}
+
 function warningsFor(data, layout) {
   const out = [];
   const rooms = data.rooms;
@@ -156,6 +183,9 @@ export default function homemap(el) {
   let selected = null;           // { kind: 'room'|'item', key }
   let showNames = true;
   let editMode = '';             // 3D view: '' (look around) | 'items' | 'rooms' | 'walls'
+  let pathMode = false;          // 2D editor: drawing walking paths
+  let pathStart = null;          // the spot a new path starts from
+  let showPaths = false;         // 3D view: walking paths on the floor
   let dragState = null;          // what a 3D drag started from
   let dead = false;
   const roomKeyOf = (name) => {
@@ -177,7 +207,8 @@ export default function homemap(el) {
   const colourOf = (key) => COLOURS[Math.max(0, data.rooms.findIndex((r) => r.key === key)) % COLOURS.length];
 
   // ---------------------------------------------------------------- page
-  let stage, side, status;
+  let stage, side, status, hint;
+  const setHint = () => { if (hint) hint.textContent = hintText(); };
   function render() {
     stage = h('div', { class: 'homemap-stage', id: 'homemap-stage' });
     side = h('div', { class: 'stack' });
@@ -197,13 +228,22 @@ export default function homemap(el) {
           if (viewer) viewer.setEditMode(editMode);
           hint.textContent = hintText();
         } }, t)));
+    const editTools = h('div', { class: 'segmented', role: 'group', 'aria-label': 'What the 2D editor does' },
+      [[false, 'Arrange'], [true, 'Walking paths']].map(([m, t]) =>
+        h('button', { type: 'button', 'aria-pressed': String(pathMode === m), onclick: () => {
+          pathMode = m; pathStart = null; if (selected && selected.kind === 'walk' && !m) selected = null; render();
+        } }, t)));
+    const pathsChip = h('button', { class: 'chip', type: 'button', 'aria-pressed': String(showPaths), onclick: () => {
+      showPaths = !showPaths; pathsChip.setAttribute('aria-pressed', String(showPaths)); draw3d();
+    } }, 'Show paths');
     const addBtn = h('button', { class: 'btn sm', type: 'button', onclick: () => askAdd(null) }, icon('box', 'sm'), 'Add object');
-    const hint = h('p', { class: 'muted small homemap-hint' }, hintText());
+    hint = h('p', { class: 'muted small homemap-hint' }, hintText());
     const recentre = h('button', { class: 'btn ghost sm', type: 'button', onclick: () => {
       if (viewer) { viewer.resetView(); draw3d(); }
     } }, icon('refresh', 'sm'), 'Reset view');
     mount(el, h('div', { class: 'stack' },
-      h('div', { class: 'row between' }, h('div', { class: 'row' }, seg, mode === 'view' ? tools : null, addBtn, names, mode === 'view' ? recentre : null), status),
+      h('div', { class: 'row between' }, h('div', { class: 'row' }, seg, mode === 'view' ? tools : editTools, addBtn, names, mode === 'view' ? pathsChip : null,
+        mode === 'view' ? recentre : null), status),
       h('div', { class: 'grid wide-left' },
         h('section', { class: 'card homemap-card', 'aria-label': 'Home map' }, stage, hint),
         side)));
@@ -213,6 +253,11 @@ export default function homemap(el) {
   }
 
   function hintText() {
+    if (mode === 'edit' && pathMode) {
+      return pathStart
+        ? 'Now click another dot to join them, or an empty place on the floor for a new point. Click the same dot again to cancel.'
+        : 'Click a dot (a walking spot) to start a new path. Click a path to change its number of steps.';
+    }
     if (mode === 'edit') {
       return 'Drag a room to move it (its things move with it), drag a wall or corner to resize, drag a thing to move it. '
         + 'Walls snap to the next room. Dots are SENSE’s walking spots: keep each one inside its room.';
@@ -263,7 +308,13 @@ export default function homemap(el) {
       }
       viewer.setLabels(showNames);
     }
-    viewer.update(data, draft, doorsFor(data, draft), roomKeyOf(data.current_room), sharedSpans(draft));
+    let lines = [];
+    if (showPaths) {
+      const at = Object.fromEntries(spotsFor(data, draft).map((sp) => [sp.id, sp]));
+      lines = walksFor(data, draft).filter((w) => at[w.a] && at[w.b])
+        .map((w) => ({ x1: at[w.a].x, y1: at[w.a].y, x2: at[w.b].x, y2: at[w.b].y, steps: w.steps, drawn: w.source === 'drawn' }));
+    }
+    viewer.update(data, draft, doorsFor(data, draft), roomKeyOf(data.current_room), sharedSpans(draft), lines);
     viewer.setLabels(showNames);
   }
 
@@ -446,16 +497,44 @@ export default function homemap(el) {
           class: 'hm-door-name', 'text-anchor': d.wall === 'y' ? 'end' : 'middle' }, cap(d.name)));
       }
     }
-    // walking paths and spots (read-only: they come from home_plan.json)
-    const at = Object.fromEntries(data.spots.map((s) => [s.id, s]));
+    // walking paths and spots (in "Walking paths" they go on top and can be clicked)
+    const spotsNow = spotsFor(data, lay);
+    const at = Object.fromEntries(spotsNow.map((sp) => [sp.id, sp]));
     const paths = svg('g', { class: 'hm-walks' });
-    for (const [a, b] of data.walks) paths.append(svg('line', { x1: at[a].x, y1: -at[a].y, x2: at[b].x, y2: -at[b].y }));
-    for (const s of data.spots) {
-      const r = lay.rooms[s.room_key];
-      const out = r && !s.door && !inside(r, s.x, s.y, 0.25);
-      paths.append(svg('circle', { cx: s.x, cy: -s.y, r: 0.18, class: out ? 'out' : '' }, svg('title', {}, s.id)));
+    for (const w of walksFor(data, lay)) {
+      const A = at[w.a], B = at[w.b];
+      if (!A || !B) continue;
+      const sel = selected && selected.kind === 'walk' && selected.key === w.key;
+      const changedSteps = w.source !== 'drawn' && (lay.steps || {})[w.key] !== undefined;
+      paths.append(svg('line', { x1: A.x, y1: -A.y, x2: B.x, y2: -B.y,
+        class: `${w.source === 'drawn' ? 'drawn' : ''}${sel ? ' sel' : ''}${changedSteps ? ' changed' : ''}` }));
+      if (pathMode) {
+        const hit = svg('line', { x1: A.x, y1: -A.y, x2: B.x, y2: -B.y, class: 'hm-walk-hit' },
+          svg('title', {}, `${cap(A.label)} to ${B.label}: ${w.steps} steps`));
+        hit.addEventListener('pointerdown', (e) => { e.stopPropagation(); selected = { kind: 'walk', key: w.key }; pathStart = null; drawEditor(); renderSide(); });
+        paths.append(hit);
+        const mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2;
+        paths.append(svg('text', { x: mx, y: -my + 0.15, class: `hm-steps${sel ? ' sel' : ''}` }, String(w.steps)));
+      }
     }
-    svgEl.append(paths);
+    for (const sp of spotsNow) {
+      const r = lay.rooms[sp.room_key];
+      const out = r && !sp.door && !inside(r, sp.x, sp.y, 0.25);
+      const c = svg('circle', { cx: sp.x, cy: -sp.y, r: pathMode ? 0.32 : 0.18,
+        class: `${out ? 'out' : ''}${pathStart === sp.id ? ' start' : ''}${sp.fresh ? ' fresh' : ''}` },
+      svg('title', {}, cap(sp.label)));
+      if (pathMode) {
+        c.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          if (!pathStart) { pathStart = sp.id; selected = null; }
+          else if (pathStart === sp.id) pathStart = null;
+          else { const from = pathStart; pathStart = null; askPath(from, { spot: sp.id }); }
+          drawEditor(); renderSide(); setHint();
+        });
+      }
+      paths.append(c);
+    }
+    if (!pathMode) svgEl.append(paths);
     // things
     for (const meta of data.items) {
       const it = lay.items[meta.key];
@@ -468,12 +547,22 @@ export default function homemap(el) {
       if (showNames) g.append(svg('text', { x: it.x, y: -it.y + 0.15, class: 'hm-item-name' }, cap(meta.name)));
       svgEl.append(g);
     }
+    if (pathMode) svgEl.append(paths);
     if (cur) {
       const st = data.rooms.find((r) => r.key === cur).stand;
       svgEl.append(svg('circle', { cx: st[0], cy: -st[1], r: 0.45, class: 'hm-here' }, svg('title', {}, 'Here, as SENSE last knew')));
     }
+    if (pathMode) svgEl.classList.add('paths-mode');
     svgEl.addEventListener('pointerdown', (e) => {
-      if (e.target === svgEl || e.target.closest('.hm-grid')) { selected = null; drawEditor(); renderSide(); }
+      if (e.target.closest('.hm-walks')) return;
+      if (pathMode && pathStart) {
+        const [x, y] = toSketch(e);
+        const from = pathStart; pathStart = null;
+        askPath(from, { x: snap(x, 0.25), y: snap(y, 0.25) });
+        drawEditor(); setHint();
+        return;
+      }
+      if (pathMode || e.target === svgEl || e.target.closest('.hm-grid')) { selected = null; drawEditor(); renderSide(); }
     });
     svgEl.addEventListener('keydown', onKey);
     mount(stage, svgEl);
@@ -557,6 +646,100 @@ export default function homemap(el) {
     drawEditor();
     renderSide();
     svgEl.focus({ preventScroll: true });
+  }
+
+  // ---------------------------------------------------------------- walking paths
+  function nextPathId() {
+    const used = new Set([...spotsFor(data, draft).map((sp) => sp.id), ...(draft.paths || []).map((p) => p.to)]);
+    let n = 1;
+    while (used.has(`path_${n}`)) n++;
+    return `path_${n}`;
+  }
+
+  function askPath(fromId, target) {
+    const spots = spotsFor(data, draft);
+    const A = spots.find((sp) => sp.id === fromId);
+    const B = target.spot ? spots.find((sp) => sp.id === target.spot) : null;
+    const tx = B ? B.x : target.x, ty = B ? B.y : target.y;
+    const toRoom = B ? B.room_key : roomAt(draft, tx, ty);
+    const dx = tx - A.x, dy = ty - A.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 0.4) return;
+    const deg = ((Math.round(((Math.atan2(dx, dy) * 180) / Math.PI) / 45) * 45) % 360 + 360) % 360;
+    const dir = h('select', { class: 'input', id: 'hm-path-dir' }, DIRS.map(([n]) => h('option', { value: n }, cap(DIR_WORDS[n]))));
+    dir.value = DIRS.find((d) => d[1] === deg)[0];
+    const steps = h('input', { class: 'input', id: 'hm-path-steps', type: 'number', min: '0.5', max: '60', step: '0.5',
+      value: String(Math.max(0.5, Math.round(dist * 2) / 2)) });
+    const toName = B ? B.label : `a new point${toRoom ? ` in the ${data.rooms.find((r) => r.key === toRoom).name}` : ''}`;
+    const preview = h('p', { class: 'homemap-preview small' });
+    const err = h('p', { class: 'small homemap-note', role: 'alert' });
+    const crossing = !A.door && !(B && B.door) && toRoom && A.room_key && toRoom !== A.room_key;
+    if (!toRoom) err.textContent = 'That point is outside every room. Draw paths inside the home.';
+    else if (crossing) err.textContent = 'This path goes from one room into another without a door. Start or end it at a door (the white marks in the walls).';
+    else if ((draft.paths || []).some((p) => [p.from, p.to].sort().join('|') === [fromId, B ? B.id : ''].sort().join('|'))
+      || (B && data.walks.some((w) => w.key === [fromId, B.id].sort().join('|')))) err.textContent = 'There is already a path between these two spots. Click it to change its steps.';
+    const say = () => {
+      const n = parseFloat(steps.value) || 0;
+      preview.textContent = `SENSE can now guide the user from the spot ${A.label} ${n} step${n === 1 ? '' : 's'} ${DIR_WORDS[dir.value]} to ${toName}, and back the same way.`;
+    };
+    dir.addEventListener('change', say);
+    steps.addEventListener('input', say);
+    say();
+    const ok = h('button', { class: 'btn primary', type: 'button', disabled: !!err.textContent, onclick: () => {
+      const n = Math.min(60, Math.max(0.5, snap(parseFloat(steps.value) || 0)));
+      draft.paths = draft.paths || [];
+      draft.paths.push({ from: fromId, to: B ? B.id : nextPathId(), dir: dir.value, steps: n });
+      selected = { kind: 'walk', key: [fromId, draft.paths[draft.paths.length - 1].to].sort().join('|') };
+      m.close();
+      changed();
+      toast('Path added. Save the map and SENSE uses it for directions.', 'ok');
+    } }, 'Add path');
+    const m = modal({
+      heading: 'New walking path', headIcon: 'activity',
+      body: [
+        h('p', { class: 'small' }, `From the spot ${A.label} to ${toName}.`),
+        h('div', { class: 'grid cols-2 homemap-fields' },
+          h('div', { class: 'field' }, h('label', { for: 'hm-path-dir' }, 'Which way?'), dir),
+          h('div', { class: 'field' }, h('label', { for: 'hm-path-steps' }, 'How many of the user’s steps?'), steps)),
+        h('p', { class: 'muted small' }, 'Walk it and count the user’s steps if you can. Directions are said in these steps.'),
+        preview, err],
+      actions: [h('button', { class: 'btn ghost', type: 'button', onclick: () => m.close() }, 'Cancel'), ok],
+    });
+  }
+
+  function removePath(index) {
+    const gone = draft.paths[index];
+    draft.paths.splice(index, 1);
+    // paths that started from the removed new point go too
+    if (/^path_\d+$/.test(gone.to) && !data.walks.some((w) => w.source !== 'drawn' && (w.a === gone.to || w.b === gone.to))) {
+      for (let i = draft.paths.length - 1; i >= 0; i--) if (draft.paths[i].from === gone.to || draft.paths[i].to === gone.to) removePath(i);
+    }
+    selected = null;
+    changed();
+  }
+
+  function walkCard() {
+    const w = walksFor(data, draft).find((x) => x.key === selected.key);
+    if (!w) { selected = null; return selectedCard(); }
+    const at = Object.fromEntries(spotsFor(data, draft).map((sp) => [sp.id, sp]));
+    const A = at[w.a], B = at[w.b];
+    const onSteps = (v) => {
+      const n = Math.min(60, Math.max(0.5, snap(v)));
+      if (w.source === 'drawn') draft.paths[w.index].steps = n;
+      else { draft.steps = draft.steps || {}; if (n === w.plan_steps) delete draft.steps[w.key]; else draft.steps[w.key] = n; }
+      changed();
+    };
+    const changedSteps = w.source !== 'drawn' && (draft.steps || {})[w.key] !== undefined;
+    return card('activity', 'Walking path', `${cap(A ? A.label : w.a)} → ${B ? B.label : w.b}`,
+      h('div', { class: 'stack' },
+        h('p', { class: 'small' }, `${stepsWord(w.steps)} ${DIR_WORDS[w.dir]}, and back the same way.`,
+          w.source === 'drawn' ? ' You drew this path.' : w.source === 'thing' ? ' To a moved or added thing.' : ' From the floor plan.'),
+        numberField('hm-walk-steps', 'Steps (the user’s own)', w.steps, onSteps, 0.5, 0.5),
+        h('div', { class: 'row' },
+          changedSteps ? h('button', { class: 'btn sm', type: 'button', onclick: () => { delete draft.steps[w.key]; changed(); } },
+            icon('refresh', 'sm'), `Back to ${stepsWord(w.plan_steps)}`) : null,
+          w.source === 'drawn' ? h('button', { class: 'btn danger sm', type: 'button', onclick: () => removePath(w.index) },
+            icon('trash', 'sm'), 'Remove path') : null)));
   }
 
   // ---------------------------------------------------------------- "did it really move?"
@@ -839,6 +1022,7 @@ export default function homemap(el) {
   }
 
   function selectedCard() {
+    if (selected && selected.kind === 'walk') return walkCard();
     if (!selected) {
       return card('pin', 'Nothing selected', null,
         h('p', { class: 'muted small' }, mode === 'view' ? 'Tap a room or a thing in the 3D view.' : 'Click a room or a thing on the plan.'));

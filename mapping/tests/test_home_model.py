@@ -274,6 +274,64 @@ class AddedThingsAndWallsTests(unittest.TestCase):
             model.save({"joins": {"hall|kitchen": "thick"}})
 
 
+class PathsAndStepsTests(unittest.TestCase):
+    """Walking paths drawn on the dashboard, and step counts changed there."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "home_layout.json")
+        self.env = mock.patch.dict(os.environ, {"SENSE_HOME_LAYOUT": self.path})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+
+    def test_changed_steps_reach_directions(self):
+        self.assertEqual(FloorPlan.load().route("gate", "hall_pillar").total_steps, 4)
+        HomeModel.load().save({"steps": {"hall_pillar|gate": 5}})
+        self.assertEqual(FloorPlan.load().route("gate", "hall_pillar").total_steps, 5)
+        walks = {w["key"]: w for w in HomeModel.load().to_json()["walks"]}
+        self.assertEqual((walks["gate|hall_pillar"]["steps"], walks["gate|hall_pillar"]["plan_steps"]), (5, 4))
+
+    def test_a_drawn_path_to_a_new_point_and_a_shortcut(self):
+        model = HomeModel.load()
+        saved = model.save({"paths": [{"from": "hall_c8", "to": "path_1", "dir": "left", "steps": 2},
+                                      {"from": "path_1", "to": "hall_w6", "dir": "up", "steps": 2}]})
+        plan = FloorPlan.load()
+        self.assertEqual(plan.room_of("path_1"), "hall")
+        self.assertIn("path_1", [s["id"] for s in saved.to_json()["spots"]])
+        sources = {w["key"]: w["source"] for w in saved.to_json()["walks"]}
+        self.assertEqual(sources["hall_c8|path_1"], "drawn")
+        self.assertEqual(sources["gate|hall_pillar"], "plan")
+        # every room still reaches every room
+        for a in plan.rooms.values():
+            for b in plan.rooms.values():
+                plan.route(a.get("door") or a["stand"], b["stand"])
+
+    def test_paths_that_skip_a_door_or_make_no_sense_are_refused(self):
+        model = HomeModel.load()
+        for bad in ([{"from": "hall_c6", "to": "kitchen_1", "dir": "right", "steps": 4}],     # through the wall
+                    [{"from": "nowhere", "to": "path_1", "dir": "left", "steps": 2}],
+                    [{"from": "hall_c8", "to": "bedroom", "dir": "left", "steps": 2}],         # not a spot or new point
+                    [{"from": "hall_c8", "to": "path_1", "dir": "sideways", "steps": 2}],
+                    [{"from": "hall_c8", "to": "path_1", "dir": "left", "steps": 0}],
+                    [{"from": "gate", "to": "hall_pillar", "dir": "up", "steps": 4}],         # already a path
+                    {"from": "hall_c8"}):
+            with self.assertRaises(PlanError, msg=str(bad)):
+                model.save({"paths": bad})
+        for bad in ({"gate|kitchen_9": 3}, {"gate|hall_pillar": 0}, {"gate|hall_pillar": 61}):
+            with self.assertRaises(PlanError, msg=str(bad)):
+                model.save({"steps": bad})
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_sense_picks_up_new_steps(self):
+        home = mapping.HomeMap(sqlite3.connect(":memory:"), "run1", clock=Clock())
+        HomeModel.load().save({"steps": {"gate|hall_pillar": 6}})
+        home._plan_mtime = -1
+        home.handle("what is in the kitchen")
+        self.assertEqual(home.plan.route("gate", "hall_pillar").total_steps, 6)
+
+
 class VoiceTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()

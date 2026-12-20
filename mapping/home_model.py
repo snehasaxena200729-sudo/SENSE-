@@ -29,7 +29,7 @@ import math
 import os
 import tempfile
 
-from .floorplan import DIRS, MOVED_PREFIX, FloorPlan, PlanError, layout_path, norm, side_words, wrap
+from .floorplan import DIRS, MOVED_PREFIX, FloorPlan, PlanError, layout_path, norm, side_words, walk_key, wrap
 
 STEP_M = 0.7
 WALL_H_M = 2.8
@@ -276,7 +276,8 @@ class HomeModel:
         if os.path.isfile(path):
             with open(path, encoding="utf-8") as f:
                 layout = json.load(f)
-        plan = plan or FloorPlan.load(moved=layout.get("moved") or {}, added=layout.get("added") or {})
+        plan = plan or FloorPlan.load(moved=layout.get("moved") or {}, added=layout.get("added") or {},
+                                      paths=layout.get("paths") or [], steps=layout.get("steps") or {})
         return cls(plan, layout)
 
     def merge(self, layout):
@@ -287,7 +288,9 @@ class HomeModel:
                "wall_height_m": _num(layout.get("wall_height_m", self.auto["wall_height_m"]), 2.0, 5.0,
                                      "wall_height_m"),
                "rooms": {}, "items": {}, "moved": json.loads(json.dumps(self.plan.moved)),
-               "added": json.loads(json.dumps(self.plan.added)), "joins": {}}
+               "added": json.loads(json.dumps(self.plan.added)),
+               "paths": json.loads(json.dumps(self.plan.paths)),
+               "steps": json.loads(json.dumps(self.plan.steps)), "joins": {}}
         rooms = layout.get("rooms", {}) if layout.get("rooms") is not None else {}
         items = layout.get("items", {}) if layout.get("items") is not None else {}
         if not isinstance(rooms, dict) or not isinstance(items, dict):
@@ -354,6 +357,18 @@ class HomeModel:
                 out.append(f"The {self.plan.places[key]['name']} is outside {self.plan.rooms[room_key]['name']}.")
         return out
 
+    def _walks(self):
+        """Every walk for the dashboard: ends, direction, steps, and where it came from."""
+        drawn = {walk_key(p["from"], p["to"]) for p in self.plan.paths}
+        base = {walk_key(w[0], w[3]): w[2] for w in self.plan.base_data.get("walks", [])}
+        out = []
+        for a, d, n, b in self.plan.data.get("walks", []):
+            k = walk_key(a, b)
+            out.append({"a": a, "b": b, "dir": d, "steps": n, "key": k,
+                        "source": "drawn" if k in drawn else ("plan" if k in base else "thing"),
+                        "plan_steps": base.get(k)})
+        return out
+
     def spot_words(self, spot):
         """How a person would name a walking spot: 'by the sink', 'the middle of the kitchen'."""
         for r in self.plan.rooms.values():
@@ -384,7 +399,9 @@ class HomeModel:
             raise PlanError("the layout must be an object")
         moved = layout.get("moved", self.plan.moved)
         added = layout.get("added", self.plan.added)
-        plan = FloorPlan(self.plan.base_data, moved or {}, added or {})
+        paths = layout.get("paths", self.plan.paths)
+        steps = layout.get("steps", self.plan.steps)
+        plan = FloorPlan(self.plan.base_data, moved or {}, added or {}, paths or [], steps or {})
         model = HomeModel(plan, layout)
         path = path or self.layout_path()
         data = {"_about": ["The home's shapes for the 3D map (mapping/home_model.py), in steps:",
@@ -546,7 +563,7 @@ class HomeModel:
                        "door": s in self.door_spots(), "moved": s.startswith(MOVED_PREFIX),
                        "label": self.spot_words(s)} for s, (x, y) in self.pos.items()],
             "moved": self.layout["moved"],
-            "walks": [[a, b] for a, _, _, b in plan.data.get("walks", [])],
+            "walks": self._walks(),
         }
 
 
