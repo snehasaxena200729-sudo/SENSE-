@@ -334,3 +334,8 @@ a.btn { text-decoration: none; }
 .homemap-radios label { display: flex; gap: 10px; align-items: center; cursor: pointer; }
 .homemap-preview { margin: 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--cyan-soft); color: var(--text); }
 .homemap-note { margin: 0; color: var(--amber); }
+.hm-edge { stroke: transparent; stroke-width: 0.6; pointer-events: stroke; }
+.hm-edge.v { cursor: ew-resize; }
+.hm-edge.h { cursor: ns-resize; }
+.hm-edge:hover { stroke: rgba(34, 211, 238, 0.45); }
+.hm-double { stroke: #e6e8ec; stroke-width: 0.06; pointer-events: none; }
