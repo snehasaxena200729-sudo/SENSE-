@@ -114,7 +114,7 @@ export function createViewer(container, { onPick, onDrag } = {}) {
   }
 
   // ---------------------------------------------------------------- build
-  function update(data, layout, doors, currentKey, shared = []) {
+  function update(data, layout, doors, currentKey, shared = [], paths = []) {
     disposeGroup(home);
     scene.remove(home);
     home = new THREE.Group();
@@ -244,6 +244,27 @@ export function createViewer(container, { onPick, onDrag } = {}) {
       g.add(l);
       labels.push(l);
       home.add(g);
+    }
+
+    // walking paths on the floor, with their steps
+    const pathMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.75 });
+    const drawnMat = new THREE.MeshBasicMaterial({ color: 0xf5b94a, transparent: true, opacity: 0.9 });
+    for (const p of paths) {
+      const ax = X(p.x1), az = Z(p.y1), bx = X(p.x2), bz = Z(p.y2);
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len < 0.01) continue;
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.02, len), p.drawn ? drawnMat : pathMat);
+      strip.position.set((ax + bx) / 2, 0.03, (az + bz) / 2);
+      strip.rotation.y = Math.atan2(bx - ax, bz - az);
+      home.add(strip);
+      for (const [x, z] of [[ax, az], [bx, bz]]) {
+        const dot = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.03, 16), p.drawn ? drawnMat : pathMat);
+        dot.position.set(x, 0.035, z);
+        home.add(dot);
+      }
+      const l = label(String(p.steps), { size: 44, colour: p.drawn ? '#04121a' : '#e6e8ec', bg: p.drawn ? 'rgba(245,185,74,0.95)' : 'rgba(11,17,32,0.85)' });
+      l.position.set((ax + bx) / 2, 0.35, (az + bz) / 2);
+      home.add(l);
     }
 
     // where SENSE last placed the user

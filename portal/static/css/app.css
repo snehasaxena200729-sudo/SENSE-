@@ -339,3 +339,15 @@ a.btn { text-decoration: none; }
 .hm-edge.h { cursor: ns-resize; }
 .hm-edge:hover { stroke: rgba(34, 211, 238, 0.45); }
 .hm-double { stroke: #e6e8ec; stroke-width: 0.06; pointer-events: none; }
+.hm-walks line.drawn { stroke: var(--amber); stroke-dasharray: none; stroke-width: 0.1; }
+.hm-walks line.changed { stroke: var(--violet); stroke-dasharray: none; stroke-width: 0.1; }
+.hm-walks line.sel { stroke: var(--cyan); stroke-dasharray: none; stroke-width: 0.16; }
+.hm-walks .hm-walk-hit { stroke: transparent; stroke-width: 0.7; pointer-events: stroke; cursor: pointer; stroke-dasharray: none; }
+.hm-walks circle.start { fill: var(--cyan); stroke: #04121a; stroke-width: 0.08; }
+.hm-walks circle.fresh { fill: var(--amber); }
+.hm-steps { font-size: 0.5px; font-weight: 700; fill: var(--text); text-anchor: middle; paint-order: stroke; stroke: var(--bg); stroke-width: 0.18px; pointer-events: none; }
+.hm-steps.sel { fill: var(--cyan); }
+.paths-mode .hm-walks { pointer-events: auto; }
+.paths-mode .hm-walks circle { cursor: pointer; pointer-events: all; }
+.paths-mode .hm-room rect, .paths-mode .hm-edge, .paths-mode .hm-handle, .paths-mode .hm-item rect { pointer-events: none; }
+.paths-mode .hm-walks line:not(.hm-walk-hit) { pointer-events: none; }
