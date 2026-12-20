@@ -639,3 +639,27 @@ class SnehaHallLayoutTests(unittest.TestCase):
         self.assertIn("to the corner table", said[1])
         self.assertIn("the tv cabinet is on your left", said[2])
         self.assertIn("through your room door", said[2])
+
+
+class SnehasTwentiethDecTests(unittest.TestCase):
+    """Sneha's walk on 20 Dec: parents' room to her room."""
+
+    def setUp(self):
+        from mapping.floorplan import FloorPlan
+        from mapping.navigate import Navigator
+        self.plan = FloorPlan.load()
+        self.nav = Navigator(self.plan)
+
+    def test_parents_room_to_my_room_turns_right(self):
+        self.nav.go(self.plan.find("my room"), self.plan.find("parents' room"))
+        self.assertEqual(self.nav.control("ready"),
+                         "Okay. Walk straight about 3 steps, to the hall sofa. Then turn right.")
+        self.assertEqual(self.nav.control("next"), "Good. Now walk about 10 steps. Then turn right.")
+
+    def test_spoken_correction(self):
+        self.nav.go(self.plan.find("my room"), self.plan.find("parents' room"))
+        self.nav.control("ready")
+        self.assertEqual(self.nav.control("It's on the right idiot."),
+                         "Sorry, my map may be wrong there. Turn right, then say next.")
+        self.assertIsNone(self.nav.control("what is on my right"))
+        self.assertTrue(self.nav.busy)
