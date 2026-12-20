@@ -22,9 +22,13 @@ guardian) chooses Hindi, so replies never change language unpredictably.
 
 Listening (Whisper)
   english          -> exactly as before: model "tiny", language auto-detected.
-  hindi, hinglish  -> a multilingual model ("small" by default; set
-                      whisper_model_hindi to tiny/base/small/medium/turbo) that picks
-                      English or Hindi for each question.
+  hindi, hinglish  -> a multilingual model ("turbo" = large-v3-turbo by default;
+                      set whisper_model_hindi to tiny/base/small/medium/turbo).
+                      Hindi mode: Hindi unless a question is clearly English (so
+                      "English mode" still works). Hinglish: whichever is likelier.
+  On an Apple-silicon Mac with mlx-whisper installed, turbo and medium run on the
+  Mac's GPU (MLX): turbo answers in well under a second. Without MLX, turbo would
+  be several seconds on the CPU, so "small" is used instead, exactly as before.
 Only one Whisper model is kept in memory: see release_other_models().
 """
 
@@ -38,8 +42,46 @@ LANGUAGES = (ENGLISH, HINDI, HINGLISH)
 DEFAULT = ENGLISH
 
 ENGLISH_MODEL = "tiny"           # unchanged from before this feature
-DEFAULT_HINDI_MODEL = os.environ.get("SENSE_WHISPER_MODEL_HINDI", "small")
+DEFAULT_HINDI_MODEL = os.environ.get("SENSE_WHISPER_MODEL_HINDI", "turbo")
 ALLOWED_MODELS = ("tiny", "base", "small", "medium", "turbo")
+_MODEL_ALIASES = {"large-v3-turbo": "turbo", "large-turbo": "turbo", "large_v3_turbo": "turbo"}
+# Big models run only on MLX (the Mac GPU). Without it they fall back to these.
+CPU_FALLBACK = {"turbo": "small", "medium": "small"}
+MLX_REPOS = {"turbo": "mlx-community/whisper-large-v3-turbo", "medium": "mlx-community/whisper-medium-mlx"}
+BACKEND_ENV = "SENSE_WHISPER_BACKEND"        # "torch" turns MLX off
+
+
+def mlx_usable(env=None):
+    """True on an Apple-silicon Mac with mlx-whisper installed (and not turned off)."""
+    import importlib.util
+    import platform
+    env = os.environ if env is None else env
+    if str(env.get(BACKEND_ENV, "")).strip().lower() == "torch":
+        return False
+    if sys.platform != "darwin" or platform.machine() != "arm64":
+        return False
+    try:
+        return importlib.util.find_spec("mlx_whisper") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def mlx_downloaded(name):
+    """True when the MLX weights for `name` are already on disk (HuggingFace cache).
+    A missing download is never started in the middle of a question: turbo is ~1.6 GB."""
+    try:
+        from huggingface_hub import try_to_load_from_cache
+        hit = try_to_load_from_cache(MLX_REPOS[name], "config.json")
+        return isinstance(hit, str) and os.path.exists(hit)
+    except Exception:   # noqa: BLE001
+        return False
+
+
+def runnable_model(name, mlx_ok):
+    """(model name, backend) actually used for a chosen Hindi model."""
+    if name in MLX_REPOS and mlx_ok:
+        return name, "mlx"
+    return CPU_FALLBACK.get(name, name), "torch"
 WHISPER_LANGUAGE = "hindi"       # Whisper writes Devanagari; the normaliser reads both scripts
 # In Hindi/Hinglish mode Whisper picks English or Hindi per question ("auto"), so
 # English commands ("English mode", "where is Sneha") keep working in Hindi mode.
@@ -92,9 +134,12 @@ def whisper_options(lang, get_setting=None):
             model = str(get_setting(MODEL_KEY, model) or model).strip().lower()
         except Exception:   # noqa: BLE001
             pass
+    model = _MODEL_ALIASES.get(model, model)
     if model not in ALLOWED_MODELS:
         model = DEFAULT_HINDI_MODEL if DEFAULT_HINDI_MODEL in ALLOWED_MODELS else "small"
-    return {"model": model, "language": AUTO}
+    # Field test 20 Dec: in Hindi mode "मेरा फ़ोन कहाँ है" was taken for English and
+    # written "Mirror phone, card, hey". Hindi mode now leans to Hindi.
+    return {"model": model, "language": HINDI_FIRST if lang == HINDI else AUTO}
 
 
 def release_other_models(recognizer, keep):
@@ -130,25 +175,60 @@ class WhisperCache:
     def __init__(self, loader=None):
         self._loader = loader
         self.name = None
+        self.backend = None
         self.model = None
         self.last_info = {}          # why the last question came back empty (printed by SENSE)
+        self.mlx_ok = None if loader is None else False   # tests with a fake loader use torch
+        self._noted = set()
+        import threading
+        self._lock = threading.RLock()     # warm() may load on another thread
+
+    def warm(self, name):
+        """Load the model ahead of the first Hindi question (SENSE does this at
+        start-up when Hindi mode was saved). Never raises."""
+        try:
+            with self._lock:
+                used, backend = self.backend_for(name)
+                self.get(used, backend)
+            return used, backend
+        except Exception as e:  # noqa: BLE001  the question itself falls back later
+            print(f"🌐 Could not preload Whisper '{name}': {e}")
+            return None
 
     def clear(self):
         if self.model is not None:
-            self.name = self.model = None
+            self.name = self.backend = self.model = None
             import gc
             gc.collect()
 
-    def get(self, name):
-        if self.name != name:
+    def get(self, name, backend="torch"):
+        if (self.name, self.backend) != (name, backend):
             self.clear()
             loader = self._loader
-            if loader is None:
+            if loader is None and backend == "mlx":
+                import mlx.core as mx
+                from mlx_whisper.load_models import load_model
+                loader = lambda n: load_model(MLX_REPOS[n], mx.float16)   # noqa: E731
+            elif loader is None:
                 import whisper
                 loader = whisper.load_model
             self.model = loader(name)
-            self.name = name
+            self.name, self.backend = name, backend
         return self.model
+
+    def backend_for(self, name):
+        """(model, backend) for this question: big models on MLX, else the CPU fallback.
+        If MLX failed once (no download, ...), the CPU fallback is used from then on."""
+        if self.mlx_ok is None:
+            self.mlx_ok = mlx_usable()
+        ready = self.mlx_ok and (self._loader is not None or name not in MLX_REPOS or mlx_downloaded(name))
+        used, backend = runnable_model(name, ready)
+        if used != name and name not in self._noted:
+            self._noted.add(name)
+            why = ("is not downloaded yet. To download it once: python -m language_config prepare"
+                   if self.mlx_ok else "needs mlx-whisper on an Apple-silicon Mac. To get it: pip install mlx-whisper")
+            print(f"🌐 Whisper '{name}' {why}. Using '{used}' until then.")
+        return used, backend
 
     def transcribe(self, audio_data, name, language, prompt="", english_prompt=""):
         """audio_data: a speech_recognition.AudioData. Returns the text, or "" when
@@ -163,6 +243,19 @@ class WhisperCache:
 
     def transcribe_samples(self, samples, name, language, prompt="", english_prompt=""):
         """Same as transcribe(), from 16 kHz float32 samples (tools/whisper_benchmark.py)."""
+        with self._lock:
+            return self._transcribe_samples(samples, name, language, prompt, english_prompt)
+
+    def _transcribe_samples(self, samples, name, language, prompt, english_prompt):
+        name, backend = self.backend_for(name)
+        if backend == "mlx":
+            try:
+                return self._transcribe_mlx(samples, name, language, prompt, english_prompt)
+            except Exception as e:  # noqa: BLE001  (never lose the question: CPU model)
+                print(f"🌐 Whisper '{name}' on MLX failed ({e}); using the CPU model from now on.")
+                self.mlx_ok = False
+                self.clear()
+                name, backend = self.backend_for(name)
         import torch
         import whisper
         model = self.get(name)
@@ -175,25 +268,52 @@ class WhisperCache:
             with torch.no_grad():
                 mel = whisper.log_mel_spectrogram(whisper.pad_or_trim(samples), model.dims.n_mels).to(model.device)
                 features = model.encoder(mel.unsqueeze(0))
-                if language == AUTO:
-                    _, probs = model.detect_language(features)
-                    language = pick_language(probs[0])
-                hint = (prompt if language == WHISPER_LANGUAGE else english_prompt) or None
-                code = WHISPER_CODES.get(language, language)
-                result = self._decode(whisper, model, features, code, hint)
-                why = rejection(result)
-                if why and hint:
-                    # Field test (17 Dec): three questions in a row came back as '' in
-                    # Hindi mode. A list of hint words can make Whisper end at once on
-                    # real speech; ask once more without the hint words.
-                    retry = self._decode(whisper, model, features, code, None)
-                    if not rejection(retry):
-                        result, why = retry, None
-                        self.last_info["retried"] = "without hint words"
-                self.last_info.update(language=code, no_speech=getattr(result, "no_speech_prob", None),
-                                      avg_logprob=getattr(result, "avg_logprob", None), rejected=why)
+                result, why = self._decide_and_decode(
+                    lambda: model.detect_language(features)[1][0],
+                    lambda code, hint: self._decode(whisper, model, features, code, hint),
+                    language, prompt, english_prompt)
         finally:
             torch.set_num_threads(before)
+        return "" if why else result.text.strip()
+
+    def _decide_and_decode(self, detect, decode, language, prompt, english_prompt):
+        """Shared by both backends: pick the language, decode, drop hallucinations."""
+        if language in (AUTO, HINDI_FIRST):
+            language = pick_language(detect(), hindi_first=language == HINDI_FIRST)
+        hint = (prompt if language == WHISPER_LANGUAGE else english_prompt) or None
+        code = WHISPER_CODES.get(language, language)
+        result = decode(code, hint)
+        why = rejection(result)
+        if why and hint:
+            # Field test (17 Dec): three questions in a row came back as '' in
+            # Hindi mode. A list of hint words can make Whisper end at once on
+            # real speech; ask once more without the hint words.
+            retry = decode(code, None)
+            if not rejection(retry):
+                result, why = retry, None
+                self.last_info["retried"] = "without hint words"
+        self.last_info.update(language=code, no_speech=getattr(result, "no_speech_prob", None),
+                              avg_logprob=getattr(result, "avg_logprob", None), rejected=why)
+        return result, why
+
+    def _transcribe_mlx(self, samples, name, language, prompt, english_prompt):
+        """large-v3-turbo / medium on the Mac GPU (mlx-whisper): same steps as the
+        CPU path, one encoder pass shared by the language check and the decoding."""
+        import mlx.core as mx
+        from mlx_whisper import audio as mlx_audio
+        from mlx_whisper import decoding as mlx_decoding
+        model = self.get(name, "mlx")
+        self.last_info = {"model": f"{name} (MLX)"}
+        mel = mlx_audio.log_mel_spectrogram(mlx_audio.pad_or_trim(samples), n_mels=model.dims.n_mels)
+        features = model.encoder(mel[None].astype(mx.float16))
+
+        def decode(code, hint):
+            opts = mlx_decoding.DecodingOptions(language=code, without_timestamps=True, prompt=hint,
+                                                **dict(DECODE_OPTIONS, fp16=True))
+            return mlx_decoding.decode(model, features, opts)[0]
+        result, why = self._decide_and_decode(
+            lambda: mlx_decoding.detect_language(model, features)[1][0], decode,
+            language, prompt, english_prompt)
         return "" if why else result.text.strip()
 
     def _decode(self, whisper, model, features, code, hint):
@@ -202,7 +322,9 @@ class WhisperCache:
         return whisper.decode(model, features, options)[0]
 
 
-AUTO = "auto"
+AUTO = "auto"                  # Hinglish: English or Hindi, whichever is likelier
+HINDI_FIRST = "auto-hindi"     # Hindi mode: Hindi unless the question is clearly English
+ENGLISH_IN_HINDI_MODE = 0.75   # ...clearly = at least this likely, and 3x Hindi
 WHISPER_CODES = {"hindi": "hi", "english": "en"}
 # One pass at temperature 0, at most 96 tokens (a 5-second question needs far
 # fewer): noise can no longer send Whisper into a long "पर पर पर ..." loop.
@@ -212,11 +334,16 @@ MAX_COMPRESSION_RATIO = 2.4
 NO_SPEECH_PROB = 0.6
 
 
-def pick_language(probs):
+def pick_language(probs, hindi_first=False):
     """English or Hindi only: Urdu counts as Hindi (spoken alike, but Urdu script
-    would not be understood); every other language is ignored."""
+    would not be understood); every other language is ignored.
+    hindi_first (Hindi mode): English only when it is clearly English, so a
+    Hindi question is never written out as English sounds."""
     hindi = probs.get("hi", 0.0) + probs.get("ur", 0.0)
-    return WHISPER_LANGUAGE if hindi > probs.get("en", 0.0) else "english"
+    english = probs.get("en", 0.0)
+    if hindi_first:
+        return "english" if english >= ENGLISH_IN_HINDI_MODE and english >= 3 * hindi else WHISPER_LANGUAGE
+    return WHISPER_LANGUAGE if hindi > english else "english"
 
 
 def rejection(result):
@@ -340,6 +467,31 @@ def not_understood_reply(lang):
     return "Sorry, I did not understand. Please say it again." + (f" {note}" if note else "")
 
 
+def prepare(name):
+    """Download and load the Hindi model once now (turbo is ~1.6 GB the first time),
+    then time one question, so the first Hindi question in SENSE is not slow."""
+    import time
+    import numpy as np
+    cache = WhisperCache()
+    if name in MLX_REPOS and mlx_usable() and not mlx_downloaded(name):
+        print(f"Downloading Whisper '{name}' for the Mac GPU (about 1.6 GB for turbo, once) ...")
+        from huggingface_hub import snapshot_download
+        snapshot_download(repo_id=MLX_REPOS[name])
+    used, backend = cache.backend_for(name)
+    print(f"Loading Whisper '{used}' ({'Mac GPU, MLX' if backend == 'mlx' else 'CPU'}) ...")
+    t = time.time()
+    try:
+        cache.transcribe_samples(np.zeros(16000 * 3, np.float32), name, HINDI_FIRST)
+    except Exception as e:  # noqa: BLE001
+        print(f"Could not load it: {e}")
+        return 1
+    print(f"Ready in {time.time() - t:.1f}s (first load). Questions take about the time below:")
+    t = time.time()
+    cache.transcribe_samples(np.zeros(16000 * 3, np.float32), name, HINDI_FIRST)
+    print(f"One 3-second question: {time.time() - t:.2f}s with '{cache.last_info.get('model')}'.")
+    return 0
+
+
 def _main(argv):
     import memory_db
     if len(argv) == 2 and argv[0] == "set":
@@ -350,13 +502,24 @@ def _main(argv):
         memory_db.set_setting(ENGLISH_VOICE_KEY, name)
         print("english_voice =", name or "(System voice)")
         return 0
+    if len(argv) == 2 and argv[0] == "hindi-model":
+        name = _MODEL_ALIASES.get(argv[1].strip().lower(), argv[1].strip().lower())
+        if name not in ALLOWED_MODELS:
+            print(f"unknown model {argv[1]!r} (use one of {', '.join(ALLOWED_MODELS)})")
+            return 2
+        memory_db.set_setting(MODEL_KEY, name)
+        print("whisper_model_hindi =", name)
+        return prepare(name)
+    if argv == ["prepare"]:
+        return prepare(whisper_options(HINDI, memory_db.get_setting)["model"])
     if argv == ["show"] or not argv:
         lang = current(memory_db.get_setting)
         print("voice_language =", lang)
         print("whisper =", whisper_options(lang, memory_db.get_setting))
         print("english_voice =", english_voice(memory_db.get_setting) or "(System voice)")
         return 0
-    print("usage: python -m language_config [show | set english|hindi|hinglish | english-voice [<name>]]")
+    print("usage: python -m language_config [show | set english|hindi|hinglish | english-voice [<name>]\n"
+          "                                 | hindi-model tiny|base|small|medium|turbo | prepare]")
     return 2
 
 
