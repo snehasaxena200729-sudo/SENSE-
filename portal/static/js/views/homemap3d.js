@@ -85,6 +85,7 @@ export function createViewer(container, { onPick, onDrag } = {}) {
   let labels = [];
   let editMode = '';            // '' | 'items' | 'walls' | 'rooms'
   let wallPicks = [];
+  let doorPicks = [];
   let step = 0.7;
 
   function render() { renderer.render(scene, camera); }
@@ -121,6 +122,7 @@ export function createViewer(container, { onPick, onDrag } = {}) {
     scene.add(home);
     pickables = [];
     wallPicks = [];
+    doorPicks = [];
     labels = [];
     const s = layout.step_m;
     step = s;
@@ -206,6 +208,18 @@ export function createViewer(container, { onPick, onDrag } = {}) {
       rl.position.set(X(r.x + r.w / 2), H + 0.6, Z(r.y + r.h / 2));
       home.add(rl);
     });
+
+    // every door gets a see-through handle, shown while moving doors
+    const handleMat = new THREE.MeshBasicMaterial({ color: 0xf5b94a, transparent: true, opacity: 0.6, depthTest: false, depthWrite: false });
+    for (const d of doors) {
+      const geo = d.wall === 'x' ? new THREE.BoxGeometry(d.width * s, DOOR_H, 0.4) : new THREE.BoxGeometry(0.4, DOOR_H, d.width * s);
+      const m = new THREE.Mesh(geo, handleMat);
+      m.position.set(X(d.x), DOOR_H / 2, Z(d.y));
+      m.visible = editMode === 'doors';
+      m.userData = { kind: 'door', key: d.name, name: d.name };
+      home.add(m);
+      doorPicks.push(m);
+    }
 
     // outside doors (main gate, balcony): a coloured threshold and a name
     for (const d of doors.filter((x) => x.outside)) {
@@ -339,10 +353,10 @@ export function createViewer(container, { onPick, onDrag } = {}) {
     const p = new THREE.Vector3();
     return ray.ray.intersectPlane(floorPlane, p) ? p : null;
   }
-  const WANT = { items: 'item', rooms: 'room', walls: 'wall' };
+  const WANT = { items: 'item', rooms: 'room', walls: 'wall', doors: 'door' };
   function hitFor(mode) {
     const want = WANT[mode];
-    const list = mode === 'walls' ? wallPicks : pickables;
+    const list = mode === 'walls' ? wallPicks : mode === 'doors' ? doorPicks : pickables;
     return ray.intersectObjects(list, false).find((h) => h.object.userData.kind === want) || null;
   }
   el.addEventListener('pointerdown', (e) => {
@@ -388,7 +402,12 @@ export function createViewer(container, { onPick, onDrag } = {}) {
     if (hit && onPick) onPick(hit.object.userData);
   });
 
-  function setEditMode(m) { editMode = m || ''; el.style.cursor = ''; }
+  function setEditMode(m) {
+    editMode = m || '';
+    el.style.cursor = '';
+    for (const d of doorPicks) d.visible = editMode === 'doors';
+    render();
+  }
 
   function dispose() {
     ro.disconnect();

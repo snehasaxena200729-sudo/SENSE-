@@ -273,3 +273,25 @@ slab and the kitchen sink." "This room" is the room SENSE recognises or the one 
 named. A map saved on the dashboard is picked up without restarting SENSE.
 
     python -m mapping.home_model        # print every room, its size and what is in it
+
+### Counting steps from a corner, a door or the centre
+
+When a thing is added or moved, "Count the steps from where?" lists SENSE's walking
+spots and also each corner of the room, the inside of each door and the room's centre.
+"0 steps" then means "right at that corner". For a corner, door or centre SENSE adds a
+short drawn walking path (`paths`, with a `name` like "up-right corner of the kitchen")
+from the nearest walking spot, and says "at the up-right corner of the kitchen".
+
+### Moving doors
+
+"Move doors" (3D) or dragging a door line (2D, Arrange) slides a door along its room's
+walls. `doors` in `home_layout.json` keeps where it is drawn. For the main gate and the
+balcony door only the drawing changes. For a room's door the dashboard asks whether the
+door really moved; if yes it asks the walk to the door from outside the room and the
+walk from the door into the room, saved as `door_walks`:
+
+    "door_walks": {"kitchen": {"in":  {"from": "hall_c6", "dir": "right", "steps": 3},
+                               "out": {"to": "kitchen_1", "dir": "right", "steps": 1}}}
+
+`floorplan.apply_doors` replaces the door's old walks with these two. A change that
+leaves a room unreachable, or joins it to another room without its door, is refused.

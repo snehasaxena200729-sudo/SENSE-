@@ -277,7 +277,8 @@ class HomeModel:
             with open(path, encoding="utf-8") as f:
                 layout = json.load(f)
         plan = plan or FloorPlan.load(moved=layout.get("moved") or {}, added=layout.get("added") or {},
-                                      paths=layout.get("paths") or [], steps=layout.get("steps") or {})
+                                      paths=layout.get("paths") or [], steps=layout.get("steps") or {},
+                                      door_walks=layout.get("door_walks") or {})
         return cls(plan, layout)
 
     def merge(self, layout):
@@ -290,7 +291,8 @@ class HomeModel:
                "rooms": {}, "items": {}, "moved": json.loads(json.dumps(self.plan.moved)),
                "added": json.loads(json.dumps(self.plan.added)),
                "paths": json.loads(json.dumps(self.plan.paths)),
-               "steps": json.loads(json.dumps(self.plan.steps)), "joins": {}}
+               "steps": json.loads(json.dumps(self.plan.steps)),
+               "door_walks": json.loads(json.dumps(self.plan.door_walks)), "doors": {}, "joins": {}}
         rooms = layout.get("rooms", {}) if layout.get("rooms") is not None else {}
         items = layout.get("items", {}) if layout.get("items") is not None else {}
         if not isinstance(rooms, dict) or not isinstance(items, dict):
@@ -312,6 +314,18 @@ class HomeModel:
                                  "y": _num(r.get("y"), -200, 200, f"{name} y"),
                                  "w": _num(r.get("w"), 1, 80, f"{name} width"),
                                  "h": _num(r.get("h"), 1, 80, f"{name} depth")}
+        doors = layout.get("doors") if layout.get("doors") is not None else {}
+        if not isinstance(doors, dict):
+            raise PlanError("doors must be an object")
+        door_names = {norm(f"{r['name']} door") for r in self.plan.rooms.values() if r.get("door")} | \
+            {norm(p["name"]) for p in self.plan.places.values() if is_door_place(p["name"], p)}
+        for name, pt in doors.items():
+            if norm(name) not in door_names:
+                raise PlanError(f"'{name}' is not a door on the map")
+            if not isinstance(pt, dict):
+                raise PlanError(f"door '{name}' must be an object")
+            out["doors"][norm(name)] = {"x": _num(pt.get("x"), -200, 200, f"{name} x"),
+                                        "y": _num(pt.get("y"), -200, 200, f"{name} y")}
         joins = layout.get("joins") if layout.get("joins") is not None else {}
         if not isinstance(joins, dict):
             raise PlanError("joins must be an object")
@@ -371,6 +385,9 @@ class HomeModel:
 
     def spot_words(self, spot):
         """How a person would name a walking spot: 'by the sink', 'the middle of the kitchen'."""
+        for p in self.plan.paths:
+            if p.get("to") == spot and isinstance(p.get("name"), str) and p["name"].strip():
+                return ("at the " + p["name"].strip()[:60]).replace("the my ", "my ")
         for r in self.plan.rooms.values():
             if r.get("door") == spot:
                 return f"the {r['name']} door".replace("the my ", "my ")
@@ -401,7 +418,8 @@ class HomeModel:
         added = layout.get("added", self.plan.added)
         paths = layout.get("paths", self.plan.paths)
         steps = layout.get("steps", self.plan.steps)
-        plan = FloorPlan(self.plan.base_data, moved or {}, added or {}, paths or [], steps or {})
+        door_walks = layout.get("door_walks", self.plan.door_walks)
+        plan = FloorPlan(self.plan.base_data, moved or {}, added or {}, paths or [], steps or {}, door_walks or {})
         model = HomeModel(plan, layout)
         path = path or self.layout_path()
         data = {"_about": ["The home's shapes for the 3D map (mapping/home_model.py), in steps:",
@@ -448,9 +466,13 @@ class HomeModel:
             if not r.get("door"):
                 continue
             x, y = self.pos[r["door"]]
+            spot = [x, y]
             rect = rooms[key]
+            over = self.layout.get("doors", {}).get(norm(f"{r['name']} door"))
+            if over:
+                x, y = over["x"], over["y"]
             d = self._on_wall(f"{r['name']} door", rect, x, y, key)
-            d.update(spot=[x, y], side=None, room_key=key)
+            d.update(spot=spot, side=None, room_key=key, door_spot=r["door"], moved=bool(over))
             out.append(d)
         hall_key = next((k for k, r in self.plan.rooms.items() if not r.get("door")), None)
         for key, p in self.plan.places.items():
@@ -468,8 +490,11 @@ class HomeModel:
                 x = rect["x"] + rect["w"] if vx > 0 else rect["x"]
             else:
                 y = rect["y"] + rect["h"] if vy > 0 else rect["y"]
+            over = self.layout.get("doors", {}).get(norm(p["name"]))
+            if over:
+                x, y = over["x"], over["y"]
             d = self._on_wall(p["name"], rect, x, y, room_key, outside=True)
-            d.update(spot=spot, side=DIRS[p["side"]], room_key=room_key)
+            d.update(spot=spot, side=DIRS[p["side"]], room_key=room_key, door_spot=None, moved=bool(over))
             out.append(d)
         return out
 

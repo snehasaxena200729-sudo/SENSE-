@@ -308,6 +308,11 @@ a.btn { text-decoration: none; }
 .hm-room-size { font-size: 0.5px; fill: var(--muted); text-anchor: middle; pointer-events: none; }
 .hm-door { stroke: #e6e8ec; stroke-width: 0.28; stroke-linecap: round; pointer-events: none; }
 .hm-door.outside { stroke: var(--cyan); }
+.hm-door.moved { stroke: var(--amber, #f5b942); }
+.hm-door-hit { stroke: transparent; stroke-width: 0.8; stroke-linecap: round; cursor: grab; pointer-events: stroke; }
+.hm-door-hit:hover { stroke: rgba(245, 185, 66, 0.35); }
+.homemap-leg { border: 1px solid var(--line, rgba(255,255,255,0.12)); border-radius: 10px; margin: 0; padding: 10px 12px; }
+.homemap-leg legend { font-weight: 600; padding: 0 4px; }
 .hm-door-name { font-size: 0.5px; fill: var(--cyan); pointer-events: none; }
 .hm-walks line { stroke: rgba(230, 232, 236, 0.22); stroke-width: 0.06; stroke-dasharray: 0.2 0.2; pointer-events: none; }
 .hm-walks circle { fill: rgba(230, 232, 236, 0.55); }
