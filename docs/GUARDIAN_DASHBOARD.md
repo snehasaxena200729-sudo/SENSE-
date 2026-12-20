@@ -139,6 +139,13 @@ The **Reminders** page:
 SENSE says a new reminder aloud once, then again at that time. Times use the
 SENSE computer's clock. See `docs/REMINDERS.md`.
 
+## 4c. Home Map (3D)
+
+The **Home Map** page shows the home in 3D, built from the floor plan, with the room
+SENSE last placed the user in. **Edit in 2D** fixes room sizes and where furniture
+stands; **Save map** is what SENSE then uses for "what is in the kitchen?" and "how big
+is this room?". Walking directions never change from here. See docs/HOME_MAP.md.
+
 ## 5. What is stored where
 
 | Data | Where | Deleted when |

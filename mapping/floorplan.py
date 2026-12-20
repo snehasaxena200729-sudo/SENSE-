@@ -39,6 +39,73 @@ class PlanError(ValueError):
     pass
 
 
+DEFAULT_LAYOUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "home_layout.json")
+MOVED_PREFIX = "at_"
+MAX_MOVE_STEPS = 30
+
+
+def layout_path():
+    """The guardian's saved map (home_model.py). It may also say where things were MOVED to."""
+    return os.environ.get("SENSE_HOME_LAYOUT") or DEFAULT_LAYOUT
+
+
+def moved_spot(name):
+    return MOVED_PREFIX + re.sub(r"[^a-z0-9]+", "_", norm(name)).strip("_")
+
+
+def apply_moves(data, moved):
+    """The plan with things moved on the dashboard: a copy of `data`, never changed in place.
+
+    moved = {"stove": {"from": "kitchen_5", "dir": "right", "steps": 2}}
+      steps 0: stand at `from`, the thing is on that side of you.
+      steps n: a new walking spot n steps that way from `from` ("at_stove"); you stand
+               there with the thing in front of you. The walk works both ways like any other."""
+    if not moved:
+        return data
+    if not isinstance(moved, dict):
+        raise PlanError("moved things must be an object")
+    out = json.loads(json.dumps(data))
+    spots = set()
+    for w in data.get("walks", []):
+        if len(w) == 4:
+            spots.update((w[0], w[3]))
+    doors = {r.get("door") for r in data.get("rooms", {}).values() if r.get("door")}
+    by_norm = {norm(k): k for k in out.get("places", {})}
+    for name, m in moved.items():
+        key = by_norm.get(norm(name))
+        if key is None:
+            raise PlanError(f"moved '{name}': not a place in the floor plan")
+        if not isinstance(m, dict):
+            raise PlanError(f"moved '{name}' must be an object")
+        src, d, n = m.get("from"), m.get("dir"), m.get("steps", 0)
+        if src not in spots or src in doors or str(src).startswith(MOVED_PREFIX):
+            raise PlanError(f"moved '{name}': start from a walking spot inside a room")
+        if d not in DIRS:
+            raise PlanError(f"moved '{name}': direction must be one of {', '.join(DIRS)}")
+        if isinstance(n, bool) or not isinstance(n, (int, float)) or not 0 <= n <= MAX_MOVE_STEPS:
+            raise PlanError(f"moved '{name}': steps must be a number from 0 to {MAX_MOVE_STEPS}")
+        place = {k: v for k, v in out["places"][key].items() if k not in ("facing", "back_to_it")}
+        if n > 0:
+            spot = moved_spot(key)
+            out["walks"].append([src, d, round(float(n) * 2) / 2, spot])
+            place.update(stand=spot, side=d)
+        else:
+            place.update(stand=src, side=d)
+        out["places"][key] = place
+    return out
+
+
+def read_moves(path=None):
+    path = path or layout_path()
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f).get("moved") or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
 def wrap(deg):
     return ((deg + 180) % 360) - 180
 
@@ -138,7 +205,11 @@ class Match:
 
 
 class FloorPlan:
-    def __init__(self, data):
+    def __init__(self, data, moved=None):
+        """data: home_plan.json. moved: things moved on the dashboard (apply_moves)."""
+        self.base_data = data
+        self.moved = dict(moved or {})
+        data = apply_moves(data, self.moved)
         self.data = data
         self.adj = {}                    # spot -> [(other spot, dir, steps)]
         for w in data.get("walks", []):
@@ -182,10 +253,18 @@ class FloorPlan:
 
     # ------------------------------------------------------------ loading
     @classmethod
-    def load(cls, path=None):
+    def load(cls, path=None, moved=None):
+        """The plan, with the things the guardian moved on the dashboard (home_layout.json)."""
         path = path or os.environ.get("SENSE_HOME_PLAN") or DEFAULT_PATH
         with open(path, encoding="utf-8") as f:
-            return cls(json.load(f))
+            data = json.load(f)
+        if moved is None:
+            moved = read_moves()
+        try:
+            return cls(data, moved)
+        except PlanError as e:
+            print(f"🏠 Moved things in the home map ignored ({e})")
+            return cls(data)
 
     def _check_spot(self, spot, what):
         if spot not in self.adj:
