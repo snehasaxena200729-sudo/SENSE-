@@ -1706,11 +1706,22 @@ elif unverifiable_people():
 # earlier run stays on after a restart (Mac, 18 Dec) and must not be a surprise.
 _voice_lang = language_config.current(memory_db.get_setting)
 _listen = language_config.whisper_options(_voice_lang, memory_db.get_setting)
-print(f"🌐 Voice language: {_voice_lang} (Whisper '{_listen['model']}', "
-      + ("English only)" if "language" not in _listen else "English or Hindi per question)")
+_hindi_model = language_config.runnable_model(_listen["model"], language_config.mlx_usable())
+print(f"🌐 Voice language: {_voice_lang} (Whisper '{_listen['model']}'"
+      + (f" running as '{_hindi_model[0]}' on {'the Mac GPU (MLX)' if _hindi_model[1] == 'mlx' else 'the CPU'}"
+         if "language" in _listen else "") + ", "
+      + ("English only)" if "language" not in _listen else
+         "Hindi unless clearly English)" if _listen["language"] == language_config.HINDI_FIRST else
+         "English or Hindi per question)")
       + (". Say 'English mode' to switch." if _voice_lang != language_config.ENGLISH else ""))
 if language_config.startup_note(_voice_lang):
     startup += " " + language_config.startup_note(_voice_lang)
+    # Hindi mode saved from an earlier run: load its Whisper model now (once, ~2 s for
+    # large-v3-turbo on MLX) so the first Hindi question is not the slow one. No extra
+    # thread: SENSE keeps to the main loop + one listener.
+    _t_warm = time.time()
+    if hindi_whisper.warm(_listen["model"]):
+        print(f"🌐 Hindi Whisper ready in {time.time() - _t_warm:.1f}s.")
 missed_reminder = routine.startup()
 if missed_reminder:
     startup += " " + missed_reminder
