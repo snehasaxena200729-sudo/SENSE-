@@ -609,3 +609,120 @@ def legacy_snapshot_path(name):
     folder = os.path.realpath(LEGACY_SNAPSHOTS)
     p = os.path.realpath(os.path.join(folder, name))
     return p if os.path.dirname(p) == folder and os.path.isfile(p) else None
+
+
+# ------------------------------------------------------------------ UPI phone page (upi/ package)
+def _lan_addresses():
+    """This computer's address on the home Wi-Fi (no packet is sent: a UDP 'connect' only picks a route)."""
+    import socket
+    out = []
+    for probe in ("10.255.255.255", "192.168.255.255"):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect((probe, 1))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127.") and ip not in out:
+                out.append(ip)
+        except OSError:
+            pass
+        finally:
+            s.close()
+    return out
+
+
+def upi_phone(ctx):
+    from upi import store as U
+    U.migrate(ctx.conn)
+    seen = U.phone_last_seen(ctx.conn)
+    return {"linked": U.has_phone(ctx.conn), "last_seen": seen or None,
+            "online": U.phone_online(ctx.conn, ctx.now)}
+
+
+def upi_phone_new(ctx):
+    """A new phone link (the old one stops working). The secret is shown once, here."""
+    from upi import store as U
+    U.migrate(ctx.conn)
+    token = U.new_phone_token(ctx.conn)
+    port = str(getattr(ctx, "port", None) or 8000)
+    host = getattr(ctx, "host", None) or ""
+    links = [f"http://{ip}:{port}/pay/{token}" for ip in _lan_addresses()]
+    if host and not host.split(":")[0] in ("localhost", "127.0.0.1", "[::1]"):
+        own = f"http://{host}/pay/{token}"
+        if own not in links:
+            links.insert(0, own)
+    out = upi_phone(ctx)
+    out["links"] = links or [f"http://<this-computer's-ip>:{port}/pay/{token}"]
+    out["qr"] = _qr_data_url(links[0]) if links else None   # scan it with the user's phone camera
+    return out
+
+
+def _qr_data_url(text):
+    """A QR picture of the phone link (OpenCV, already installed for SENSE), as a data: URL."""
+    try:
+        import base64
+        import cv2
+        img = cv2.QRCodeEncoder.create().encode(text)
+        img = cv2.resize(img, None, fx=6, fy=6, interpolation=cv2.INTER_NEAREST)
+        ok, png = cv2.imencode(".png", img)
+        return "data:image/png;base64," + base64.b64encode(png.tobytes()).decode() if ok else None
+    except Exception:  # noqa: BLE001  (no OpenCV here: the link text is enough)
+        return None
+
+
+def upi_phone_remove(ctx):
+    from upi import store as U
+    U.migrate(ctx.conn)
+    U.remove_phone(ctx.conn)
+    U.cancel_handoffs(ctx.conn)
+    return upi_phone(ctx)
+
+
+def pay_pending(ctx):
+    """For the phone page: the payment waiting to be opened, rebuilt from checked fields."""
+    from upi import link as L, store as U
+    U.phone_seen(ctx.conn, ctx.now)
+    h = U.phone_handoff(ctx.conn, ctx.now)
+    if h is None:
+        return {"payment": None}
+    uri = h["uri"] if h["uri"].startswith("upi://pay?") else ""
+    if not uri:
+        return {"payment": None}
+    return {"payment": {"id": h["id"], "name": h["name"] or "", "vpa": h["vpa"], "amount": h["amount"] or "",
+                        "amount_words": L.rupees(h["amount"]) if h["amount"] else "",
+                        "uri": uri, "opened": h["opened"], "apps": [{"name": n, "uri": u} for n, u in L.app_links(uri)],
+                        "expires_in": max(0, int(h["created"] + U.HANDOFF_TTL_S - ctx.now))}}
+
+
+def pay_opened(ctx):
+    from upi import store as U
+    hid = _int(ctx.body.get("id"))
+    return {"ok": U.mark_opened(ctx.conn, hid, ctx.now)}
+
+
+def pay_cancel(ctx):
+    from upi import store as U
+    U.cancel_handoffs(ctx.conn)
+    return {"ok": True}
+
+
+MESSAGE_KEYS = ("text", "message", "msg", "body", "sms", "content", "notification")
+
+
+def pay_message(ctx):
+    """A bank SMS / UPI app notification from the user's phone (an SMS-forwarding app,
+    an iPhone Shortcut, or pasted on the phone page). Only the kind, amount and name
+    are kept; the text itself is not stored."""
+    from upi import confirm as C, store as U
+    text = ""
+    for k in MESSAGE_KEYS:
+        v = ctx.body.get(k)
+        if isinstance(v, str) and v.strip():
+            text = v
+            break
+    if not text:
+        _bad("Send the message text as {\"text\": \"...\"}.")
+    c = C.parse_message(text[:1000])
+    if c is None:
+        return {"ok": True, "understood": False}
+    U.add_confirmation(ctx.conn, c, ctx.now)
+    return {"ok": True, "understood": True, "kind": c.kind, "amount": c.amount}

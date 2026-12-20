@@ -1,0 +1,277 @@
+"""upi/helper.py - "scan the QR code": find a UPI QR, say who it pays, hand it to the phone.
+
+SENSE talks to it through the same four non-blocking calls as text reading (ocr/):
+
+    upi = create()                       # once (never raises; None-like when OpenCV can't do QR)
+    reply = upi.handle(text, now)        # a voice command: the reply, or None = not about payments
+    upi.feed(frame, now)                 # every frame (does nothing unless scanning)
+    msg = upi.poll(now, can_speak)       # every frame: a UPIMessage to say, or None
+
+Flow
+    1. "Scan the QR code" / "who am I paying?" / "QR code padho"
+       -> "Hold the QR code in front of the camera." SENSE looks for up to 25 s,
+          with hints ("bring it closer", "the code is on your left").
+    2. Read: "UPI payment code. Pay to Sharma Stores. UPI ID: sharma, at ok axis.
+       Amount: 250 rupees." and the hand-off to the phone:
+         * a phone is linked (dashboard > Settings > Phone for UPI): the payment
+           appears on the phone's SENSE page with one big Pay button that opens
+           the UPI app with everything filled in;
+         * no phone: "Open your UPI app and pay to this UPI ID. Say spell it ..."
+       Always: "Check the name your UPI app shows before you enter your PIN."
+    3. The phone forwards the bank SMS / app notification (portal /pay/<token>/message):
+       "250 rupees paid to Sharma Stores. That matches the code you scanned."
+       A money REQUEST is called out as one ("this is a request ... not money coming to you").
+
+SENSE never moves money, never asks for or hears a PIN, and never opens a
+website from a QR code.
+"""
+
+import re
+import time
+from collections import namedtuple
+
+from . import confirm, link, store
+
+UPIMessage = namedtuple("UPIMessage", "text is_answer key")
+
+SCAN_TIMEOUT_S = 25.0
+LOOK_EVERY_S = 0.25          # QR decoding a few times a second is plenty
+HINT_EVERY_S = 4.0
+FIRST_HINT_S = 6.0           # nothing found yet: how to hold it
+CHECK_DB_EVERY_S = 1.0
+EXPECT_FOR_S = 15 * 60       # a payment message within 15 min is compared with the scan
+SAFETY = "Check the name your UPI app shows before you enter your PIN."
+
+_QR = r"(?:q\.? ?r\.?|cure|queue ?are|q are|kyu ?aar|qr|क्यूआर|क्यू आर|क्यूआर कोड)"
+_SCAN = re.compile(
+    r"\b(?:scan|read|check|find|look at|what(?:'s| is) (?:on|in)|padho|padhna|dekho|scan karo)\b.{0,25}"
+    + _QR + r"|" + _QR + r".{0,15}\b(?:scan|padho|dekho|check|read|karo)\b|"
+    r"\b(?:payment|upi|pay(?:ment)?) (?:code|qr|scanner)\b|"
+    r"\bwho am i paying\b|\bi (?:want|need) to (?:pay|make a payment)\b|\bhelp me pay\b|"
+    r"\b(?:payment|paise?|pay(?:ment)?) (?:karna|karni|dena|dene) (?:hai|he|h)\b|"
+    r"भुगतान करना|पेमेंट करना|पैसे देने|स्कैन करो|स्कैन", re.I)
+_STOP = re.compile(r"\b(?:stop scanning|cancel (?:the )?(?:payment|scan|qr)|don'?t pay|do not pay|"
+                   r"payment cancel|cancel karo|stop (?:the )?(?:payment|qr))\b|पेमेंट (?:रद्द|कैंसल)", re.I)
+_SEND = re.compile(r"\b(?:send|open|put)\b.{0,12}\b(?:to|on|in)\b.{0,6}\b(?:my )?(?:phone|mobile)\b|"
+                   r"\b(?:phone|mobile) (?:pe|par|mein) (?:bhejo|kholo)\b|फ़ोन पर भेजो|फोन पर भेजो", re.I)
+_SPELL = re.compile(r"\bspell\b.{0,20}\b(?:it|upi|id|that|again)\b|\bspell (?:it|that)\b|\bletter by letter\b", re.I)
+_REPEAT = re.compile(r"\b(?:repeat|say again|again|what was|tell me)\b.{0,10}\b(?:upi ?id|upi|payment|the qr|who i'?m paying)\b|"
+                     r"\b(?:upi id|payment) (?:again|phir se|dobara)\b", re.I)
+_STATUS = re.compile(r"\b(?:did|has|was|is)\b.{0,12}\b(?:payment|it|money|transaction)\b.{0,12}"
+                     r"\b(?:go(?:ne)? through|went through|succe\w*|done|work(?:ed)?|paid|complete\w*)\b|"
+                     r"\bpayment status\b|\blast payment\b|\b(?:payment|paise) (?:hua|hui|ho gaya|ho gayi|gaye|gaya)\b|"
+                     r"पेमेंट हुआ|पेमेंट हो गया|पेमेंट गया|पैसे गए|पैसे चले गए", re.I)
+
+
+def _clean(text):
+    t = (text or "").lower().replace("’", "'")
+    t = re.sub(r"\s+", " ", t).strip(" .?!")
+    return re.sub(r"^(?:sense|hey sense|ok sense|okay sense)[, ]+", "", t)
+
+
+class UPIHelper:
+    def __init__(self, conn, scanner=None, clock=time.time):
+        self.conn = conn
+        self.clock = clock
+        store.migrate(conn)
+        if scanner is None:
+            from .scanner import QRScanner
+            scanner = QRScanner()
+        self.scanner = scanner
+        self.available = True
+        self.scanning = False
+        self.scan_started = 0.0
+        self._last_look = -1e9
+        self._last_hint = -1e9
+        self._sighting = None          # latest Sighting while scanning
+        self._first_hint_done = False
+        self.payment = None            # the last Payment read
+        self.payment_at = 0.0
+        self.handoff_id = None
+        self._opened_said = False
+        self._checked_db = -1e9
+        self._out = []                 # UPIMessages waiting for poll()
+
+    # ------------------------------------------------------------ voice
+    def match_command(self, text):
+        t = _clean(text)
+        if not t:
+            return None
+        if _STOP.search(t):
+            return "STOP"
+        if _SPELL.search(t) and self.payment is not None:
+            return "SPELL"
+        if _SEND.search(t):
+            return "SEND"
+        if _STATUS.search(t) and (self.payment is not None or "payment" in t or "पेमेंट" in t or "paise" in t):
+            return "STATUS"
+        if _REPEAT.search(t) and self.payment is not None:
+            return "REPEAT"
+        if _SCAN.search(t):
+            return "SCAN"
+        return None
+
+    def handle(self, text, now=None):
+        cmd = self.match_command(text)
+        if cmd is None:
+            return None
+        now = self.clock() if now is None else now
+        if cmd == "SCAN":
+            self.scanning, self.scan_started = True, now
+            self._sighting, self._first_hint_done = None, False
+            self._last_hint = now
+            return "Hold the QR code in front of the camera, about a foot away. I'll tell you who it pays."
+        if cmd == "STOP":
+            was = self.scanning
+            self.scanning = False
+            n = store.cancel_handoffs(self.conn)
+            if n:
+                self.handoff_id = None
+                return "Okay, I've taken the payment off your phone."
+            return "Okay, stopped scanning." if was else "Okay."
+        if cmd == "SPELL":
+            return f"The UPI ID is: {link.spelled_vpa(self.payment.vpa)}."
+        if cmd == "REPEAT":
+            return link.describe(self.payment)
+        if cmd == "SEND":
+            if self.payment is None or now - self.payment_at > store.HANDOFF_TTL_S:
+                return "Scan the shop's QR code first. Say: scan the QR code."
+            return self._handoff(now)
+        if cmd == "STATUS":
+            since = self.payment_at - 60 if self.payment is not None else now - EXPECT_FOR_S
+            c = store.latest_confirmation(self.conn, since=since)
+            if c is None:
+                return ("I haven't had a payment message yet. Your UPI app shows whether it went through. "
+                        "If your phone forwards bank messages to SENSE, I'll tell you as soon as one comes.")
+            store.mark_spoken(self.conn, c["id"])
+            return self._say_confirmation(c, now)
+        return None
+
+    # ------------------------------------------------------------ hand-off
+    def _handoff(self, now):
+        if not store.has_phone(self.conn):
+            return ("To pay, open your UPI app and choose pay to UPI ID. Say: spell it, to hear the UPI ID "
+                    "letter by letter. " + SAFETY)
+        self.handoff_id = store.add_handoff(self.conn, self.payment, link.to_upi_uri(self.payment), now)
+        self._opened_said = False
+        if store.phone_online(self.conn, now):
+            return "I've sent it to your phone. On the SENSE page, double-tap Pay to open your UPI app. " + SAFETY
+        return ("I've sent it to your phone. Open the SENSE pay page on your phone in the next 5 minutes "
+                "and double-tap Pay. " + SAFETY)
+
+    def _read(self, text, now):
+        result = link.parse_payload(text)
+        self.scanning = False
+        if isinstance(result, link.NotPayment):
+            return result.text
+        self.payment, self.payment_at = result, now
+        return link.describe(result) + " " + self._handoff(now)
+
+    # ------------------------------------------------------------ camera
+    def feed(self, frame, now=None, camera_moving=False):
+        if not self.scanning:
+            return
+        now = self.clock() if now is None else now
+        s = self._sighting
+        every = LOOK_EVERY_S * 3 if s is not None and s.found else LOOK_EVERY_S   # unreadable code: slower retries
+        if now - self._last_look < every:
+            return
+        self._last_look = now
+        try:
+            s = self.scanner.look(frame)
+        except Exception as e:  # noqa: BLE001  (a bad frame must never stop SENSE)
+            print(f"QR scan error: {e}")
+            return
+        if s.text:
+            self._out = [m for m in self._out if m.key != "upi-hint"]
+            self._out.append(UPIMessage(self._read(s.text, now), True, "upi-read"))
+        else:
+            self._sighting = s
+
+    # ------------------------------------------------------------ messages
+    def _say_confirmation(self, c, now):
+        conf = confirm.Confirmation(c["kind"], c.get("amount") or "", c.get("party") or "")
+        expected = self.payment if self.payment is not None and now - self.payment_at <= EXPECT_FOR_S else None
+        if expected is None:   # SENSE restarted since the scan: the phone hand-off remembers it
+            h = store.latest_handoff(self.conn, now - EXPECT_FOR_S)
+            if h is not None:
+                expected = link.Payment(vpa=h["vpa"], name=h["name"] or "", amount=h["amount"] or "")
+        return confirm.speak(conf, expected)
+
+    def _check_db(self, now):
+        if now - self._checked_db < CHECK_DB_EVERY_S:
+            return
+        self._checked_db = now
+        try:
+            if self.handoff_id is not None and not self._opened_said:
+                state, _ = store.handoff_state(self.conn, self.handoff_id)
+                if state == "opened":
+                    self._opened_said = True
+                    self._out.append(UPIMessage("Your UPI app is opening on your phone. " + SAFETY, False,
+                                                "upi-opened"))
+                elif state in ("expired", "cancelled", "replaced", None):
+                    self.handoff_id = None
+            for c in store.unspoken(self.conn):
+                store.mark_spoken(self.conn, c["id"])
+                if now - c["received"] > 10 * 60:     # SENSE was off: old news, not said
+                    continue
+                key = "upi-request" if c["kind"] == "request" else f"upi-msg-{c['id']}"
+                self._out.append(UPIMessage(self._say_confirmation(c, now), False, key))
+        except Exception as e:  # noqa: BLE001
+            print(f"UPI check error: {e}")
+
+    def poll(self, now=None, can_speak=True):
+        now = self.clock() if now is None else now
+        if self.scanning:
+            elapsed = now - self.scan_started
+            s = self._sighting
+            if elapsed > SCAN_TIMEOUT_S:
+                self.scanning = False
+                self._out.append(UPIMessage(
+                    "I can see a QR code but couldn't read it. Try more light, or ask the shop for their UPI ID."
+                    if s is not None and s.found else
+                    "I couldn't find a QR code. Say: scan the QR code, to try again.", True, "upi-timeout"))
+            elif s is not None and s.found and s.hint and now - self._last_hint >= HINT_EVERY_S:
+                self._last_hint = now
+                self._out.append(UPIMessage(s.hint, True, "upi-hint"))
+            elif (s is None or not s.found) and not self._first_hint_done and elapsed >= FIRST_HINT_S:
+                self._first_hint_done = True
+                self._last_hint = now
+                self._out.append(UPIMessage("I don't see a QR code yet. Hold it flat, facing the camera, "
+                                            "and move it slowly.", True, "upi-hint"))
+        self._check_db(now)
+        if self._out and can_speak:
+            return self._out.pop(0)
+        return None
+
+
+class _Disabled:
+    available = False
+    scanning = False
+
+    def match_command(self, *a, **k):
+        return None
+
+    def handle(self, *a, **k):
+        return None
+
+    def feed(self, *a, **k):
+        return None
+
+    def poll(self, *a, **k):
+        return None
+
+
+def create(conn=None):
+    """UPI help on memory_db's connection; never raises (SENSE runs without it)."""
+    try:
+        if conn is None:
+            import memory_db
+            conn = memory_db._get_conn()
+        h = UPIHelper(conn)
+        print("💳 UPI QR help on" + (" (phone linked)." if store.has_phone(conn) else
+                                    " (no phone linked: dashboard > Settings)."))
+        return h
+    except Exception as e:  # noqa: BLE001
+        print(f"💳 UPI QR help off ({e})")
+        return _Disabled()
