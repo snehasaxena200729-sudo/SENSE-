@@ -27,11 +27,13 @@ import re
 # Intents (checked in this order: first match wins)
 # ----------------------------------------------------------------------
 INTENT_PATTERNS = [
-    ("FORGET",   ["forget"]),
+    # FORGET is checked separately (_FORGET_RE): only an order to forget, never
+    # "I forget where my phone is" (that deleted the phone's memory).
     ("RENAME",   ["rename", "change the name", "change name", "change my", "call my"]),
     # "Find my ..." guidance (guidance.py). STOP_FIND first: "stop looking for it"
     ("STOP_FIND", ["stop searching", "stop looking", "stop finding", "stop guiding", "cancel",
-                   "never mind", "nevermind", "i found it", "found it", "i've got it", "i have it"]),
+                   "never mind", "nevermind", "i found it", "found it", "i've got it", "i have it",
+                   "i found my", "i've found my", "i have found my", "got my"]),
     ("FIND",     ["find ", "guide me to", "take me to", "look for", "search for", "locate",
                   "help me get to"]),
     ("LEARN",    ["this is", "my name is", "remember as", "call this", "call it"]),
@@ -47,7 +49,8 @@ INTENT_PATTERNS = [
                   "what got moved", "what was moved", "what has moved", "what's moved",
                   "what has been moved", "moved anything", "move anything"]),
     ("WHO",      ["who was here", "who came", "who is here", "who's here", "who did you see",
-                  "anyone here", "anybody here"]),
+                  "anyone here", "anybody here", "anyone come", "anybody come", "anyone came",
+                  "anybody came", "anyone visit", "anybody visit", "who visited"]),
     ("WHEN",     ["when did", "when was", "what time"]),
     ("PREVIOUS", ["where was", "used to be", "before"]),
     ("RECENT",   ["what did you see", "what have you seen", "seen recently", "recently"]),
@@ -55,12 +58,34 @@ INTENT_PATTERNS = [
 ]
 
 
+# "forget my bottle", "please forget Sneha", "can you forget my keys": an order.
+# Not "I forget where my phone is", "I keep forgetting my keys", "don't forget my
+# bottle" (each of those used to delete the item's memory and history).
+_FORGET_RE = re.compile(
+    r"^(?:(?:ok|okay|hey|sense|please|now|so|and|then)[\s,]+)*"
+    r"(?:(?:can|could|would|will) you\s+(?:please\s+)?)?(?:please\s+)?forget\b(?!\s+(?:it|that|about it)\b\s*$)")
+# "stop" / "stop it" on its own ends the guidance (it used to be a 'where is stop?' question)
+_STOP_ALONE_RE = re.compile(r"^(?:ok(?:ay)?\s+|please\s+)?stop(?: it| now| please| that)?[.!? ]*$")
+# A 'where' question names a thing: "where is my room key" / "where is the broom"
+_WHERE_Q_RE = re.compile(r"^\s*(?:where(?:'s| is| are| did| do)\b|where\b)")
+
+
 def classify_intent(text):
     t = text.lower()
     # "change <something> to <something>" is a rename, never a 'what changed' question
     if t.lstrip().startswith("change ") and " to " in t:
         return "RENAME"
+    if _FORGET_RE.search(t.strip()):
+        return "FORGET"
+    if _STOP_ALONE_RE.match(t.strip()):
+        return "STOP_FIND"
     for intent, phrases in INTENT_PATTERNS:
+        if intent == "OVERVIEW":
+            if _WHERE_Q_RE.match(t):
+                continue        # "where is my room key" asks about the key, not the room
+            if any((re.search(r"\b" + re.escape(p) + r"s?\b", t) if p == "room" else p in t) for p in phrases):
+                return intent
+            continue
         if any(p in t for p in phrases):
             return intent
     return "WHERE"
@@ -311,8 +336,11 @@ def summarise_changes(events, max_items=4, since=None):
 # SOS, Speech Mode & Room-Aware Memory Helpers
 # ----------------------------------------------------------------------
 _SOS_RE = re.compile(
-    r"\b(?:sos|emergency|i need help|danger)\b"
-    r"|\bhelp me\b(?!\s+(?:get|go|find|look|search|locate|read)\b)"
+    r"\b(?:sos|emergency|danger)\b"
+    # "I need help finding my keys" / "I need help reading this" is a request, not an SOS
+    r"|\bi need help\b(?!\s+(?:with\s+(?:finding|reading|getting)|(?:to\s+)?(?:find|finding|get|getting|go|"
+    r"going|look|looking|search|searching|locate|locating|read|reading))\b)"
+    r"|\bhelp me\b(?!\s+(?:to\s+)?(?:get|go|find|look|search|locate|read)\b)"
 )
 _SOS_FALSE_CONTEXT_RE = re.compile(r"\b(?:what does|read(?: this| that)?|does that say)\b")
 SPEECH_MODE_RATES = {"slow": "150", "normal": "190", "fast": "235"}
