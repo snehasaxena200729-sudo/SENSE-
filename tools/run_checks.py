@@ -275,6 +275,14 @@ def main():
     results.append(("guardian identification tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
                     summary + " " + tail[-1]))
 
+    print("== UPI payment help tests (upi/tests/)")   # "scan the QR code", phone hand-off, payment messages
+    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "upi/tests", "-t", "."],
+                       cwd=ROOT, capture_output=True, text=True)
+    tail = (r.stderr or r.stdout).strip().splitlines()
+    summary = next((l for l in reversed(tail) if l.startswith("Ran ")), "?")
+    results.append(("UPI payment help tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
+                    summary + " " + tail[-1]))
+
     print("== SOS alert tests (sos/tests/)")
     r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "sos/tests", "-t", "."],
                        cwd=ROOT, capture_output=True, text=True)

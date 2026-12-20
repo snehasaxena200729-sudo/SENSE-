@@ -356,3 +356,4 @@ a.btn { text-decoration: none; }
 .paths-mode .hm-walks circle { cursor: pointer; pointer-events: all; }
 .paths-mode .hm-room rect, .paths-mode .hm-edge, .paths-mode .hm-handle, .paths-mode .hm-item rect { pointer-events: none; }
 .paths-mode .hm-walks line:not(.hm-walk-hit) { pointer-events: none; }
+.break { word-break: break-all; }
