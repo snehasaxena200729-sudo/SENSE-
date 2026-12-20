@@ -12,6 +12,7 @@ const COLOURS = ['#3fa7a0', '#f5b94a', '#8b7cf6', '#22d3ee', '#34d399', '#f472b6
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const snap = (v, q = SNAP) => Math.round(v / q) * q;
 const cap = (s) => String(s || '').replace(/^\w/, (c) => c.toUpperCase());
+const stepsWord = (n) => `${n} step${n === 1 ? '' : 's'}`;
 const metres = (steps, s) => `${(Math.round(steps * s * 10) / 10).toFixed(1)} m`;
 
 function svg(tag, attrs, ...kids) {
@@ -73,6 +74,54 @@ function walkTo(spot, x, y) {
   return { dir, steps, dist };
 }
 
+// ---------------------------------------------------------------- walls between rooms
+const EDGE = {
+  s: (r) => ({ axis: 'x', fixed: r.y, from: r.x, to: r.x + r.w }),
+  n: (r) => ({ axis: 'x', fixed: r.y + r.h, from: r.x, to: r.x + r.w }),
+  w: (r) => ({ axis: 'y', fixed: r.x, from: r.y, to: r.y + r.h }),
+  e: (r) => ({ axis: 'y', fixed: r.x + r.w, from: r.y, to: r.y + r.h }),
+};
+export const joinKey = (a, b) => [a, b].sort().join('|');
+
+// Rooms whose walls lie on the same line and run along each other for at least half a step.
+export function touchingPairs(layout) {
+  const keys = Object.keys(layout.rooms);
+  const out = [];
+  for (let i = 0; i < keys.length; i++) {
+    for (let j = i + 1; j < keys.length; j++) {
+      const [a, b] = [keys[i], keys[j]].sort();
+      const ra = layout.rooms[a], rb = layout.rooms[b];
+      for (const [ea, eb] of [['e', 'w'], ['w', 'e'], ['n', 's'], ['s', 'n']]) {
+        const A = EDGE[ea](ra), B = EDGE[eb](rb);
+        if (Math.abs(A.fixed - B.fixed) > 0.05) continue;
+        const from = Math.max(A.from, B.from), to = Math.min(A.to, B.to);
+        if (to - from >= 0.5) out.push({ a, b, axis: A.axis, fixed: A.fixed, from, to });
+      }
+    }
+  }
+  return out;
+}
+
+export function sharedSpans(layout) {
+  const joins = layout.joins || {};
+  return touchingPairs(layout).filter((p) => (joins[joinKey(p.a, p.b)] || 'shared') === 'shared');
+}
+
+// Snap a wall line to the nearest parallel wall of another room that runs alongside it.
+function snapLine(layout, key, axis, coord, from, to, tol = 0.6) {
+  let best = null;
+  for (const [k, r] of Object.entries(layout.rooms)) {
+    if (k === key) continue;
+    for (const ed of ['s', 'n', 'w', 'e']) {
+      const E = EDGE[ed](r);
+      if (E.axis !== axis || Math.min(E.to, to) - Math.max(E.from, from) < 0.5) continue;
+      const d = Math.abs(E.fixed - coord);
+      if (d <= tol && (!best || d < best[0])) best = [d, E.fixed];
+    }
+  }
+  return best ? best[1] : coord;
+}
+
 function warningsFor(data, layout) {
   const out = [];
   const rooms = data.rooms;
@@ -106,7 +155,8 @@ export default function homemap(el) {
   let viewerLoading = null;
   let selected = null;           // { kind: 'room'|'item', key }
   let showNames = true;
-  let moving = false;            // 3D view: "Move things" is on
+  let editMode = '';             // 3D view: '' (look around) | 'items' | 'rooms' | 'walls'
+  let dragState = null;          // what a 3D drag started from
   let dead = false;
   const roomKeyOf = (name) => {
     if (!name || !data) return null;
@@ -139,17 +189,21 @@ export default function homemap(el) {
       showNames = !showNames; names.setAttribute('aria-pressed', String(showNames));
       if (viewer) viewer.setLabels(showNames); if (mode === 'edit') drawEditor();
     } }, 'Show names');
-    const moveChip = h('button', { class: 'chip', type: 'button', 'aria-pressed': String(moving), onclick: () => {
-      moving = !moving; moveChip.setAttribute('aria-pressed', String(moving));
-      if (viewer) viewer.setEditable(moving);
-      hint.textContent = hintText();
-    } }, 'Move things');
+    const tools = h('div', { class: 'segmented', role: 'group', 'aria-label': 'What dragging does' },
+      [['', 'Look around'], ['items', 'Move things'], ['rooms', 'Move rooms'], ['walls', 'Move walls']].map(([m, t]) =>
+        h('button', { type: 'button', 'aria-pressed': String(editMode === m), onclick: (ev) => {
+          editMode = m;
+          for (const b of tools.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === ev.currentTarget));
+          if (viewer) viewer.setEditMode(editMode);
+          hint.textContent = hintText();
+        } }, t)));
+    const addBtn = h('button', { class: 'btn sm', type: 'button', onclick: () => askAdd(null) }, icon('box', 'sm'), 'Add object');
     const hint = h('p', { class: 'muted small homemap-hint' }, hintText());
     const recentre = h('button', { class: 'btn ghost sm', type: 'button', onclick: () => {
       if (viewer) { viewer.resetView(); draw3d(); }
     } }, icon('refresh', 'sm'), 'Reset view');
     mount(el, h('div', { class: 'stack' },
-      h('div', { class: 'row between' }, h('div', { class: 'row' }, seg, names, mode === 'view' ? moveChip : null, mode === 'view' ? recentre : null), status),
+      h('div', { class: 'row between' }, h('div', { class: 'row' }, seg, mode === 'view' ? tools : null, addBtn, names, mode === 'view' ? recentre : null), status),
       h('div', { class: 'grid wide-left' },
         h('section', { class: 'card homemap-card', 'aria-label': 'Home map' }, stage, hint),
         side)));
@@ -160,13 +214,14 @@ export default function homemap(el) {
 
   function hintText() {
     if (mode === 'edit') {
-      return 'Drag a room to move it (its things move with it), drag a corner to resize, drag a thing to move it. '
-        + 'Dots are SENSE’s walking spots: keep each one inside its room.';
+      return 'Drag a room to move it (its things move with it), drag a wall or corner to resize, drag a thing to move it. '
+        + 'Walls snap to the next room. Dots are SENSE’s walking spots: keep each one inside its room.';
     }
-    return moving
-      ? 'Drag a thing across the floor to move it. SENSE then asks a few questions so its directions stay right.'
-      : 'Drag to turn the house, scroll or pinch to zoom, right-drag to move. Tap a room or a thing to see it. '
-        + 'Turn on Move things to drag furniture.';
+    if (editMode === 'items') return 'Drag a thing across the floor to move it. SENSE then asks a few questions so its directions stay right.';
+    if (editMode === 'rooms') return 'Drag a room’s floor to move the whole room with its things. It snaps to the walls of the rooms next to it.';
+    if (editMode === 'walls') return 'Drag a wall to make its room bigger or smaller. It snaps to the next room’s wall; then choose one shared wall or two side by side.';
+    return 'Drag to turn the house, scroll or pinch to zoom, right-drag to move. Tap a room or a thing to see it. '
+      + 'Pick Move things, Move rooms or Move walls to change the map.';
   }
 
   function setMode(m) {
@@ -199,23 +254,116 @@ export default function homemap(el) {
       try {
         viewer = mod.createViewer(stage, {
           onPick: (u) => { selected = { kind: u.kind, key: u.key }; renderSide(); },
-          onMove: (key, x, y, fx, fy) => {
-            const it = draft.items[key];
-            const before = { x: snap(fx, 0.25), y: snap(fy, 0.25) };
-            it.x = snap(x, 0.25); it.y = snap(y, 0.25);
-            selected = { kind: 'item', key };
-            askMove(key, before);
-          },
+          onDrag: on3dDrag,
         });
-        viewer.setEditable(moving);
+        viewer.setEditMode(editMode);
       } catch (e) {
         mount(stage, errorState('This browser can’t show 3D (WebGL is off). Use Edit in 2D.', null));
         return;
       }
       viewer.setLabels(showNames);
     }
-    viewer.update(data, draft, doorsFor(data, draft), roomKeyOf(data.current_room));
+    viewer.update(data, draft, doorsFor(data, draft), roomKeyOf(data.current_room), sharedSpans(draft));
     viewer.setLabels(showNames);
+  }
+
+  // ---------------------------------------------------------------- moving rooms and walls
+  // Both views call these with the rectangle as it was when the drag started.
+  function moveRoom(key, orig, carried, dx, dy) {
+    const r = draft.rooms[key];
+    let nx = snap(orig.x + dx), ny = snap(orig.y + dy);
+    // snap any edge to a neighbour's wall
+    const sx1 = snapLine(draft, key, 'y', nx, ny, ny + orig.h), sx2 = snapLine(draft, key, 'y', nx + orig.w, ny, ny + orig.h);
+    if (sx1 !== nx) nx = sx1; else if (sx2 !== nx + orig.w) nx = sx2 - orig.w;
+    const sy1 = snapLine(draft, key, 'x', ny, nx, nx + orig.w), sy2 = snapLine(draft, key, 'x', ny + orig.h, nx, nx + orig.w);
+    if (sy1 !== ny) ny = sy1; else if (sy2 !== ny + orig.h) ny = sy2 - orig.h;
+    r.x = nx; r.y = ny;
+    for (const [ik, ib] of carried) { draft.items[ik].x = ib.x + (nx - orig.x); draft.items[ik].y = ib.y + (ny - orig.y); }
+  }
+
+  function moveWall(key, edge, orig, dx, dy) {
+    const r = draft.rooms[key];
+    const o = orig;
+    if (edge === 'e' || edge === 'w') {
+      let c = snap((edge === 'e' ? o.x + o.w : o.x) + dx);
+      c = snapLine(draft, key, 'y', c, o.y, o.y + o.h);
+      if (edge === 'e') { r.x = o.x; r.w = Math.max(1, c - o.x); } else { const right = o.x + o.w; r.x = Math.min(c, right - 1); r.w = right - r.x; }
+    } else {
+      let c = snap((edge === 'n' ? o.y + o.h : o.y) + dy);
+      c = snapLine(draft, key, 'x', c, o.x, o.x + o.w);
+      if (edge === 'n') { r.y = o.y; r.h = Math.max(1, c - o.y); } else { const top = o.y + o.h; r.y = Math.min(c, top - 1); r.h = top - r.y; }
+    }
+  }
+
+  let raf = 0;
+  function redrawSoon() {
+    if (raf) return;
+    raf = requestAnimationFrame(() => { raf = 0; if (mode === 'edit') drawEditor(); else draw3d(); renderStatus(); });
+  }
+
+  function on3dDrag(ev) {
+    if (ev.phase === 'start') {
+      const key = ev.key;
+      dragState = {
+        pairs: touchingPairs(draft).map((p) => joinKey(p.a, p.b)),
+        room: ev.kind !== 'item' ? clone(draft.rooms[key]) : null,
+        item: ev.kind === 'item' ? clone(draft.items[key]) : null,
+        carried: ev.kind === 'room' ? data.items.filter((i) => i.room_key === key).map((i) => [i.key, clone(draft.items[i.key])]) : [],
+      };
+      selected = { kind: ev.kind === 'item' ? 'item' : 'room', key };
+      return;
+    }
+    if (!dragState) return;
+    const st = dragState;
+    if (ev.phase === 'cancel') { dragState = null; return; }
+    if (ev.kind === 'item') {
+      draft.items[ev.key].x = snap(st.item.x + ev.dx, 0.25);
+      draft.items[ev.key].y = snap(st.item.y + ev.dy, 0.25);
+    } else if (ev.kind === 'room') {
+      moveRoom(ev.key, st.room, st.carried, ev.dx, ev.dy);
+    } else {
+      moveWall(ev.key, ev.edge, st.room, ev.dx, ev.dy);
+    }
+    if (ev.phase === 'move') { redrawSoon(); return; }
+    dragState = null;
+    changed();
+    if (ev.kind === 'item') askMove(ev.key, { x: st.item.x, y: st.item.y });
+    else askJoins(st.pairs);
+  }
+
+  // After a room or wall moved: for rooms that now meet, one wall between them or two side by side?
+  function askJoins(before) {
+    const fresh = touchingPairs(draft).filter((p) => !before.includes(joinKey(p.a, p.b)) && !(draft.joins || {})[joinKey(p.a, p.b)]);
+    const seen = new Set();
+    const pairs = fresh.filter((p) => { const k = joinKey(p.a, p.b); if (seen.has(k)) return false; seen.add(k); return true; });
+    if (!pairs.length) return;
+    const p = pairs[0];
+    const name = (k) => data.rooms.find((r) => r.key === k).name;
+    const one = h('input', { type: 'radio', name: 'hm-join', id: 'hm-join-shared', checked: true });
+    const two = h('input', { type: 'radio', name: 'hm-join', id: 'hm-join-side' });
+    let done = false;
+    const m = modal({
+      heading: `The ${name(p.a)} and the ${name(p.b)} now meet`.replace('the my', 'my'), headIcon: 'home',
+      body: h('fieldset', { class: 'homemap-radios' },
+        h('legend', {}, 'What is between them?'),
+        h('label', { for: 'hm-join-shared' }, one, ' One wall, shared by both rooms'),
+        h('label', { for: 'hm-join-side' }, two, ' Two walls, side by side (a thicker wall)'),
+        h('p', { class: 'muted small' }, 'You can change this later under Walls between rooms.')),
+      actions: [h('button', { class: 'btn primary', type: 'button', onclick: () => {
+        done = true;
+        draft.joins = draft.joins || {};
+        draft.joins[joinKey(p.a, p.b)] = two.checked ? 'side' : 'shared';
+        m.close();
+        changed();
+        askJoins(before.concat([joinKey(p.a, p.b)]));
+      } }, 'Done')],
+      onClose: () => {
+        if (done) return;
+        draft.joins = draft.joins || {};
+        draft.joins[joinKey(p.a, p.b)] = 'shared';
+        changed();
+      },
+    });
   }
 
   // ---------------------------------------------------------------- 2D editor
@@ -256,6 +404,14 @@ export default function homemap(el) {
         stroke: col, 'stroke-width': sel ? 0.16 : 0.1 });
       rect.addEventListener('pointerdown', (e) => startDrag(e, 'room', meta.key, 'move'));
       g.append(rect);
+      // each wall is a drag handle too
+      for (const [ed, x1, y1, x2, y2] of [['s', r.x, r.y, r.x + r.w, r.y], ['n', r.x, r.y + r.h, r.x + r.w, r.y + r.h],
+        ['w', r.x, r.y, r.x, r.y + r.h], ['e', r.x + r.w, r.y, r.x + r.w, r.y + r.h]]) {
+        const ln = svg('line', { x1, y1: -y1, x2, y2: -y2, class: `hm-edge ${ed === 'w' || ed === 'e' ? 'v' : 'h'}` },
+          svg('title', {}, `Drag to move this wall of ${meta.name}`));
+        ln.addEventListener('pointerdown', (e) => startDrag(e, 'room', meta.key, `edge-${ed}`));
+        g.append(ln);
+      }
       g.append(svg('text', { x: r.x + r.w / 2, y: -(r.y + r.h) + 1.1, class: 'hm-room-name', fill: col }, cap(meta.name)));
       g.append(svg('text', { x: r.x + r.w / 2, y: -(r.y + r.h) + 1.9, class: 'hm-room-size' },
         `${metres(r.w, lay.step_m)} × ${metres(r.h, lay.step_m)}`));
@@ -267,6 +423,15 @@ export default function homemap(el) {
         }
       }
       svgEl.append(g);
+    }
+    // two walls side by side: a double line
+    for (const p of touchingPairs(lay)) {
+      if (((lay.joins || {})[joinKey(p.a, p.b)] || 'shared') !== 'side') continue;
+      for (const off of [-0.14, 0.14]) {
+        svgEl.append(p.axis === 'x'
+          ? svg('line', { x1: p.from, x2: p.to, y1: -(p.fixed + off), y2: -(p.fixed + off), class: 'hm-double' })
+          : svg('line', { y1: -p.from, y2: -p.to, x1: p.fixed + off, x2: p.fixed + off, class: 'hm-double' }));
+      }
     }
     // doors: a bright line across the wall gap
     for (const d of doorsFor(data, lay)) {
@@ -294,6 +459,7 @@ export default function homemap(el) {
     // things
     for (const meta of data.items) {
       const it = lay.items[meta.key];
+      if (!it) continue;
       const sel = selected && selected.kind === 'item' && selected.key === meta.key;
       const g = svg('g', { class: `hm-item${sel ? ' selected' : ''}` });
       const rect = svg('rect', { x: it.x - it.w / 2, y: -it.y - it.d / 2, width: it.w, height: it.d, rx: 0.1 });
@@ -327,6 +493,7 @@ export default function homemap(el) {
     selected = { kind, key };
     const [sx, sy] = toSketch(e);
     const before = clone(kind === 'room' ? draft.rooms[key] : draft.items[key]);
+    const pairsBefore = touchingPairs(draft).map((p) => joinKey(p.a, p.b));
     const carried = kind === 'room' && how === 'move'
       ? data.items.filter((i) => i.room_key === key).map((i) => [i.key, clone(draft.items[i.key])]) : [];
     let moved = false;
@@ -339,9 +506,9 @@ export default function homemap(el) {
         draft.items[key].x = snap(before.x + dx, 0.25);
         draft.items[key].y = snap(before.y + dy, 0.25);
       } else if (how === 'move') {
-        draft.rooms[key].x = before.x + dx;
-        draft.rooms[key].y = before.y + dy;
-        for (const [ik, ib] of carried) { draft.items[ik].x = ib.x + dx; draft.items[ik].y = ib.y + dy; }
+        moveRoom(key, before, carried, dx, dy);
+      } else if (how.startsWith('edge-')) {
+        moveWall(key, how.slice(5), before, dx, dy);
       } else {
         const r = draft.rooms[key];
         let x0 = before.x, x1 = before.x + before.w, y0 = before.y, y1 = before.y + before.h;
@@ -361,6 +528,7 @@ export default function homemap(el) {
       renderSide();
       svgEl.focus({ preventScroll: true });
       if (moved && kind === 'item') askMove(key, { x: before.x, y: before.y });
+      else if (moved && kind === 'room') askJoins(pairsBefore);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -394,6 +562,71 @@ export default function homemap(el) {
   // ---------------------------------------------------------------- "did it really move?"
   // A moved thing on the map is only a drawing until we know how to walk to it. These
   // questions turn it into directions: from which walking spot, which way, how many steps.
+  // The walking questions: from which spot, which way, how many steps. Filled in from the map.
+  function walkForm(it, roomKey, name, cands) {
+    const from = h('select', { class: 'input', id: 'hm-from' });
+    const dir = h('select', { class: 'input', id: 'hm-dir' }, DIRS.map(([n]) => h('option', { value: n }, cap(DIR_WORDS[n]))));
+    const steps = h('input', { class: 'input', id: 'hm-steps', type: 'number', min: '0', max: '30', step: '0.5' });
+    const preview = h('p', { class: 'homemap-preview small' });
+    let list = [];
+    const spot = () => list.find((c) => c.sp.id === from.value).sp;
+    function setRoom(rk) {
+      list = data.spots.filter((sp) => sp.room_key === rk && !sp.door && !sp.moved)
+        .map((sp) => ({ sp, d: Math.hypot(sp.x - it.x, sp.y - it.y) })).sort((x, y) => x.d - y.d);
+      from.replaceChildren(...list.map(({ sp, d }) => h('option', { value: sp.id }, `${cap(sp.label)} (${Math.round(d * 2) / 2} steps away)`)));
+      if (list.length) fill();
+      return list.length > 0;
+    }
+    function fill() {
+      const w = walkTo(spot(), it.x, it.y);
+      dir.value = w.dir;
+      steps.value = String(w.steps);
+      say();
+    }
+    function say() {
+      if (!list.length) { preview.textContent = ''; return; }
+      const sp = spot();
+      const n = parseFloat(steps.value) || 0;
+      const nm = typeof name === 'function' ? name() : name;
+      preview.textContent = n > 0
+        ? `SENSE will guide the user to the spot ${sp.label}, then ${n} step${n === 1 ? '' : 's'} ${DIR_WORDS[dir.value]}, `
+          + `and say the ${nm} is in front of them.`
+        : `SENSE will guide the user to the spot ${sp.label} and say the ${nm} is right there, ${DIR_WORDS[dir.value]} of them on the map.`;
+    }
+    from.addEventListener('change', fill);
+    dir.addEventListener('change', say);
+    steps.addEventListener('input', say);
+    const el = h('div', { class: 'stack' },
+      h('div', { class: 'field' }, h('label', { for: 'hm-from' }, 'Which walking spot is it nearest to?'), from),
+      h('div', { class: 'grid cols-2 homemap-fields' },
+        h('div', { class: 'field' }, h('label', { for: 'hm-dir' }, 'Which way from there?'), dir),
+        h('div', { class: 'field' }, h('label', { for: 'hm-steps' }, 'How many of the user’s steps?'), steps)),
+      h('p', { class: 'muted small' }, 'Count the steps if you can: SENSE gives directions in the user’s own steps. ',
+        '0 means it is within reach from that spot.'),
+      preview);
+    setRoom(roomKey);
+    return {
+      el, setRoom, say, fill,
+      value() {
+        const sp = spot();
+        return { from: sp.id, dir: dir.value, steps: Math.min(30, Math.max(0, snap(parseFloat(steps.value) || 0))), spot: sp };
+      },
+    };
+  }
+
+  // the drawing follows the steps the guardian gave
+  function placeBySteps(it, v) {
+    const [vx, vy] = vec(dirDeg(v.dir));
+    const reach = v.steps > 0 ? v.steps + 0.75 : Math.min(Math.hypot(it.x - v.spot.x, it.y - v.spot.y), 1.5);
+    const want = { x: snap(v.spot.x + vx * reach, 0.25), y: snap(v.spot.y + vy * reach, 0.25) };
+    if (Math.hypot(want.x - it.x, want.y - it.y) > 0.75) { it.x = want.x; it.y = want.y; }
+  }
+
+  const hasSpots = (rk) => data.spots.some((sp) => sp.room_key === rk && !sp.door && !sp.moved);
+
+  // ---------------------------------------------------------------- "did it really move?"
+  // A moved thing on the map is only a drawing until we know how to walk to it. These
+  // questions turn it into directions: from which walking spot, which way, how many steps.
   function askMove(key, before) {
     const meta = data.items.find((i) => i.key === key);
     const it = draft.items[key];
@@ -406,70 +639,33 @@ export default function homemap(el) {
       return;
     }
     const room = data.rooms.find((r) => r.key === roomKey);
-    const cands = data.spots.filter((sp) => sp.room_key === roomKey && !sp.door && !sp.moved)
-      .map((sp) => ({ sp, d: Math.hypot(sp.x - it.x, sp.y - it.y) })).sort((a, b) => a.d - b.d);
-    if (!cands.length) { toast(`SENSE has no walking spot in ${room.name} yet.`, 'error'); putBack(); return; }
+    if (!hasSpots(roomKey)) { toast(`SENSE has no walking spot in ${room.name} yet.`, 'error'); putBack(); return; }
+    const isAdded = !!(draft.added || {})[key];
     let answered = false;
-
     const yes = h('input', { type: 'radio', name: 'hm-moved', id: 'hm-moved-yes', value: 'yes', checked: true });
     const no = h('input', { type: 'radio', name: 'hm-moved', id: 'hm-moved-no', value: 'no' });
-    const from = h('select', { class: 'input', id: 'hm-from' },
-      cands.map(({ sp, d }) => h('option', { value: sp.id }, `${cap(sp.label)} (${Math.round(d * 2) / 2} steps away)`)));
-    const dir = h('select', { class: 'input', id: 'hm-dir' },
-      DIRS.map(([n]) => h('option', { value: n }, cap(DIR_WORDS[n]))));
-    const steps = h('input', { class: 'input', id: 'hm-steps', type: 'number', min: '0', max: '30', step: '0.5' });
-    const preview = h('p', { class: 'homemap-preview small' });
-    function fill() {
-      const sp = cands.find((c) => c.sp.id === from.value).sp;
-      const w = walkTo(sp, it.x, it.y);
-      dir.value = w.dir;
-      steps.value = String(w.steps);
-      say();
-    }
-    function say() {
-      const sp = cands.find((c) => c.sp.id === from.value).sp;
-      const n = parseFloat(steps.value) || 0;
-      preview.textContent = n > 0
-        ? `SENSE will guide the user to the spot ${sp.label}, then ${n} step${n === 1 ? '' : 's'} ${DIR_WORDS[dir.value]}, `
-          + `and say the ${name} is in front of them.`
-        : `SENSE will guide the user to the spot ${sp.label} and say the ${name} is right there, ${DIR_WORDS[dir.value]} of them on the map.`;
-    }
-    from.addEventListener('change', fill);
-    dir.addEventListener('change', say);
-    steps.addEventListener('input', say);
-    const details = h('div', { class: 'stack' },
-      h('div', { class: 'field' }, h('label', { for: 'hm-from' }, 'Which walking spot is it nearest to?'), from),
-      h('div', { class: 'grid cols-2 homemap-fields' },
-        h('div', { class: 'field' }, h('label', { for: 'hm-dir' }, 'Which way from there?'), dir),
-        h('div', { class: 'field' }, h('label', { for: 'hm-steps' }, 'How many of the user’s steps?'), steps)),
-      h('p', { class: 'muted small' }, 'Count the steps if you can: SENSE gives directions in the user’s own steps. ',
-        '0 means it is within reach from that spot.'),
-      preview);
-    const radios = h('fieldset', { class: 'homemap-radios' },
+    const form = walkForm(it, roomKey, name);
+    const radios = isAdded ? null : h('fieldset', { class: 'homemap-radios' },
       h('legend', {}, `Did the ${name} really move in the house?`),
       h('label', { for: 'hm-moved-yes' }, yes, ' Yes, it is in a new place now'),
       h('label', { for: 'hm-moved-no' }, no, ' No, I was only fixing the drawing'));
-    for (const r of [yes, no]) r.addEventListener('change', () => details.classList.toggle('hidden', no.checked));
+    for (const r of [yes, no]) r.addEventListener('change', () => form.el.classList.toggle('hidden', no.checked));
     const roomNote = roomKey !== meta.room_key
       ? h('p', { class: 'small homemap-note' }, `It is now in ${room.name} (it was in ${meta.room}).`) : null;
     const m = modal({
       heading: `You moved the ${name}`, headIcon: 'pin',
-      body: [roomNote, radios, details],
+      body: [roomNote, radios, form.el],
       actions: [
         h('button', { class: 'btn ghost', type: 'button', onclick: () => { answered = true; m.close(); putBack(); } }, 'Put it back'),
         h('button', { class: 'btn primary', type: 'button', onclick: () => {
           answered = true;
-          if (yes.checked) {
-            const n = Math.min(30, Math.max(0, snap(parseFloat(steps.value) || 0)));
-            const sp = cands.find((c) => c.sp.id === from.value).sp;
-            draft.moved = draft.moved || {};
-            draft.moved[key] = { from: sp.id, dir: dir.value, steps: n };
+          if (yes.checked || isAdded) {
+            const v = form.value();
+            const walk = { from: v.from, dir: v.dir, steps: v.steps };
+            if (isAdded) draft.added[key] = { ...draft.added[key], ...walk };
+            else { draft.moved = draft.moved || {}; draft.moved[key] = walk; }
             meta.room_key = roomKey; meta.room = room.name;
-            // the drawing follows the steps the guardian gave
-            const [vx, vy] = vec(dirDeg(dir.value));
-            const reach = n > 0 ? n + 0.75 : Math.min(Math.hypot(it.x - sp.x, it.y - sp.y), 1.5);
-            const want = { x: snap(sp.x + vx * reach, 0.25), y: snap(sp.y + vy * reach, 0.25) };
-            if (Math.hypot(want.x - it.x, want.y - it.y) > 0.75) { it.x = want.x; it.y = want.y; }
+            placeBySteps(it, v);
             toast(`Got it. Save the map and SENSE will guide the user to the ${name} there.`, 'ok');
           }
           m.close();
@@ -478,7 +674,133 @@ export default function homemap(el) {
       ],
       onClose: () => { if (!answered) putBack(); },
     });
-    fill();
+  }
+
+  // ---------------------------------------------------------------- add an object (or a copy of one)
+  const KINDS = [
+    ['sofa', 'Sofa', [2.0, 0.9, 0.8]], ['chair', 'Chair', [0.5, 0.5, 0.9]], ['table', 'Table', [1.2, 0.7, 0.75]],
+    ['bed', 'Bed', [2.0, 1.6, 0.5]], ['cupboard', 'Cupboard or almirah', [1.2, 0.6, 2.0]], ['fridge', 'Fridge', [0.7, 0.7, 1.7]],
+    ['tv', 'TV or TV unit', [1.6, 0.45, 0.6]], ['shelf', 'Shelf or rack', [1.0, 0.4, 1.8]], ['other', 'Something else', [0.8, 0.6, 0.8]],
+  ];
+  const keyOf = (n) => String(n || '').toLowerCase().replace(/[’`]/g, "'").replace(/[^a-z0-9' ]+/g, ' ')
+    .replace(/\s+/g, ' ').trim().replace(/^(?:the|a|an|our) /, '');
+
+  function askAdd(copyOf) {
+    const src = copyOf ? data.items.find((i) => i.key === copyOf) : null;
+    const srcIt = src ? draft.items[copyOf] : null;
+    const taken = new Set([...data.items.map((i) => i.key), ...data.rooms.map((r) => r.key)]);
+    let defName = src ? `second ${src.name}` : '';
+    for (let n = 3; src && taken.has(keyOf(defName)); n++) defName = `${['', '', 'second', 'third'][n] || `number ${n}`} ${src.name}`;
+    const nameIn = h('input', { class: 'input', id: 'hm-add-name', maxlength: '40', value: defName, autocomplete: 'off',
+      placeholder: 'e.g. guest sofa, study chair' });
+    const kind = h('select', { class: 'input', id: 'hm-add-kind' }, KINDS.map(([k, t]) => h('option', { value: k }, t)));
+    const roomSel = h('select', { class: 'input', id: 'hm-add-room' },
+      data.rooms.filter((r) => hasSpots(r.key)).map((r) => h('option', { value: r.key }, cap(r.name))));
+    const s = draft.step_m;
+    let it;
+    if (src) {
+      it = { ...clone(srcIt) };
+      roomSel.value = src.room_key;
+      const r = draft.rooms[src.room_key];
+      // next to the original, inside the room
+      it.x = Math.min(Math.max(srcIt.x + Math.max(srcIt.w, 1) + 0.5, r.x + it.w / 2), r.x + r.w - it.w / 2);
+      if (Math.abs(it.x - srcIt.x) < 0.5) it.y = Math.min(Math.max(srcIt.y - Math.max(srcIt.d, 1) - 0.5, r.y + it.d / 2), r.y + r.h - it.d / 2);
+    } else {
+      it = { x: 0, y: 0, w: 1, d: 1, h_m: 0.8 };
+    }
+    function centre() {
+      const r = draft.rooms[roomSel.value];
+      it.x = snap(r.x + r.w / 2, 0.25); it.y = snap(r.y + r.h / 2, 0.25);
+    }
+    function sizeFromKind() {
+      const [, , [l, sh, hm]] = KINDS.find((k) => k[0] === kind.value);
+      it.w = Math.round((l / s) * 100) / 100; it.d = Math.round((sh / s) * 100) / 100; it.h_m = hm;
+    }
+    if (!src) {
+      const guess = () => { const n = keyOf(nameIn.value); const k = KINDS.find(([kk]) => n.includes(kk)); if (k) kind.value = k[0]; };
+      nameIn.addEventListener('input', () => { guess(); sizeFromKind(); form.say(); });
+      kind.addEventListener('change', sizeFromKind);
+      sizeFromKind();
+      centre();
+    }
+    const label = () => keyOf(nameIn.value) || 'new object';
+    const form = walkForm(it, roomSel.value, label);
+    roomSel.addEventListener('change', () => { centre(); form.setRoom(roomSel.value); });
+    const err = h('p', { class: 'small homemap-note', role: 'alert' });
+    const m = modal({
+      heading: src ? `Add another ${src.name}` : 'Add an object', headIcon: 'box',
+      body: [
+        h('div', { class: 'field' }, h('label', { for: 'hm-add-name' }, 'What is it called?'), nameIn,
+          h('span', { class: 'help' }, 'The name the user will say, like “take me to the guest sofa”.')),
+        src ? null : h('div', { class: 'grid cols-2 homemap-fields' },
+          h('div', { class: 'field' }, h('label', { for: 'hm-add-kind' }, 'What kind of thing?'), kind),
+          h('div', { class: 'field' }, h('label', { for: 'hm-add-room' }, 'Which room?'), roomSel)),
+        src ? h('p', { class: 'muted small' }, `Same size as the ${src.name}. It goes next to it in ${src.room}; drag it to where it really is afterwards.`) : null,
+        form.el, err],
+      actions: [
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => m.close() }, 'Cancel'),
+        h('button', { class: 'btn primary', type: 'button', onclick: () => {
+          const key = keyOf(nameIn.value);
+          if (!/^[a-z0-9][a-z0-9' ]{1,38}[a-z0-9']$/.test(key)) { err.textContent = 'Give it a name of 3 to 40 letters, like “guest sofa”.'; return; }
+          if (taken.has(key)) { err.textContent = `There is already a ${key}. Pick another name.`; return; }
+          const v = form.value();
+          const roomKey = roomSel.value;
+          const room = data.rooms.find((r) => r.key === roomKey);
+          draft.added = draft.added || {};
+          draft.added[key] = { from: v.from, dir: v.dir, steps: v.steps };
+          if (src) draft.added[key].like = src.key;
+          placeBySteps(it, v);
+          draft.items[key] = { x: it.x, y: it.y, w: it.w, d: it.d, h_m: it.h_m };
+          data.items.push({ key, name: key, added: true, room: room.name, room_key: roomKey, stand: [v.spot.x, v.spot.y] });
+          selected = { kind: 'item', key };
+          m.close();
+          changed();
+          toast(`Added the ${key}. Save the map and SENSE can guide the user to it.`, 'ok');
+        } }, src ? 'Add copy' : 'Add'),
+      ],
+    });
+    if (!src) form.setRoom(roomSel.value);
+  }
+
+  function removeAdded(key) {
+    delete draft.added[key];
+    delete draft.items[key];
+    data.items = data.items.filter((i) => i.key !== key);
+    if (selected && selected.key === key) selected = null;
+    changed();
+  }
+
+  function wallsCard() {
+    const seen = new Set();
+    const pairs = touchingPairs(draft).filter((p) => { const k = joinKey(p.a, p.b); if (seen.has(k)) return false; seen.add(k); return true; });
+    if (!pairs.length) return null;
+    const name = (k) => cap(data.rooms.find((r) => r.key === k).name);
+    return card('home', 'Walls between rooms', 'Where two rooms meet',
+      h('div', { class: 'list' }, pairs.map((p) => {
+        const k = joinKey(p.a, p.b);
+        const cur = (draft.joins || {})[k] || 'shared';
+        const btn = (v, t) => h('button', { type: 'button', 'aria-pressed': String(cur === v), onclick: () => {
+          draft.joins = draft.joins || {}; draft.joins[k] = v; changed();
+        } }, t);
+        return h('div', { class: 'list-item' },
+          h('div', { class: 'main-text' }, h('div', { class: 'title' }, `${name(p.a)} and ${name(p.b)}`)),
+          h('div', { class: 'segmented', role: 'group', 'aria-label': `Wall between ${name(p.a)} and ${name(p.b)}` },
+            btn('shared', 'One wall'), btn('side', 'Side by side')));
+      })));
+  }
+
+  function addedCard() {
+    const added = Object.entries(draft.added || {});
+    if (!added.length) return null;
+    const label = (id) => (data.spots.find((sp) => sp.id === id) || { label: id }).label;
+    return card('box', 'Added objects', 'SENSE can guide the user to these by name',
+      h('div', { class: 'list' }, added.map(([key, a]) => h('div', { class: 'list-item' },
+        h('div', { class: 'main-text' }, h('div', { class: 'title' }, cap(key)),
+          h('div', { class: 'meta' }, (a.like ? `A copy of the ${a.like} · ` : '') + (a.steps > 0
+            ? `from the spot ${label(a.from)}, ${stepsWord(a.steps)} ${DIR_WORDS[a.dir]}`
+            : `within reach of the spot ${label(a.from)}`))),
+        h('button', { class: 'btn ghost sm', type: 'button', 'aria-label': `Remove the ${key}`, onclick: () => removeAdded(key) },
+          icon('trash', 'sm'), 'Remove')))));
   }
 
   function movedCard() {
@@ -491,7 +813,7 @@ export default function homemap(el) {
         return h('div', { class: 'list-item' },
           h('div', { class: 'main-text' }, h('div', { class: 'title' }, cap(meta ? meta.name : key)),
             h('div', { class: 'meta' }, mv.steps > 0
-              ? `From the spot ${label(mv.from)}, ${mv.steps} steps ${DIR_WORDS[mv.dir]}`
+              ? `From the spot ${label(mv.from)}, ${stepsWord(mv.steps)} ${DIR_WORDS[mv.dir]}`
               : `Within reach of the spot ${label(mv.from)}`)),
           h('button', { class: 'btn ghost sm', type: 'button', 'aria-label': `Forget the move of the ${meta ? meta.name : key}`,
             onclick: () => { delete draft.moved[key]; changed(); } }, icon('x', 'sm'), 'Undo'));
@@ -537,15 +859,21 @@ export default function homemap(el) {
     }
     const meta = data.items.find((i) => i.key === selected.key);
     const it = draft.items[selected.key];
+    if (!meta || !it) { selected = null; return selectedCard(); }
+    const isAdded = !!(draft.added || {})[meta.key];
+    const actions = h('div', { class: 'row' },
+      h('button', { class: 'btn sm', type: 'button', onclick: () => askAdd(meta.key) }, icon('box', 'sm'), 'Duplicate'),
+      mode === 'edit' ? h('button', { class: 'btn sm', type: 'button', onclick: () => { [it.w, it.d] = [it.d, it.w]; changed(); } },
+        icon('refresh', 'sm'), 'Turn 90°') : null,
+      isAdded ? h('button', { class: 'btn danger sm', type: 'button', onclick: () => removeAdded(meta.key) }, icon('trash', 'sm'), 'Remove') : null);
     return card('box', cap(meta.name), `In ${meta.room} · ${metres(it.w, s)} × ${metres(it.d, s)}, ${it.h_m} m tall`,
-      mode === 'edit' ? h('div', { class: 'stack' },
-        h('div', { class: 'grid cols-2 homemap-fields' },
+      h('div', { class: 'stack' },
+        mode === 'edit' ? h('div', { class: 'grid cols-2 homemap-fields' },
           numberField('hm-iw', 'Width (steps)', it.w, (v) => { it.w = Math.max(0.2, v); changed(); }, 0.25, 0.2),
           numberField('hm-id', 'Depth (steps)', it.d, (v) => { it.d = Math.max(0.2, v); changed(); }, 0.25, 0.2),
-          numberField('hm-ih', 'Height (metres)', it.h_m, (v) => { it.h_m = Math.min(5, Math.max(0.1, v)); changed(); }, 0.1, 0.1)),
-        h('button', { class: 'btn sm', type: 'button', onclick: () => { [it.w, it.d] = [it.d, it.w]; changed(); } },
-          icon('refresh', 'sm'), 'Turn 90°'))
-        : h('p', { class: 'muted small' }, 'Turn on Move things to drag it, or use Edit in 2D to resize it.'));
+          numberField('hm-ih', 'Height (metres)', it.h_m, (v) => { it.h_m = Math.min(5, Math.max(0.1, v)); changed(); }, 0.1, 0.1))
+          : h('p', { class: 'muted small' }, 'Pick Move things to drag it, or use Edit in 2D to resize it.'),
+        actions));
   }
 
   function renderSide() {
@@ -565,12 +893,17 @@ export default function homemap(el) {
       draft = clone(data.layout); changed(true);
     } }, 'Undo changes');
     const rebuild = h('button', { class: 'btn ghost sm', type: 'button', onclick: () => {
-      draft = clone(data.auto); selected = null; changed(true);
+      const keep = { moved: clone(draft.moved || {}), added: clone(draft.added || {}) };
+      const items = { ...clone(data.auto.items) };
+      for (const k of Object.keys(keep.added)) if (!items[k] && draft.items[k]) items[k] = clone(draft.items[k]);
+      draft = { ...clone(data.auto), items, ...keep, joins: {} }; selected = null; changed(true);
       toast('Rebuilt from the floor plan. Save to keep it.', '');
     } }, icon('refresh', 'sm'), 'Rebuild from the floor plan');
     side.replaceChildren(
       selectedCard(),
+      addedCard() || '',
       movedCard() || '',
+      wallsCard() || '',
       card('home', 'Rooms', 'Tap a room to select it', h('div', { class: 'list' }, data.rooms.map((meta) => {
         const r = draft.rooms[meta.key];
         const n = data.items.filter((i) => i.room_key === meta.key).length;
