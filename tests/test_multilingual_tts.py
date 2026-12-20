@@ -325,7 +325,9 @@ class LanguageConfig(unittest.TestCase):
         self.assertEqual(lc.whisper_options(lc.ENGLISH), {"model": "tiny"})
 
     def test_whisper_hindi(self):
-        self.assertEqual(lc.whisper_options(lc.HINDI), {"model": lc.DEFAULT_HINDI_MODEL, "language": "auto"})
+        self.assertEqual(lc.whisper_options(lc.HINDI), {"model": lc.DEFAULT_HINDI_MODEL, "language": lc.HINDI_FIRST})
+        self.assertEqual(lc.whisper_options(lc.HINGLISH), {"model": lc.DEFAULT_HINDI_MODEL, "language": "auto"})
+        self.assertEqual(lc.whisper_options(lc.HINDI, lambda k, d: "large-v3-turbo")["model"], "turbo")
         self.assertEqual(lc.whisper_options(lc.HINGLISH, lambda k, d: "base")["model"], "base")
         self.assertEqual(lc.whisper_options(lc.HINDI, lambda k, d: "../../evil")["model"], lc.DEFAULT_HINDI_MODEL)
 
