@@ -224,8 +224,21 @@ a size and height. `mapping/home_model.py` does this; nothing needs to be drawn 
   like the household database). "Rebuild from the floor plan" starts again from the
   automatic shapes.
 
-Saving changes only the shapes. The walks, and so every spoken direction, stay
-exactly as they are in `home_plan.json`.
+**Moving things (3D or 2D).** In the 3D view turn on **Move things** and drag a piece of
+furniture across the floor (in Edit in 2D, just drag it). SENSE then asks:
+1. *Did it really move in the house, or were you only fixing the drawing?* A drawing fix
+   changes only the map.
+2. If it moved: *which walking spot is it nearest to, which way from there, and how many
+   of the user's steps?* The answers start out filled in from where you dropped it; count
+   the real steps if you can. 0 steps means it is within reach of that spot.
+A preview says what SENSE will do ("guide the user to the spot by the kitchen sink, then
+2 steps up, and say the stove is in front of them"). After **Save map** SENSE's directions
+to that thing use the new spot at once, without a restart (not in the middle of a walk).
+The moves are kept in `home_layout.json` under `"moved"`; `home_plan.json` itself is never
+rewritten, and "Undo" on the Moved things card puts a thing's directions back.
+
+Apart from moved things, saving changes only the shapes. The walks, and so every spoken
+direction, stay exactly as they are in `home_plan.json`.
 
 **SENSE uses the same model.** Ask:
 - "What is in the kitchen?" / "What's in this room?"

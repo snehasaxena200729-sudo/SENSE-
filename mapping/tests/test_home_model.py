@@ -146,6 +146,85 @@ class SaveTests(unittest.TestCase):
         self.assertTrue(any("overlap" in w for w in m.warnings))
 
 
+class MovedThingsTests(unittest.TestCase):
+    """Dragging a thing on the dashboard and answering "did it really move?" / "how many steps"."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "home_layout.json")
+        self.env = mock.patch.dict(os.environ, {"SENSE_HOME_LAYOUT": self.path})
+        self.env.start()
+        self.plan = FloorPlan.load()
+
+    def tearDown(self):
+        self.env.stop()
+
+    def test_a_new_spot_some_steps_away(self):
+        plan = FloorPlan(self.plan.base_data, {"stove": {"from": "kitchen_9", "dir": "up", "steps": 2}})
+        stove = plan.find("stove")
+        self.assertEqual((stove.stand, stove.side), ("at_stove", 0))
+        self.assertEqual(plan.room_of("at_stove"), "kitchen")
+        r = plan.route("gate", "at_stove")
+        self.assertEqual(r.legs[-1].dir, 0)            # the last stretch walks up to it
+        self.assertEqual(r.legs[-1].steps, 2)
+        # home_plan.json itself is untouched
+        self.assertNotIn("at_stove", json.dumps(self.plan.base_data))
+
+    def test_within_reach_changes_only_the_side(self):
+        plan = FloorPlan(self.plan.base_data, {"stove": {"from": "kitchen_9", "dir": "right", "steps": 0}})
+        stove = plan.find("stove")
+        self.assertEqual((stove.stand, stove.side), ("kitchen_9", 90))
+        self.assertNotIn("at_stove", plan.adj)
+
+    def test_bad_moves_are_refused(self):
+        for bad in ({"garage": {"from": "kitchen_9", "dir": "up", "steps": 1}},
+                    {"stove": {"from": "kitchen_door", "dir": "up", "steps": 1}},
+                    {"stove": {"from": "nowhere", "dir": "up", "steps": 1}},
+                    {"stove": {"from": "kitchen_9", "dir": "north", "steps": 1}},
+                    {"stove": {"from": "kitchen_9", "dir": "up", "steps": 31}},
+                    {"stove": {"from": "kitchen_9", "dir": "up", "steps": -1}},
+                    {"stove": "kitchen"}):
+            with self.assertRaises(PlanError, msg=str(bad)):
+                FloorPlan(self.plan.base_data, bad)
+
+    def test_saved_moves_reach_navigation(self):
+        model = HomeModel.load()
+        lay = json.loads(json.dumps(model.layout))
+        lay["moved"] = {"stove": {"from": "kitchen_9", "dir": "up", "steps": 2}}
+        saved = model.save(lay)
+        self.assertEqual(saved.plan.find("stove").stand, "at_stove")
+        self.assertEqual(FloorPlan.load().find("stove").stand, "at_stove")
+        self.assertEqual(HomeModel.load().layout["moved"], lay["moved"])
+        self.assertIn("at_stove", [s["id"] for s in saved.to_json()["spots"]])
+        # a bad move is refused and nothing changes
+        lay["moved"] = {"stove": {"from": "kitchen_door", "dir": "up", "steps": 2}}
+        with self.assertRaises(PlanError):
+            saved.save(lay)
+        self.assertEqual(FloorPlan.load().find("stove").stand, "at_stove")
+        # moving it back the way it was
+        lay["moved"] = {}
+        saved.save(lay)
+        self.assertEqual(FloorPlan.load().find("stove").stand, "kitchen_5")
+
+    def test_sense_picks_up_a_move_without_restarting(self):
+        home = mapping.HomeMap(sqlite3.connect(":memory:"), "run1", clock=Clock())
+        self.assertEqual(home.plan.find("stove").stand, "kitchen_5")
+        model = HomeModel.load()
+        lay = json.loads(json.dumps(model.layout))
+        lay["moved"] = {"stove": {"from": "kitchen_9", "dir": "up", "steps": 2}}
+        model.save(lay)
+        home._plan_mtime = -1
+        reply = home.handle("take me to the stove from the main gate")
+        self.assertEqual(home.plan.find("stove").stand, "at_stove")
+        self.assertIn("stove", reply.lower())
+
+    def test_spot_names(self):
+        m = HomeModel(self.plan)
+        self.assertEqual(m.spot_words("kitchen_9"), "by the kitchen sink")
+        self.assertEqual(m.spot_words("myroom_6"), "by my bed and the dressing table")
+        self.assertEqual(m.spot_words("kitchen_door"), "the kitchen door")
+
+
 class VoiceTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()

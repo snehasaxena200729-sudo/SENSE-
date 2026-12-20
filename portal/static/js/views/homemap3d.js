@@ -53,7 +53,7 @@ function label(text, { size = 64, colour = '#e6e8ec', bg = 'rgba(11,17,32,0.78)'
   return sp;
 }
 
-export function createViewer(container, { onPick } = {}) {
+export function createViewer(container, { onPick, onMove } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -83,6 +83,8 @@ export function createViewer(container, { onPick } = {}) {
   let framed = false;
   let showLabels = true;
   let labels = [];
+  let editable = false;
+  let step = 0.7;
 
   function render() { renderer.render(scene, camera); }
   controls.addEventListener('change', render);
@@ -119,6 +121,7 @@ export function createViewer(container, { onPick } = {}) {
     pickables = [];
     labels = [];
     const s = layout.step_m;
+    step = s;
     const H = layout.wall_height_m;
     const X = (x) => x * s;
     const Z = (y) => -y * s;
@@ -202,20 +205,23 @@ export function createViewer(container, { onPick } = {}) {
       const isWash = /washroom|bathroom|toilet/i.test(meta.name);
       const mat = new THREE.MeshStandardMaterial({ color: itemColour(meta.name), roughness: 0.7,
         transparent: isWash, opacity: isWash ? 0.55 : 1 });
+      const g = new THREE.Group();
+      g.position.set(X(it.x), 0, Z(it.y));
       const box = new THREE.Mesh(new THREE.BoxGeometry(it.w * s, tall, it.d * s), mat);
       let base = 0;
       if (/stove/i.test(meta.name)) base = 0.9 - 0.85;         // a stove stands on the slab
-      box.position.set(X(it.x), base + tall / 2, Z(it.y));
+      box.position.set(0, base + tall / 2, 0);
       box.castShadow = true;
       box.receiveShadow = true;
-      box.userData = { kind: 'item', key: meta.key, name: meta.name, room: meta.room };
-      home.add(box);
+      box.userData = { kind: 'item', key: meta.key, name: meta.name, room: meta.room, group: g };
+      g.add(box);
       pickables.push(box);
       const l = label(meta.name.replace(/^\w/, (c) => c.toUpperCase()), { size: 56 });
-      l.position.set(X(it.x), base + tall + 0.3, Z(it.y));
+      l.position.set(0, base + tall + 0.3, 0);
       l.visible = showLabels;
-      home.add(l);
+      g.add(l);
       labels.push(l);
+      home.add(g);
     }
 
     // where SENSE last placed the user
@@ -275,18 +281,71 @@ export function createViewer(container, { onPick } = {}) {
 
   function resetView() { framed = false; }
 
-  // tap / click a room or a thing
+  // tap / click a room or a thing; with "Move things" on, drag a thing across the floor
   const ray = new THREE.Raycaster();
+  const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   let down = null;
-  renderer.domElement.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
-  renderer.domElement.addEventListener('pointerup', (e) => {
+  let drag = null;
+  const el = renderer.domElement;
+  function pointer(e) {
+    const rect = el.getBoundingClientRect();
+    ray.setFromCamera(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1), camera);
+  }
+  function floorPoint() {
+    const p = new THREE.Vector3();
+    return ray.ray.intersectPlane(floorPlane, p) ? p : null;
+  }
+  el.addEventListener('pointerdown', (e) => {
+    down = [e.clientX, e.clientY];
+    if (!editable || e.button !== 0) return;
+    pointer(e);
+    const hit = ray.intersectObjects(pickables, false)[0];
+    if (!hit || hit.object.userData.kind !== 'item') return;
+    const start = floorPoint();
+    if (!start) return;
+    const g = hit.object.userData.group;
+    drag = { data: hit.object.userData, g, start, from: g.position.clone(), moved: false };
+    controls.enabled = false;
+    el.setPointerCapture(e.pointerId);
+    el.style.cursor = 'grabbing';
+  });
+  el.addEventListener('pointermove', (e) => {
+    pointer(e);
+    if (!drag) {
+      if (editable) {
+        const hit = ray.intersectObjects(pickables, false)[0];
+        el.style.cursor = hit && hit.object.userData.kind === 'item' ? 'move' : '';
+      }
+      return;
+    }
+    const p = floorPoint();
+    if (!p) return;
+    const q = 0.25 * step;                                   // quarter steps
+    drag.g.position.x = Math.round((drag.from.x + p.x - drag.start.x) / q) * q;
+    drag.g.position.z = Math.round((drag.from.z + p.z - drag.start.z) / q) * q;
+    drag.moved = drag.moved || drag.g.position.distanceTo(drag.from) > 1e-6;
+    render();
+  });
+  el.addEventListener('pointerup', (e) => {
+    if (drag) {
+      const d = drag;
+      drag = null;
+      controls.enabled = true;
+      el.style.cursor = '';
+      if (d.moved && onMove) {
+        onMove(d.data.key, d.g.position.x / step, -d.g.position.z / step,
+          d.from.x / step, -d.from.z / step);
+        return;
+      }
+    }
     if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
-    const rect = renderer.domElement.getBoundingClientRect();
-    const p = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
-    ray.setFromCamera(p, camera);
+    pointer(e);
     const hit = ray.intersectObjects(pickables, false)[0];
     if (hit && onPick) onPick(hit.object.userData);
   });
+
+  function setEditable(on) { editable = on; el.style.cursor = ''; }
 
   function dispose() {
     ro.disconnect();
@@ -297,5 +356,5 @@ export function createViewer(container, { onPick } = {}) {
   }
 
   resize();
-  return { update, setLabels, resetView, render, dispose, canvas: renderer.domElement };
+  return { update, setLabels, setEditable, resetView, render, dispose, canvas: renderer.domElement };
 }

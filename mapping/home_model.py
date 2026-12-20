@@ -29,9 +29,8 @@ import math
 import os
 import tempfile
 
-from .floorplan import DIRS, FloorPlan, PlanError, norm, side_words, wrap
+from .floorplan import DIRS, MOVED_PREFIX, FloorPlan, PlanError, layout_path, norm, side_words, wrap
 
-DEFAULT_LAYOUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "home_layout.json")
 STEP_M = 0.7
 WALL_H_M = 2.8
 PAD = 1.5                    # steps between a room's outermost spot and its wall
@@ -266,16 +265,16 @@ class HomeModel:
     # ------------------------------------------------------------ loading / saving
     @staticmethod
     def layout_path():
-        return os.environ.get("SENSE_HOME_LAYOUT") or DEFAULT_LAYOUT
+        return layout_path()
 
     @classmethod
     def load(cls, plan=None, path=None):
-        plan = plan or FloorPlan.load()
         path = path or cls.layout_path()
         layout = {}
         if os.path.isfile(path):
             with open(path, encoding="utf-8") as f:
                 layout = json.load(f)
+        plan = plan or FloorPlan.load(moved=layout.get("moved") or {})
         return cls(plan, layout)
 
     def merge(self, layout):
@@ -285,7 +284,7 @@ class HomeModel:
         out = {"step_m": _num(layout.get("step_m", self.auto["step_m"]), 0.3, 1.2, "step_m"),
                "wall_height_m": _num(layout.get("wall_height_m", self.auto["wall_height_m"]), 2.0, 5.0,
                                      "wall_height_m"),
-               "rooms": {}, "items": {}}
+               "rooms": {}, "items": {}, "moved": json.loads(json.dumps(self.plan.moved))}
         rooms = layout.get("rooms", {}) if layout.get("rooms") is not None else {}
         items = layout.get("items", {}) if layout.get("items") is not None else {}
         if not isinstance(rooms, dict) or not isinstance(items, dict):
@@ -342,6 +341,20 @@ class HomeModel:
                 out.append(f"The {self.plan.places[key]['name']} is outside {self.plan.rooms[room_key]['name']}.")
         return out
 
+    def spot_words(self, spot):
+        """How a person would name a walking spot: 'by the sink', 'the middle of the kitchen'."""
+        for r in self.plan.rooms.values():
+            if r.get("door") == spot:
+                return f"the {r['name']} door".replace("the my ", "my ")
+        names = [p["name"] for p in self.plan.places.values()
+                 if p["stand"] == spot and not spot.startswith(MOVED_PREFIX)]
+        if names:
+            return "by " + " and ".join(("" if n.lower().startswith("my ") else "the ") + n for n in names[:2])
+        for r in self.plan.rooms.values():
+            if r["stand"] == spot:
+                return f"the middle of the {r['name']}".replace("the my ", "my ")
+        return f"a point in the {self.plan.room_of(spot)}".replace("the my ", "my ")
+
     def _spot_label(self, spot):
         for p in self.plan.places.values():
             if p["stand"] == spot:
@@ -352,8 +365,13 @@ class HomeModel:
         return f"Walking spot {spot}"
 
     def save(self, layout, path=None):
-        """Check a layout from the dashboard and write it. Returns the new model."""
-        model = HomeModel(self.plan, layout)
+        """Check a layout from the dashboard and write it. Returns the new model.
+        layout["moved"]: things that really moved, and how to walk to them (floorplan.apply_moves)."""
+        if not isinstance(layout, dict):
+            raise PlanError("the layout must be an object")
+        moved = layout.get("moved", self.plan.moved)
+        plan = FloorPlan(self.plan.base_data, moved or {})
+        model = HomeModel(plan, layout)
         path = path or self.layout_path()
         data = {"_about": ["The home's shapes for the 3D map (mapping/home_model.py), in steps:",
                            "x right, y up the sketch. Saved from the guardian dashboard's Home map page.",
@@ -511,7 +529,9 @@ class HomeModel:
                        "stand": list(self.pos[plan.places[k]["stand"]])} for k in self.layout["items"]],
             "doors": self.doors(),
             "spots": [{"id": s, "x": x, "y": y, "room": plan.room_of(s), "room_key": plan._room_of.get(s),
-                       "door": s in self.door_spots()} for s, (x, y) in self.pos.items()],
+                       "door": s in self.door_spots(), "moved": s.startswith(MOVED_PREFIX),
+                       "label": self.spot_words(s)} for s, (x, y) in self.pos.items()],
+            "moved": self.layout["moved"],
             "walks": [[a, b] for a, _, _, b in plan.data.get("walks", [])],
         }
 
