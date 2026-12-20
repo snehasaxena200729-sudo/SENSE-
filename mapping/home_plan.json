@@ -8,6 +8,8 @@
     "about 45 degrees to the right and 7 to 8 steps away.",
     "Sneha (18 Dec): the balcony door is straight across from the kitchen door, 6 steps; the",
     "diagonal starts at the pillar; my room door is in line with the corner table and TV cabinet.",
+    "Sneha (20 Dec): from the hall sofa, walk up past the kitchen side and your room is on the RIGHT:",
+    "the middle of the hall (C6) now goes straight up to the TV-cabinet line (C2), no detour by the balcony.",
     "Edit any 'steps' number here if a walk feels too short or too long; nothing else needs to change.",
     "Check after editing:  python -m mapping.floorplan check"
   ],
@@ -28,7 +30,9 @@
     ["hall_pillar", "right", 3, "hall_c10"],
     ["hall_pillar", "up-right", 7, "kitchen_door"],
     ["hall_c12",    "right", 3, "parents_door"],
-    ["hall_w2",     "right", 4, "hall_tv"],
+    ["hall_w2",     "right", 3, "hall_c2"],
+    ["hall_c2",     "right", 1, "hall_tv"],
+    ["hall_c6",     "up",    4, "hall_c2"],
     ["hall_tv",     "right", 2, "myroom_door"],
 
     ["kitchen_door", "right", 1, "kitchen_1"],

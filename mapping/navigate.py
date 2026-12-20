@@ -72,6 +72,13 @@ STOP_WORDS = {
     "cancel directions", "forget it", "bas", "ruko",
     "stop looking",            # Hindi "ruko" / "bas" arrive rewritten as this (multilingual_commands)
 }
+# "It's on the right, idiot." (Sneha, 20 Dec): the user knows the way better than the
+# plan. Was passed on to the question code, which described a bed. Now SENSE agrees,
+# says which way to turn, and waits for "next".
+_SIDE_FIX = re.compile(r"^(?:no |nope |wrong |that's wrong |thats wrong )*(?:it's |its |it is |it should be |"
+                       r"you mean |i mean |no it's |the room is |my room is |it's on |its on )?"
+                       r"(?:on (?:the |my )?|to (?:the |my )?|turn |go )?(?P<side>right|left)"
+                       r"(?: side| hand side| not (?:right|left))?(?: \w+)?$")
 _HOW_FAR = re.compile(r"\bhow (?:much )?(?:far|many (?:more )?steps|long)\b|\bsteps left\b|\bkitna (?:door|dur)\b")
 _START_LEAD = re.compile(
     r"^\s*(?:(?:i'm|im|i am|we are|we're|right now|currently|now|standing|i'm standing|i am standing)\s+)*"
@@ -420,6 +427,12 @@ class Navigator:
             return f"{about(left).capitalize()} left to {the(self.goal.name)}."
         if t in NEXT_WORDS or _without_fillers(t) in NEXT_WORDS or _sounds_like_next(t):
             return self._advance(heading, now)
+        m = _SIDE_FIX.match(t)
+        if m and t not in NEXT_WORDS and t != "right":   # a bare "right" is often "okay"
+            side = m.group("side")
+            print(f"🏠 Directions: you said it is on the {side} (step {self.i}: '{self.steps[self.i].text[:50]}'). "
+                  f"If the map is wrong there, fix mapping/home_plan.json.")
+            return f"Sorry, my map may be wrong there. Turn {side}, then say next."
         if len(t.split()) > GARBLED_WORDS:
             return "Sorry, I didn't catch that. Say ready, repeat, or stop."
         if self._chatter(t):
