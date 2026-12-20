@@ -357,3 +357,45 @@ class HomeMapPhase1Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(cv2 is None, "OpenCV not installed")
+class LearnEveryRoomTests(unittest.TestCase):
+    """'Learn every room' (Sneha, 20 Dec) and the room directions start from."""
+    heading = 0.0
+    say, turn, stand, teach = (HomeMapPhase1Tests.say, HomeMapPhase1Tests.turn,
+                               HomeMapPhase1Tests.stand, HomeMapPhase1Tests.teach)
+
+    def setUp(self):
+        HomeMapPhase1Tests.setUp(self)
+        self.strips.update({"hall": room_strip(44), "my room": room_strip(55), "parents' room": room_strip(66)})
+
+    def test_tour_learns_each_plan_room(self):
+        self.teach("kitchen")
+        r = self.say("learn every room")
+        self.assertIn("Rooms to learn: the hall, your room and the parents' room.", r)
+        self.assertIn("Go to the middle of the hall, then say ready.", r)
+        for name, nxt in (("hall", "your room"), ("my room", "parents' room"), ("parents' room", None)):
+            self.assertIn("turn slowly all the way round", self.say("ready"))
+            said = " ".join(self.turn(self.strips[name]))
+            self.assertIn("Done. I've learned", said)
+            if nxt:
+                self.assertIn(nxt, said)
+            else:
+                self.assertIn("That's every room", said)
+        n = self.conn.execute("SELECT COUNT(DISTINCT room_id) FROM room_photos").fetchone()[0]
+        self.assertEqual(n, 4)
+        self.assertIn("already learned every room", self.say("learn all the rooms"))
+
+    def test_tour_skip_and_stop(self):
+        self.say("teach all rooms")
+        self.assertIn("then say ready", self.say("skip"))
+        self.assertIn("Still to learn", self.say("stop"))
+        self.assertIsNone(self.home.guide("ready", self.clock()))
+
+    def test_directions_ignore_old_or_lonely_room(self):
+        self.teach("kitchen")                     # declares "kitchen" as where you are
+        self.clock.t += 10 * 60                   # ten minutes later, in another room
+        self.stand(self.strips["kitchen"], 0)     # one learned room: everything looks like it
+        r = self.say("take me to my room")
+        self.assertIn("Where are you now?", r)       # asks, instead of "you seem to be in the kitchen"

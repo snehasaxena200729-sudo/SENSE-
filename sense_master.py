@@ -29,6 +29,7 @@ import whereabouts
 import personal
 from heading_fusion import TurnEstimator
 import door_distance
+import held as held_items      # things held up to the camera (held.py)
 # Hindi / Hinglish voice (separate modules; English behaviour is unchanged)
 import language_config
 import multilingual_commands
@@ -246,6 +247,7 @@ weak_object_crops = {}       # track id -> {"crop", "area", "category", "conf"}
 WEAK_TEACH_MIN_CONF = 0.15
 is_listening = False
 last_camera_move_time = 0
+last_person_boxes = []     # people in the last detector frame (left out of the camera-motion check)
 
 # Voice hand-off queue (listener thread -> main thread).
 # The listener thread only records and transcribes, then puts the text here.
@@ -276,6 +278,9 @@ ALLOWED_ITEMS = {
     # "where is my bag?" - YOLO's two bag classes, one SENSE word (personal/)
     "backpack": "bag",
     "handbag": "bag",
+    # a "toothbrush" held up to the camera is renamed "pen" first (held.py); COCO
+    # has no pen class and says toothbrush for every pen and pencil (20 Dec)
+    "pen": "pen",
 }
 
 # Roadmap O1: obstacles the COCO-trained YOLOv8 model already recognises.
@@ -674,6 +679,16 @@ def learn_custom_object(custom_name):
             # "this is my phone" while the detector calls it a remote this frame (16 Dec log)
             other = personal_matcher_confusable[expected_cat]
             same = [(tid, d["area"]) for tid, d in active_object_crops.items() if d["category"] == other]
+        if not same:
+            # "this is my phone" with the back of the phone showing (20 Dec): the detector
+            # saw a phone, but too weakly for a box. Use the weak box, as for "other side of".
+            kinds = {expected_cat, personal_matcher_confusable.get(expected_cat)}
+            weak = [(tid, d["area"]) for tid, d in weak_object_crops.items() if d["category"] in kinds]
+            if weak:
+                print(f"🧭 Teaching from a weak box: {[(t, round(weak_object_crops[t]['conf'], 2)) for t, _ in weak]}")
+                for tid, _ in weak:
+                    active_object_crops.setdefault(tid, weak_object_crops[tid])
+                same = weak
         target_tid, clear = personal_items.pick_teach_target(same)
         if target_tid is None:
             speak(f"I can't see a {expected_cat} right now. Point the camera at it and say it again.")
@@ -1746,6 +1761,11 @@ while True:
     # -------------------------------------------------------------
     bg_mask = np.zeros((frame_height, frame_width), dtype=np.uint8)
     bg_mask[0:int(frame_height * 0.45), :] = 255
+    # People are not background: Sneha's head and hands moving in front of the laptop
+    # camera read as "CAM MOVING" (20 Dec), so nothing was remembered while she showed
+    # things to it. Their boxes from the last detector frame are left out.
+    for px1, py1, px2, py2 in last_person_boxes:
+        bg_mask[max(0, int(py1)):max(0, int(py2)), max(0, int(px1)):max(0, int(px2))] = 0
 
     camera_dx = 0.0
     camera_dy = 0.0
@@ -1859,6 +1879,9 @@ while True:
     enrol_candidates = []     # (eye px, track id, face embedding) while enrolling
     guide_seen = []           # confirmed sightings this frame, for "find my ..." guidance
 
+    if should_run_yolo:
+        last_person_boxes = [d.xyxy for d in detections if d.name == "person" and d.conf >= 0.35]
+    person_boxes_now = [d.xyxy for d in detections if d.name == "person" and d.conf >= 0.35]
     if detections:
         for det in detections:       # COCO and household boxes (household.py), one shape
             raw_name = det.name
@@ -1868,6 +1891,10 @@ while True:
             x1, y1, x2, y2 = det.xyxy
             center_x = int((x1 + x2) / 2)
             center_y = int((y1 + y2) / 2)
+            # Held up to the camera (held.py): "toothbrush" -> "pen", a squat "phone" -> "bottle"
+            is_held = held_items.is_held(raw_name, det.xyxy, person_boxes_now, frame_width, frame_height)
+            if is_held:
+                raw_name = held_items.held_name(raw_name, det.xyxy)
 
             # Persistent identity + proximity for things you can walk into
             sense_name = "person" if raw_name == "person" else HAZARD_ITEMS.get(raw_name)
@@ -1888,11 +1915,12 @@ while True:
             # Sudden-obstacle check for the OTHER YOLO classes (box growth),
             # on fresh detections only, even while walking.
             if sense_name not in CONTINUITY_CLASSES and raw_name not in gas_watch.NAMES \
-                    and conf >= 0.35 and approach.update(
+                    and not is_held and conf >= 0.35 and approach.update(
                     track_id, current_time, y2 - y1, frame_height,
                     spatial.pixel_to_angle(center_x, frame_width),
                     is_person=(raw_name == "person")):
-                notifier.push(P1, f"approach:{raw_name}", f"Careful, a {raw_name} right in front of you")
+                said = ALLOWED_ITEMS.get(raw_name) or "something"   # never COCO's odd guesses ("toothbrush")
+                notifier.push(P1, f"approach:{said}", f"Careful, {'a ' + said if said != 'something' else said} right in front of you")
 
             # Hold the class steady per track (class_vote.py): YOLO flips a phone to
             # "remote" for a frame or two. Hazard checks above use the raw class.
@@ -1908,7 +1936,10 @@ while True:
             if should_run_yolo:
                 prev_conf = track_conf.get(track_id, conf)
                 track_conf[track_id] = (1 - CONF_SMOOTHING) * prev_conf + CONF_SMOOTHING * conf
-            if track_conf.get(track_id, conf) < MIN_CONFIDENCE.get(entity_name, DEFAULT_MIN_CONFIDENCE):
+            need = MIN_CONFIDENCE.get(entity_name, DEFAULT_MIN_CONFIDENCE)
+            if is_held:      # shown on purpose (held.py): the back of a phone scored 0.31
+                need = min(need, held_items.HELD_MIN_CONF)
+            if track_conf.get(track_id, conf) < need:
                 if should_run_yolo and entity_name != "person" and conf >= WEAK_TEACH_MIN_CONF:
                     wx1, wy1, wx2, wy2 = max(0, x1), max(0, y1), min(frame_width, x2), min(frame_height, y2)
                     wcrop = raw_frame[wy1:wy2, wx1:wx2]
