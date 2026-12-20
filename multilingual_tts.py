@@ -162,6 +162,21 @@ _DIR_RE = "|".join(sorted((re.escape(d) for d in DIRS), key=len, reverse=True))
 
 # Whole sentences (lower case, no final full stop) -> (Hindi, Hinglish)
 FIXED = {
+    # money and medicine labels (ocr/money.py, ocr/medicine.py)
+    "checking the note": ("मैं नोट देख रही हूँ", "Main note dekh rahi hoon"),
+    "hold it flat and steady in front of the camera": ("इसे कैमरे के सामने सीधा और स्थिर पकड़िए",
+                                                       "Ise camera ke saamne seedha aur sthir pakadiye"),
+    "hold up one note at a time": ("एक बार में एक ही नोट दिखाइए", "Ek baar mein ek hi note dikhaiye"),
+    "i can't see a rupee note": ("मुझे कोई रुपये का नोट नहीं दिख रहा", "Mujhe koi rupaye ka note nahin dikh raha"),
+    "i can see a note, but i can't read the amount": ("मुझे नोट दिख रहा है, लेकिन मैं रकम नहीं पढ़ पा रही",
+                                                       "Mujhe note dikh raha hai, lekin main amount nahin padh pa rahi"),
+    "hold the note flat, about 30 centimetres from the camera, in good light, with the big number facing it": (
+        "नोट को कैमरे से लगभग 30 सेंटीमीटर दूर, अच्छी रोशनी में सीधा पकड़िए, बड़ा नंबर कैमरे की तरफ़ रखिए",
+        "Note ko camera se lagbhag 30 centimetre door, achhi roshni mein seedha pakadiye, bada number camera ki taraf rakhiye"),
+    "looking for the expiry date": ("मैं एक्सपायरी की तारीख ढूँढ रही हूँ", "Main expiry ki tareekh dhoondh rahi hoon"),
+    "hold it steady, printed side to the camera": ("इसे स्थिर पकड़िए, छपी हुई तरफ़ कैमरे की ओर",
+                                                   "Ise sthir pakadiye, chhapi hui taraf camera ki or"),
+    "careful, this medicine has expired": ("सावधान, यह दवाई एक्सपायर हो चुकी है", "Savdhaan, yeh dawai expire ho chuki hai"),
     # routine reminders (reminders/)
     "okay": ("ठीक है", "Theek hai"),
     "say done when you have": ("हो जाए तो 'हो गया' कहिए", "Ho jaaye to 'ho gaya' kahiye"),
@@ -855,7 +870,74 @@ def _nothing_since(m, lang):
     return f"{when} मैंने कोई बदलाव नहीं देखा" if lang == HINDI else f"{when[0].upper() + when[1:]} maine koi badlaav nahin dekha"
 
 
+# ---- money and medicine labels (ocr/money.py, ocr/medicine.py) ----------
+_MONTHS_HI = {"january": ("जनवरी", "January"), "february": ("फ़रवरी", "February"), "march": ("मार्च", "March"),
+              "april": ("अप्रैल", "April"), "may": ("मई", "May"), "june": ("जून", "June"),
+              "july": ("जुलाई", "July"), "august": ("अगस्त", "August"), "september": ("सितंबर", "September"),
+              "october": ("अक्टूबर", "October"), "november": ("नवंबर", "November"), "december": ("दिसंबर", "December")}
+_DATE_RE = r"(?P<day>\d{1,2} )?(?P<month>[a-z]+) (?P<year>\d{4})"
+
+
+def _date_hi(m, lang):
+    month = _MONTHS_HI.get(m["month"])
+    if month is None:
+        return None
+    return f"{m['day'] or ''}{month[_ix(lang)]} {m['year']}"
+
+
+def _note_is(m, lang):          # "This is a 500 rupee note"
+    return f"यह {m['v']} रुपये का नोट है" if lang == HINDI else f"Yeh {m['v']} rupaye ka note hai"
+
+
+def _note_looks(m, lang):       # "This looks like a 500 rupee note[, but ..., so please check it]"
+    hi = {None: ("", ""),
+          "once": ("लेकिन मैंने नंबर एक ही बार पढ़ा, इसलिए कृपया जाँच लीजिए", "lekin maine number ek hi baar padha, isliye please check kar lijiye"),
+          "colour": ("लेकिन इसका रंग उस नोट जैसा नहीं है, इसलिए कृपया जाँच लीजिए", "lekin iska rang us note jaisa nahin hai, isliye please check kar lijiye"),
+          "enough": ("लेकिन मुझे नोट पूरा नहीं दिख रहा, इसलिए कृपया जाँच लीजिए", "lekin mujhe note poora nahin dikh raha, isliye please check kar lijiye")}
+    why = m["why"]
+    extra = hi[why and ("once" if "once" in why else "enough" if "enough" in why else "colour")][_ix(lang)]
+    head = f"यह {m['v']} रुपये का नोट लगता है" if lang == HINDI else f"Yeh {m['v']} rupaye ka note lagta hai"
+    return head + (", " + extra if extra else "")
+
+
+def _notes_many(m, lang):       # "I can see more than one note: 100 and 50 rupees"
+    vals = m["vals"].replace(" and ", ", ").split(", ")
+    if not all(v.isdigit() for v in vals):
+        return None
+    joined = (", ".join(vals[:-1]) + (" और " if lang == HINDI else " aur ") + vals[-1])
+    return (f"मुझे एक से ज़्यादा नोट दिख रहे हैं: {joined} रुपये" if lang == HINDI
+            else f"Mujhe ek se zyada note dikh rahe hain: {joined} rupaye")
+
+
+def _expires(m, lang):          # "It expires in March 2027[, in about 3 months]"
+    d = _date_hi(m, lang)
+    if d is None:
+        return None
+    n = m["n"]
+    if lang == HINDI:
+        return f"यह {d} में एक्सपायर होगी" + (f", लगभग {n} महीने में" if n else "")
+    return f"Yeh {d} mein expire hogi" + (f", lagbhag {n} mahine mein" if n else "")
+
+
+def _expiry_is(m, lang):        # "The expiry date is June 2026"
+    d = _date_hi(m, lang)
+    return None if d is None else (f"एक्सपायरी की तारीख {d} है" if lang == HINDI else f"Expiry ki tareekh {d} hai")
+
+
+def _expires_month_end(m, lang):   # "It expires at the end of this month, December 2026"
+    d = _date_hi(m, lang)
+    return None if d is None else (f"यह इसी महीने के आख़िर में एक्सपायर होगी, {d}" if lang == HINDI
+                                   else f"Yeh isi mahine ke aakhir mein expire hogi, {d}")
+
+
 PATTERNS = [
+    (re.compile(r"^this is a (?P<v>\d+) rupee note$"), _note_is),
+    (re.compile(r"^this looks like a (?P<v>\d+) rupee note(?P<why>, but (?:i read the number only once|its colour "
+                r"doesn't look like one|i can't see enough of the note to be sure), so please check it)?$"), _note_looks),
+    (re.compile(r"^i can see more than one note: (?P<vals>[\d, and]+) rupees$"), _notes_many),
+    (re.compile(r"^it expires in " + _DATE_RE + r"(?:, in about (?P<n>\d+) months?)?$"), _expires),
+    (re.compile(r"^the expiry date is " + _DATE_RE + r"$"), _expiry_is),
+    (re.compile(r"^it expires at the end of this month, " + _DATE_RE + r"$"), _expires_month_end),
     (re.compile(r"^okay, i cancelled the reminder to (?P<task>.+)$"), _remind_cancelled),
     (re.compile(r"^your guardian added a reminder: (?P<task>.+), (?:every day at (?P<daily>.+)|(?P<when>(?:in \d+ minutes?|"
                 r"(?:tomorrow )?at \d{1,2}(?::\d{2})? [ap]m)))$"), _remind_guardian),

@@ -31,11 +31,15 @@ asked for it (say it when SENSE is quiet); False means continuous-mode news
 import re
 import time
 from collections import namedtuple
+from datetime import date
 
+import cv2
 import numpy as np
 
 from . import camera_guidance as tips
 from . import hud
+from . import medicine
+from . import money
 from .config import OCRConfig
 from .image_preprocessing import (apply_recipe, image_stats, plan_recipes, prepare,
                                   scale_to_letter_height, sharpness, to_gray)
@@ -50,7 +54,8 @@ from .text_regions import group_blocks
 OCRMessage = namedtuple("OCRMessage", "text is_answer key")
 
 OFF, WAITING, READING = "OFF", "WAITING", "READING"
-ONCE, CONTINUOUS = "ONCE", "CONTINUOUS"
+ONCE, CONTINUOUS, MONEY = "ONCE", "CONTINUOUS", "MONEY"
+EXPIRY = "expiry"                    # focus of a ONCE read: answer only about the date
 
 UNCLEAR_NOTE = "Some words were unclear, so please check it, especially any numbers."
 
@@ -63,14 +68,36 @@ UNAVAILABLE_REPLY = ("Text reading is not set up. Install Tesseract with: brew i
                      "then restart SENSE.")
 
 
+def plain_gray(frame, width, contrast=True):
+    """Gray, resized to `width`, optional CLAHE contrast, and NOT inverted.
+    prepare() inverts a mostly dark frame (a light-on-dark sign), which also
+    inverts a note or a strip held in front of a dim room, and its CLAHE step
+    turned a foil strip's shine into noise: in testing Tesseract then read
+    nothing at all from frames it read perfectly as plain gray."""
+    gray = to_gray(frame)
+    s = width / float(gray.shape[1])
+    if abs(s - 1.0) > 0.02:
+        gray = cv2.resize(gray, None, fx=s, fy=s, interpolation=cv2.INTER_CUBIC if s > 1 else cv2.INTER_AREA)
+    if not contrast:     # notes: CLAHE turned the note's pattern into stray "10"s in testing
+        return gray
+    return cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+
+
 def _phrase_regex(phrases):
     # whole words only: "read it" must not match inside "bread item"
     return re.compile(r"\b(" + "|".join(re.escape(p) for p in phrases) + r")\b")
 
 
 class OCRController:
-    def __init__(self, config=None, engine=None, clock=time.time, log=print, detector=None):
+    def __init__(self, config=None, engine=None, clock=time.time, log=print, detector=None, today=None):
         self.config = config or OCRConfig()
+        self.today = today or (lambda now: date.fromtimestamp(now))   # for "has it expired?"
+        self.focus = None                # None | EXPIRY
+        self.focus_words = []            # every word list read for an expiry question
+        self.money_votes = None          # money.MoneyVotes while a note is being read
+        self.money_frame = None
+        self.money_scale = 1.0
+        self.money_i = 0
         self.engine = engine if engine is not None else TesseractEngine(self.config, clock=clock)
         # Text detection ("where is the text?"). Never downloads here: create()
         # fetches the model once at SENSE start-up; without it the classic
@@ -102,6 +129,7 @@ class OCRController:
         self._stop_re = _phrase_regex(self.config.stop_phrases)
         self._cont_re = _phrase_regex(self.config.continuous_phrases)
         self._once_re = _phrase_regex(self.config.once_phrases)
+        self._expiry_re = _phrase_regex(self.config.expiry_phrases)
 
     # ------------------------------------------------------------------ setup
     @classmethod
@@ -112,7 +140,8 @@ class OCRController:
             ensure_east_model(config, download=True, log=log)     # one-time download, then offline
         ctrl = cls(config=config, log=log)
         if ctrl.available:
-            log(f"📖 Text reading ready (Tesseract: {ctrl.engine.cmd}). Say 'read this' or press R.")
+            log(f"📖 Text reading ready (Tesseract: {ctrl.engine.cmd}). Say 'read this' or press R; "
+                "'how much is this note?' or M; 'when does this expire?' or E.")
             if ctrl.detector is not None:
                 try:        # the first network run is slow (memory set-up): do it now, not on R
                     ctrl.detector.detect(np.zeros((360, 640, 3), np.uint8))
@@ -134,10 +163,14 @@ class OCRController:
 
     # --------------------------------------------------------------- commands
     def match_command(self, text):
-        """'STOP' | 'CONTINUOUS' | 'ONCE' | None. Stop is checked first."""
+        """'STOP' | 'MONEY' | 'EXPIRY' | 'CONTINUOUS' | 'ONCE' | None. Stop is checked first."""
         t = text.lower()
         if self._stop_re.search(t):
             return "STOP"
+        if money.is_money_question(t):
+            return "MONEY"
+        if self._expiry_re.search(t):
+            return "EXPIRY"
         if self._cont_re.search(t):
             return "CONTINUOUS"
         if self._once_re.search(t):
@@ -160,6 +193,15 @@ class OCRController:
             self._begin(CONTINUOUS, now)
             return "Reading mode on. I will read new text I see. Say stop reading to end."
         was_continuous = self.mode == CONTINUOUS
+        off = "Reading mode off. " if was_continuous else ""
+        if cmd == "MONEY":
+            self._begin(MONEY, now)
+            self.money_votes = money.MoneyVotes()
+            return off + "Checking the note. Hold it flat and steady in front of the camera."
+        if cmd == "EXPIRY":
+            self._begin(ONCE, now)
+            self.focus = EXPIRY
+            return off + "Looking for the expiry date. Hold it steady, printed side to the camera."
         self._begin(ONCE, now)           # "read this" during reading mode: one fresh read, mode ends
         return ("Reading mode off. Reading once. Hold it steady." if was_continuous
                 else "Reading. Hold it steady.")
@@ -176,6 +218,11 @@ class OCRController:
         self.best_candidate = None
         self.saw_ambiguous = False
         self.last_detect_at = -1e9
+        self.focus = None
+        self.focus_words = []
+        self.money_votes = None
+        self.money_frame = None
+        self.money_i = 0
         if mode == CONTINUOUS:
             self.repeats.clear()
 
@@ -183,6 +230,9 @@ class OCRController:
         self.engine.cancel()
         self.state = OFF
         self.mode = None
+        self.focus = None
+        self.money_votes = None
+        self.money_frame = None
         self.best_blurry = None
         self.pending = None
         self.target = None
@@ -193,14 +243,21 @@ class OCRController:
         """Offer the current frame. Cheap no-op unless OCR is waiting for a frame."""
         if self.state != WAITING or now < self.next_read_at:
             return
-        if self.mode == ONCE and self.detector is not None:
+        if self.mode == MONEY:
+            self._feed_money(frame, now, camera_moving)
+            return
+        if self.mode == ONCE and self.detector is not None and self.focus != EXPIRY:
             self._feed_target(frame, now, camera_moving)
             return
         waited = now - self.wait_started
         give_up = waited >= self.config.steady_wait_s
         if camera_moving and not give_up:
             return
-        image, score = prepare(frame, self.config)
+        if self.focus == EXPIRY:
+            image = plain_gray(frame, self.config.expiry_min_width, contrast=False)
+            score = sharpness(image)
+        else:
+            image, score = prepare(frame, self.config)
         if score < self.config.blur_threshold and not give_up:
             if self.best_blurry is None or score > self.best_blurry[1]:
                 self.best_blurry = (image, score)
@@ -216,7 +273,7 @@ class OCRController:
                 return
         try:
             self.image, self.attempt = image, 0
-            self.engine.start(image, self.config.psm_modes[0])
+            self.engine.start(image, self._psm_modes()[0])
             self.state = READING
             self.best_blurry = None
         except Exception as e:
@@ -225,18 +282,25 @@ class OCRController:
 
     def poll(self, now, can_speak=True):
         """An OCRMessage to say now, or None. Never blocks."""
-        if self.state == READING and self.target is not None:
+        if self.state == READING and self.mode == MONEY:
+            self._poll_money(now)
+        elif self.state == READING and self.target is not None:
             self._poll_target(now)
         elif self.state == READING:
             result = self.engine.poll()
             if result is not None:
                 if result.ok:
                     text = extract_text(result.words, self.config)
-                    psm = self.config.psm_modes[self.attempt]
+                    psm = self._psm_modes()[self.attempt]
                     self.log(f"📖 OCR {result.seconds:.2f}s (psm {psm}): {len(result.words)} words -> '{text}'")
-                    if not text and self._try_next_mode():
+                    if self.focus == EXPIRY:
+                        self.focus_words.append(result.words)
+                        if not self._dates() and self._try_next_mode():
+                            return None       # no date in this layout mode: try the other one
+                    elif not text and self._try_next_mode():
                         return None
-                    self._finish(now, text, unclear=bool(text) and is_unclear(result.words, self.config))
+                    self._finish(now, text, unclear=bool(text) and is_unclear(result.words, self.config),
+                                 words=result.words)
                 else:
                     self.log(f"📖 OCR failed: {result.error}")
                     self._finish(now, None, error=True)
@@ -249,13 +313,49 @@ class OCRController:
         msg, self.pending = self.pending, None
         return msg
 
+    def _psm_modes(self):
+        return self.config.expiry_psm_modes if self.focus == EXPIRY else self.config.psm_modes
+
+    def _dates(self, word_lists=None):
+        """Labelled dates (medicine.find_dates) from the first reading that has any."""
+        for ws in (self.focus_words if word_lists is None else word_lists):
+            try:
+                found = medicine.find_dates(ws or [], self.config)
+            except Exception as e:     # noqa: BLE001  (a date bug must never lose the reading)
+                self.log(f"📖 Date check failed: {e}")
+                found = []
+            if found:
+                return found
+        return []
+
+    def _with_dates(self, reply, word_lists, now):
+        """A 'read this' answer plus the expiry date when the label has one
+        (an expired medicine is said first, as a warning)."""
+        dates = self._dates(word_lists)
+        if not dates:
+            return reply
+        sentence, expired = medicine.expiry_sentence(dates, self.today(now))
+        self.log(f"📖 Dates on the label: {[(d.kind, d.raw, d.sure) for d in dates]}")
+        if not sentence or not any(d.kind == "expiry" for d in dates):
+            return reply
+        return sentence + " " + reply if expired else reply.rstrip(" .") + ". " + sentence
+
+    def _expiry_reply(self, now, text):
+        dates = self._dates()
+        self.log(f"📖 Expiry check: {[(d.kind, d.raw, d.sure) for d in dates]}")
+        sentence, _ = medicine.expiry_sentence(dates, self.today(now))
+        if sentence:
+            return sentence
+        had_text = text or any(extract_text(ws or [], self.config) for ws in self.focus_words)
+        return medicine.NO_EXPIRY_REPLY if had_text else medicine.NO_TEXT_EXPIRY_REPLY
+
     def _try_next_mode(self):
         """Nothing found: read the same image again with the next layout mode."""
-        if self.attempt + 1 >= len(self.config.psm_modes):
+        if self.attempt + 1 >= len(self._psm_modes()):
             return False
         self.attempt += 1
         try:
-            self.engine.start(self.image, self.config.psm_modes[self.attempt])
+            self.engine.start(self.image, self._psm_modes()[self.attempt])
             return True
         except Exception as e:
             self.log(f"📖 OCR could not start: {e}")
@@ -267,13 +367,16 @@ class OCRController:
         self.next_read_at = now + self.config.continuous_interval_s
         self.best_blurry = None
 
-    def _finish(self, now, text, error=False, unclear=False):
+    def _finish(self, now, text, error=False, unclear=False, words=None):
         self.image = None
         if self.mode == ONCE:
             if error:
                 reply = "Sorry, I could not read that."
+            elif self.focus == EXPIRY:
+                reply = self._expiry_reply(now, text)
+                self.last_frame = None
             elif text:
-                reply = _with_note(f"It says: {text}", unclear)
+                reply = self._with_dates(_with_note(f"It says: {text}", unclear), [words], now)
             elif self.detector is not None and getattr(self, "last_frame", None) is not None:
                 reply = tips.no_text_tip(self.last_frame, self.objects, self.config)
                 self.last_frame = None
@@ -281,7 +384,7 @@ class OCRController:
                 reply = ("I can't find any readable text. Hold the text about 30 centimetres "
                          "from the camera, steady and in good light.")
             self.pending, self.pending_since = OCRMessage(reply, True, "ocr:answer"), now
-            self.state, self.mode = OFF, None
+            self.state, self.mode, self.focus = OFF, None, None
             return
         if self.mode == CONTINUOUS:
             if text and not self.repeats.is_repeat(text, now):
@@ -425,6 +528,9 @@ class OCRController:
         done = (t["best"] is not None and t["best"].status in (CLEAR, UNCLEAR)
                 and t["best"].score >= self.config.good_score)
         t["i"] += 1
+        if not done and t["i"] >= len(t["recipes"]) and "plain" not in t["recipes"] \
+                and (t["best"] is None or t["best"].status == UNREADABLE):
+            t["recipes"].append("plain")        # every contrast recipe failed: one try as it is
         if not done and t["i"] < len(t["recipes"]):
             self._start_attempt()
             return
@@ -458,13 +564,62 @@ class OCRController:
                 reply = _with_note(reply, True)
         else:
             reply = f"It says: {r.text}"
+        reply = self._with_dates(reply, [r.words] + t["all_words"], now)
         self._show(now, t["blocks"], block, "READ")
         self._answer(now, reply)
 
     def _answer(self, now, reply):
         self.pending, self.pending_since = OCRMessage(reply, True, "ocr:answer"), now
-        self.state, self.mode = OFF, None
+        self.state, self.mode, self.focus = OFF, None, None
         self.image = None
+        self.money_votes, self.money_frame = None, None
+
+    # ------------------------------------------------ "how much is this note?"
+    # Read a few frames (one Tesseract process at a time, sparse-text mode, at
+    # two sizes because the big numeral and the small print want different
+    # scales), count the note values found (money.MoneyVotes), answer once one
+    # value was read in two frames, or when money_wait_s runs out.
+    def _feed_money(self, frame, now, camera_moving):
+        cfg = self.config
+        waited = now - self.wait_started
+        if self.engine.busy:
+            return
+        if waited >= cfg.money_wait_s:
+            self._answer_money(now)
+            return
+        if camera_moving and waited < cfg.money_moving_grace_s:
+            return
+        image, self.money_scale = money.read_image(frame, self.money_i)   # a different picture each time
+        self.money_i += 1
+        try:
+            self.engine.start(image, 11)
+            self.money_frame = frame.copy() if frame.ndim == 3 else None
+            self.state = READING
+        except Exception as e:
+            self.log(f"📖 Money: OCR could not start: {e}")
+            self._answer(now, "Sorry, I could not check the note.")
+
+    def _poll_money(self, now):
+        result = self.engine.poll()
+        if result is None:
+            return
+        votes, cfg = self.money_votes, self.config
+        if result.ok:
+            found = votes.add(result.words, self.money_frame, cfg.money_min_conf, self.money_scale)
+            self.log(f"📖 Money read {votes.reads} ({result.seconds:.2f}s, scale {self.money_scale:.2f}): "
+                     f"values {found}, note words {sorted(votes.note_words)}")
+        else:
+            self.log(f"📖 Money read failed: {result.error}")
+        self.money_frame = None
+        self.state = WAITING
+        if (votes.reads >= cfg.money_min_reads and votes.confident()) \
+                or now - self.wait_started >= cfg.money_wait_s:
+            self._answer_money(now)
+
+    def _answer_money(self, now):
+        reply = self.money_votes.answer() if self.money_votes is not None else "Sorry, I could not check the note."
+        self.log(f"📖 Money answer: {reply}")
+        self._answer(now, reply)
 
     def close(self):
         self.stop()

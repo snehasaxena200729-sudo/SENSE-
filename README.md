@@ -18,7 +18,7 @@ python sense_master.py --source clip.mp4   # replay a recorded video (repeatable
 python portal/server.py           # guardian dashboard, http://localhost:8000 (sign-in required)
 ```
 
-Press **space** to talk and **q** to quit. SENSE beeps; start speaking after the beep. You have
+Press **space** to talk and **q** to quit (**R** reads text, **M** checks a rupee note, **E** finds an expiry date). SENSE beeps; start speaking after the beep. You have
 about 5 seconds to start and 5 seconds to speak. The terminal prints how long each step took.
 
 The first run needs internet once, to download the Whisper `tiny` model, the door/stairs model, the two face
@@ -66,6 +66,9 @@ cp ~/sense_memory_backup.db sense_memory.db
 | "Rename my bottle to my medicine" / "Change my bottle to medicine" | Renames a taught item or person; it keeps its look, place and history |
 | "Help" / "Help me" / "Emergency" / "SOS" | Records an alert, keeps one snapshot and sends it to the guardian by **Telegram or SMS** (set up in the dashboard). Says honestly whether it was sent. See `docs/GUARDIAN_DASHBOARD.md` |
 | "Remind me to take my medicine at 9 PM" / "Remind me in 10 minutes to drink water" / "Remind me every day at 8 AM to take my tablet" / "Roz subah 8 baje dawai ki yaad dilana" | **Routine reminders.** Said at the time ("Reminder: take your medicine. Say done to dismiss it, or snooze for 10 minutes."), again after 5 minutes up to twice until you say "done" or "dismiss". "Snooze" (or "snooze for 20 minutes") moves it. "What are my reminders?", "Cancel the medicine reminder". They survive restarts; one missed while SENSE was off in the last 2 hours is mentioned at start. Never over a safety warning. See `docs/REMINDERS.md` |
+| "Read this" / "What medicine is this?" / key **R** | Reads the label or sign you hold up. On a medicine label it also says the expiry date, and an expired medicine comes first: "Careful, this medicine has expired". See `docs/OCR.md` |
+| "When does this expire?" / "Is this medicine expired?" / "Expiry kab hai?" / key **E** | Finds the expiry date on a medicine strip or box: "It expires in March 2027, in about 3 months." Says "please check" when unsure, and asks you to turn it over when no date is on that side. See `docs/MONEY_AND_MEDICINE.md` |
+| "How much is this note?" / "Which note is this?" / "Yeh kitne ka note hai?" / key **M** | Names an Indian rupee note from its printed value, checked against its colour: "This is a 500 rupee note." Never guesses: "please check" or "I can't read the amount" when unsure. See `docs/MONEY_AND_MEDICINE.md` |
 | "Forget my bottle" / "Forget Sneha" | Deletes the profile, memory and history (privacy) |
 | "Be quiet" / "Normal mode" / "Talk more" | Changes the alert level (saved between runs) |
 | "Speak slower" / "Speak faster" | Changes the speech rate (saved between runs) |
