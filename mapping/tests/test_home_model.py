@@ -225,6 +225,55 @@ class MovedThingsTests(unittest.TestCase):
         self.assertEqual(m.spot_words("kitchen_door"), "the kitchen door")
 
 
+class AddedThingsAndWallsTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "home_layout.json")
+        self.env = mock.patch.dict(os.environ, {"SENSE_HOME_LAYOUT": self.path})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+
+    def test_a_copy_of_the_sofa_can_be_found_and_reached(self):
+        model = HomeModel.load()
+        lay = json.loads(json.dumps(model.layout))
+        lay["added"] = {"guest sofa": {"from": "hall_c8", "dir": "left", "steps": 1, "like": "hall sofa"}}
+        lay["items"]["guest sofa"] = dict(lay["items"]["hall sofa"], x=0.5, y=7)
+        saved = model.save(lay)
+        self.assertEqual(saved.layout["items"]["guest sofa"]["x"], 0.5)
+        plan = FloorPlan.load()
+        m = plan.find("guest sofa")
+        self.assertEqual((m.kind, m.stand, m.room), ("place", "at_guest_sofa", "hall"))
+        self.assertGreater(plan.route("gate", m.stand).total_steps, 0)
+        self.assertIn("the guest sofa", HomeModel.load().describe_room("hall"))
+        # and it can be removed again
+        lay["added"] = {}
+        del lay["items"]["guest sofa"]
+        model.save(lay)
+        self.assertIsNone(FloorPlan.load().find("guest sofa"))
+
+    def test_bad_added_things_are_refused(self):
+        model = HomeModel.load()
+        for bad in ({"hall sofa": {"from": "hall_c8", "dir": "left", "steps": 1}},       # name taken
+                    {"kitchen": {"from": "hall_c8", "dir": "left", "steps": 1}},         # a room's name
+                    {"x": {"from": "hall_c8", "dir": "left", "steps": 1}},               # too short
+                    {"guest sofa": {"from": "kitchen_door", "dir": "left", "steps": 1}},
+                    {"guest sofa": {"from": "hall_c8", "dir": "sideways", "steps": 1}},
+                    {"guest sofa": "hall"}):
+            with self.assertRaises(PlanError, msg=str(bad)):
+                model.save({"added": bad})
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_joins_are_kept(self):
+        model = HomeModel.load()
+        saved = model.save({"joins": {"kitchen|hall": "side"}})
+        self.assertEqual(saved.layout["joins"], {"hall|kitchen": "side"})
+        self.assertEqual(HomeModel.load().layout["joins"], {"hall|kitchen": "side"})
+        with self.assertRaises(PlanError):
+            model.save({"joins": {"hall|kitchen": "thick"}})
+
+
 class VoiceTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()

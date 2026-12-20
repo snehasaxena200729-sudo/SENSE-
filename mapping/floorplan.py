@@ -53,7 +53,39 @@ def moved_spot(name):
     return MOVED_PREFIX + re.sub(r"[^a-z0-9]+", "_", norm(name)).strip("_")
 
 
-def apply_moves(data, moved):
+_NEW_NAME = re.compile(r"^[a-z0-9][a-z0-9' ]{1,38}[a-z0-9']$")
+
+
+def apply_added(data, added):
+    """The plan with things ADDED on the dashboard (a second sofa, a new chair).
+
+    added = {"guest sofa": {"from": "hall_c8", "dir": "left", "steps": 1, "like": "hall sofa"}}
+    Each becomes a place SENSE can find by name, reached like a moved thing (apply_moves)."""
+    if not added:
+        return data
+    if not isinstance(added, dict):
+        raise PlanError("added things must be an object")
+    out = json.loads(json.dumps(data))
+    taken = {norm(k) for k in out.get("places", {})} | {norm(k) for k in out.get("rooms", {})}
+    for name in list(out.get("places", {}).values()) + list(out.get("rooms", {}).values()):
+        taken.update(norm(a) for a in name.get("aliases", []))
+    places = out.setdefault("places", {})
+    moved = {}
+    for name, a in added.items():
+        n = norm(name)
+        if not _NEW_NAME.match(n):
+            raise PlanError(f"added '{name}': use a name of 3 to 40 letters, like 'guest sofa'")
+        if n in taken:
+            raise PlanError(f"added '{name}': there is already a place or room called that")
+        if not isinstance(a, dict):
+            raise PlanError(f"added '{name}' must be an object")
+        taken.add(n)
+        places[n] = {"stand": "", "side": "up", "aliases": [], "added": True}
+        moved[n] = {k: a.get(k) for k in ("from", "dir", "steps")}
+    return apply_moves(out, moved, _new=True)
+
+
+def apply_moves(data, moved, _new=False):
     """The plan with things moved on the dashboard: a copy of `data`, never changed in place.
 
     moved = {"stove": {"from": "kitchen_5", "dir": "right", "steps": 2}}
@@ -64,7 +96,7 @@ def apply_moves(data, moved):
         return data
     if not isinstance(moved, dict):
         raise PlanError("moved things must be an object")
-    out = json.loads(json.dumps(data))
+    out = data if _new else json.loads(json.dumps(data))
     spots = set()
     for w in data.get("walks", []):
         if len(w) == 4:
@@ -95,15 +127,21 @@ def apply_moves(data, moved):
     return out
 
 
-def read_moves(path=None):
+def read_changes(path=None):
+    """(moved, added) from the saved map, or ({}, {})."""
     path = path or layout_path()
     if not os.path.isfile(path):
-        return {}
+        return {}, {}
     try:
         with open(path, encoding="utf-8") as f:
-            return json.load(f).get("moved") or {}
+            d = json.load(f)
+        return d.get("moved") or {}, d.get("added") or {}
     except (OSError, ValueError, AttributeError):
-        return {}
+        return {}, {}
+
+
+def read_moves(path=None):
+    return read_changes(path)[0]
 
 
 def wrap(deg):
@@ -205,11 +243,12 @@ class Match:
 
 
 class FloorPlan:
-    def __init__(self, data, moved=None):
-        """data: home_plan.json. moved: things moved on the dashboard (apply_moves)."""
+    def __init__(self, data, moved=None, added=None):
+        """data: home_plan.json. moved / added: things moved or added on the dashboard."""
         self.base_data = data
         self.moved = dict(moved or {})
-        data = apply_moves(data, self.moved)
+        self.added = dict(added or {})
+        data = apply_moves(apply_added(data, self.added), self.moved)
         self.data = data
         self.adj = {}                    # spot -> [(other spot, dir, steps)]
         for w in data.get("walks", []):
@@ -253,17 +292,18 @@ class FloorPlan:
 
     # ------------------------------------------------------------ loading
     @classmethod
-    def load(cls, path=None, moved=None):
+    def load(cls, path=None, moved=None, added=None):
         """The plan, with the things the guardian moved on the dashboard (home_layout.json)."""
         path = path or os.environ.get("SENSE_HOME_PLAN") or DEFAULT_PATH
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-        if moved is None:
-            moved = read_moves()
+        saved_moved, saved_added = read_changes()
+        moved = saved_moved if moved is None else moved
+        added = saved_added if added is None else added
         try:
-            return cls(data, moved)
+            return cls(data, moved, added)
         except PlanError as e:
-            print(f"🏠 Moved things in the home map ignored ({e})")
+            print(f"🏠 Moved or added things in the home map ignored ({e})")
             return cls(data)
 
     def _check_spot(self, spot, what):

@@ -53,7 +53,7 @@ function label(text, { size = 64, colour = '#e6e8ec', bg = 'rgba(11,17,32,0.78)'
   return sp;
 }
 
-export function createViewer(container, { onPick, onMove } = {}) {
+export function createViewer(container, { onPick, onDrag } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -83,7 +83,8 @@ export function createViewer(container, { onPick, onMove } = {}) {
   let framed = false;
   let showLabels = true;
   let labels = [];
-  let editable = false;
+  let editMode = '';            // '' | 'items' | 'walls' | 'rooms'
+  let wallPicks = [];
   let step = 0.7;
 
   function render() { renderer.render(scene, camera); }
@@ -113,12 +114,13 @@ export function createViewer(container, { onPick, onMove } = {}) {
   }
 
   // ---------------------------------------------------------------- build
-  function update(data, layout, doors, currentKey) {
+  function update(data, layout, doors, currentKey, shared = []) {
     disposeGroup(home);
     scene.remove(home);
     home = new THREE.Group();
     scene.add(home);
     pickables = [];
+    wallPicks = [];
     labels = [];
     const s = layout.step_m;
     step = s;
@@ -149,10 +151,10 @@ export function createViewer(container, { onPick, onMove } = {}) {
 
       // four walls, set just inside the room so two rooms side by side make one thick wall
       const edges = [
-        { axis: 'x', fixed: r.y, from: r.x, to: r.x + r.w, inward: 1 },          // bottom wall, along x
-        { axis: 'x', fixed: r.y + r.h, from: r.x, to: r.x + r.w, inward: -1 },   // top wall
-        { axis: 'y', fixed: r.x, from: r.y, to: r.y + r.h, inward: 1 },          // left wall, along y
-        { axis: 'y', fixed: r.x + r.w, from: r.y, to: r.y + r.h, inward: -1 },   // right wall
+        { edge: 's', axis: 'x', fixed: r.y, from: r.x, to: r.x + r.w, inward: 1 },          // bottom wall, along x
+        { edge: 'n', axis: 'x', fixed: r.y + r.h, from: r.x, to: r.x + r.w, inward: -1 },   // top wall
+        { edge: 'w', axis: 'y', fixed: r.x, from: r.y, to: r.y + r.h, inward: 1 },          // left wall, along y
+        { edge: 'e', axis: 'y', fixed: r.x + r.w, from: r.y, to: r.y + r.h, inward: -1 },   // right wall
       ];
       for (const e of edges) {
         const gaps = doors.filter((d) => d.wall === e.axis && Math.abs((e.axis === 'x' ? d.y : d.x) - e.fixed) < 0.3)
@@ -167,17 +169,37 @@ export function createViewer(container, { onPick, onMove } = {}) {
           at = Math.max(at, b);
         }
         if (at < e.to) pieces.push([at, e.to, 0, H]);
-        for (const [a, b, z0, z1] of pieces) {
+        // a wall shared with the next room is drawn once, on the line between them
+        const spans = shared.filter((j) => j.axis === e.axis && Math.abs(j.fixed - e.fixed) < 0.05
+          && (j.a === meta.key || j.b === meta.key)).map((j) => ({ from: j.from, to: j.to, primary: j.a === meta.key }));
+        const parts = [];
+        for (const pc of pieces) {
+          let rest = [[pc[0], pc[1]]];
+          for (const sp of spans) {
+            const next = [];
+            for (const [a, b] of rest) {
+              const lo = Math.max(a, sp.from), hi = Math.min(b, sp.to);
+              if (hi - lo <= 1e-6) { next.push([a, b]); continue; }
+              if (a < lo) next.push([a, lo]);
+              if (sp.primary) parts.push([lo, hi, pc[2], pc[3], 0]);
+              if (hi < b) next.push([hi, b]);
+            }
+            rest = next;
+          }
+          for (const [a, b] of rest) parts.push([a, b, pc[2], pc[3], (WALL_T / 2) * e.inward]);
+        }
+        for (const [a, b, z0, z1, off] of parts) {
           const len = (b - a) * s;
           if (len < 0.01) continue;
-          const off = (WALL_T / 2) * e.inward;
           const geo = e.axis === 'x' ? new THREE.BoxGeometry(len, z1 - z0, WALL_T) : new THREE.BoxGeometry(WALL_T, z1 - z0, len);
           const m = new THREE.Mesh(geo, wallMat);
           if (e.axis === 'x') m.position.set(X((a + b) / 2), (z0 + z1) / 2, Z(e.fixed) - off);
           else m.position.set(X(e.fixed) + off, (z0 + z1) / 2, Z((a + b) / 2));
           m.castShadow = true;
           m.receiveShadow = true;
+          m.userData = { kind: 'wall', key: meta.key, edge: e.edge, name: meta.name };
           home.add(m);
+          wallPicks.push(m);
         }
       }
       const rl = label(meta.name.replace(/^\w/, (c) => c.toUpperCase()), { size: 80, colour: ROOM_COLOURS[i % ROOM_COLOURS.length] });
@@ -296,36 +318,39 @@ export function createViewer(container, { onPick, onMove } = {}) {
     const p = new THREE.Vector3();
     return ray.ray.intersectPlane(floorPlane, p) ? p : null;
   }
+  const WANT = { items: 'item', rooms: 'room', walls: 'wall' };
+  function hitFor(mode) {
+    const want = WANT[mode];
+    const list = mode === 'walls' ? wallPicks : pickables;
+    return ray.intersectObjects(list, false).find((h) => h.object.userData.kind === want) || null;
+  }
   el.addEventListener('pointerdown', (e) => {
     down = [e.clientX, e.clientY];
-    if (!editable || e.button !== 0) return;
+    if (!editMode || e.button !== 0) return;
     pointer(e);
-    const hit = ray.intersectObjects(pickables, false)[0];
-    if (!hit || hit.object.userData.kind !== 'item') return;
+    const hit = hitFor(editMode);
+    if (!hit) return;
     const start = floorPoint();
     if (!start) return;
-    const g = hit.object.userData.group;
-    drag = { data: hit.object.userData, g, start, from: g.position.clone(), moved: false };
+    drag = { data: hit.object.userData, start, moved: false, last: [0, 0] };
     controls.enabled = false;
     el.setPointerCapture(e.pointerId);
     el.style.cursor = 'grabbing';
+    if (onDrag) onDrag({ ...drag.data, dx: 0, dy: 0, phase: 'start' });
   });
   el.addEventListener('pointermove', (e) => {
     pointer(e);
     if (!drag) {
-      if (editable) {
-        const hit = ray.intersectObjects(pickables, false)[0];
-        el.style.cursor = hit && hit.object.userData.kind === 'item' ? 'move' : '';
-      }
+      if (editMode) el.style.cursor = hitFor(editMode) ? (editMode === 'walls' ? 'col-resize' : 'move') : '';
       return;
     }
     const p = floorPoint();
     if (!p) return;
-    const q = 0.25 * step;                                   // quarter steps
-    drag.g.position.x = Math.round((drag.from.x + p.x - drag.start.x) / q) * q;
-    drag.g.position.z = Math.round((drag.from.z + p.z - drag.start.z) / q) * q;
-    drag.moved = drag.moved || drag.g.position.distanceTo(drag.from) > 1e-6;
-    render();
+    const dx = (p.x - drag.start.x) / step, dy = -(p.z - drag.start.z) / step;   // in steps, sketch axes
+    if (Math.abs(dx - drag.last[0]) < 0.1 && Math.abs(dy - drag.last[1]) < 0.1) return;
+    drag.last = [dx, dy];
+    drag.moved = true;
+    if (onDrag) onDrag({ ...drag.data, dx, dy, phase: 'move' });
   });
   el.addEventListener('pointerup', (e) => {
     if (drag) {
@@ -333,11 +358,8 @@ export function createViewer(container, { onPick, onMove } = {}) {
       drag = null;
       controls.enabled = true;
       el.style.cursor = '';
-      if (d.moved && onMove) {
-        onMove(d.data.key, d.g.position.x / step, -d.g.position.z / step,
-          d.from.x / step, -d.from.z / step);
-        return;
-      }
+      if (onDrag) onDrag({ ...d.data, dx: d.last[0], dy: d.last[1], phase: d.moved ? 'end' : 'cancel' });
+      if (d.moved) return;
     }
     if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
     pointer(e);
@@ -345,7 +367,7 @@ export function createViewer(container, { onPick, onMove } = {}) {
     if (hit && onPick) onPick(hit.object.userData);
   });
 
-  function setEditable(on) { editable = on; el.style.cursor = ''; }
+  function setEditMode(m) { editMode = m || ''; el.style.cursor = ''; }
 
   function dispose() {
     ro.disconnect();
@@ -356,5 +378,5 @@ export function createViewer(container, { onPick, onMove } = {}) {
   }
 
   resize();
-  return { update, setLabels, setEditable, resetView, render, dispose, canvas: renderer.domElement };
+  return { update, setLabels, setEditMode, resetView, render, dispose, canvas: renderer.domElement };
 }
