@@ -207,7 +207,48 @@ export default function homemap(el) {
   async function load() {
     try { data = await api.get('/api/homemap'); } catch (e) { mount(el, errorState(e.message, load)); return; }
     draft = clone(data.layout);
+    const back = restoreDraft();
     render();
+    if (back) toast('Your unsaved map changes are back. Press Save map to keep them.', '');
+  }
+
+  // Changes not saved yet are kept in this browser, so leaving the page (or a reload,
+  // or the dashboard restarting) doesn't lose them. They come back only on top of the
+  // same saved map they were made on.
+  const DRAFT_KEY = 'sense.homemap.unsaved';
+  function keepDraft() {
+    if (!data || !draft) return;
+    try {
+      if (dirty()) localStorage.setItem(DRAFT_KEY, JSON.stringify({ base: JSON.stringify(data.layout), draft }));
+      else localStorage.removeItem(DRAFT_KEY);
+    } catch (e) { /* storage full or off: the leave warning still guards */ }
+  }
+  function restoreDraft() {
+    let kept;
+    try { kept = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); } catch (e) { kept = null; }
+    if (!kept || !kept.draft || !kept.draft.rooms || !kept.draft.items) return false;
+    if (kept.base !== JSON.stringify(data.layout)) { localStorage.removeItem(DRAFT_KEY); return false; }
+    draft = kept.draft;
+    // things added before leaving need their names back for the drawing
+    for (const [key, a] of Object.entries(draft.added || {})) {
+      const it = draft.items[key];
+      if (!it || data.items.some((i) => i.key === key)) continue;
+      const rk = roomAt(draft, it.x, it.y) || (data.spots.find((sp) => sp.id === a.from) || {}).room_key;
+      const room = data.rooms.find((r) => r.key === rk);
+      if (room) data.items.push({ key, name: key, added: true, room: room.name, room_key: rk, stand: [it.x, it.y] });
+    }
+    return dirty();
+  }
+
+  async function saveMap(btn) {
+    if (btn) btn.disabled = true;
+    try {
+      data = await api.post('/api/homemap/save', { layout: draft });
+      draft = clone(data.layout);
+      try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
+      toast('Home map saved. SENSE uses it from now on.', 'ok');
+      changed(true);
+    } catch (ex) { toast(`Not saved: ${ex.message}`, 'error'); if (btn) btn.disabled = false; }
   }
 
   const dirty = () => data && JSON.stringify(draft) !== JSON.stringify(data.layout);
@@ -287,9 +328,12 @@ export default function homemap(el) {
 
   function renderStatus() {
     const cur = roomKeyOf(data.current_room);
+    const save = dirty() ? h('button', { class: 'btn primary sm', type: 'button', id: 'hm-save-top' }, icon('check', 'sm'), 'Save map') : null;
+    if (save) save.addEventListener('click', () => saveMap(save));
     status.replaceChildren(
       cur ? badge(`SENSE: in ${data.rooms.find((r) => r.key === cur).name}`, 'ok', true) : badge('Room not known right now', ''),
-      dirty() ? badge('Unsaved changes', 'amber') : badge(data.saved ? 'Saved' : 'Worked out from the floor plan', ''));
+      dirty() ? badge('Unsaved changes', 'amber') : badge(data.saved ? 'Saved' : 'Worked out from the floor plan', ''),
+      save || '');
   }
 
   // ---------------------------------------------------------------- 3D
@@ -711,6 +755,8 @@ export default function homemap(el) {
     }
     drawEditor();
     renderSide();
+    renderStatus();
+    keepDraft();
     svgEl.focus({ preventScroll: true });
   }
 
@@ -1250,6 +1296,7 @@ export default function homemap(el) {
 
   function changed(refit = false) {
     if (refit) vbFixed = null;
+    keepDraft();
     if (mode === 'edit') drawEditor(); else draw3d();
     renderSide();
     renderStatus();
@@ -1298,15 +1345,7 @@ export default function homemap(el) {
     if (!side) return;
     const warns = warningsFor(data, draft);
     const saveBtn = h('button', { class: 'btn primary', type: 'button', disabled: !dirty() }, icon('check', 'sm'), 'Save map');
-    saveBtn.addEventListener('click', async () => {
-      saveBtn.disabled = true;
-      try {
-        data = await api.post('/api/homemap/save', { layout: draft });
-        draft = clone(data.layout);
-        toast('Home map saved. SENSE uses it from now on.', 'ok');
-        changed(true);
-      } catch (ex) { toast(ex.message, 'error'); saveBtn.disabled = false; }
-    });
+    saveBtn.addEventListener('click', () => saveMap(saveBtn));
     const undo = h('button', { class: 'btn', type: 'button', disabled: !dirty(), onclick: () => {
       draft = clone(data.layout); changed(true);
     } }, 'Undo changes');
@@ -1342,14 +1381,15 @@ export default function homemap(el) {
             numberField('hm-wall', 'Wall height (metres)', draft.wall_height_m, (v) => { draft.wall_height_m = Math.min(5, Math.max(2, v)); changed(); renderStatus(); }, 0.1, 2)),
           h('div', { class: 'row' }, saveBtn, undo),
           rebuild,
-          h('p', { class: 'muted small' }, 'Saving changes only the map. The walking directions SENSE speaks stay the same. ',
+          h('p', { class: 'muted small' }, 'Moved things, new objects, walking paths, steps and doors change SENSE’s directions once saved. ',
             'Ask SENSE “what is in the kitchen?” or “how big is this room?” to hear it use the map.'))));
   }
 
   load();
-  const onLeave = (e) => { if (dirty()) { e.preventDefault(); e.returnValue = ''; } };
+  const onLeave = (e) => { keepDraft(); if (dirty()) { e.preventDefault(); e.returnValue = ''; } };
   window.addEventListener('beforeunload', onLeave);
   return () => {
+    keepDraft();
     dead = true;
     window.removeEventListener('beforeunload', onLeave);
     if (viewer) viewer.dispose();
