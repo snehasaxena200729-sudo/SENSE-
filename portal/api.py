@@ -566,6 +566,42 @@ def reminders_cancel(ctx, rid):
     return reminders_list(ctx)
 
 
+# ------------------------------------------------------------------ home map (2D editor + 3D view)
+def _home_model():
+    from mapping.floorplan import PlanError
+    from mapping.home_model import HomeModel
+    try:
+        return HomeModel.load()
+    except (OSError, ValueError, PlanError) as e:
+        raise ApiError(f"The floor plan could not be read: {e}", 500)
+
+
+def _home_payload(ctx, model):
+    status = _status(ctx.conn, ctx.now)
+    _, declared = _room_rows(ctx.conn)
+    out = model.to_json()
+    out["current_room"] = (status.get("room") if status.get("running") else None) or declared
+    out["server_time"] = ctx.now
+    return out
+
+
+def homemap(ctx):
+    return _home_payload(ctx, _home_model())
+
+
+def homemap_save(ctx):
+    """Save the guardian's room and furniture shapes. The walks (and every spoken route) never change."""
+    from mapping.floorplan import PlanError
+    layout = ctx.body.get("layout")
+    if not isinstance(layout, dict):
+        raise ApiError("Send the layout to save.")
+    try:
+        model = _home_model().save(layout)
+    except PlanError as e:
+        raise ApiError(str(e))
+    return _home_payload(ctx, model)
+
+
 def legacy_snapshot_path(name):
     """A file in portal/snapshots (older review photos), traversal-safe."""
     if not paths.safe_file(name):

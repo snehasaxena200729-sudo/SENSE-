@@ -15,6 +15,7 @@ returns None, so a bug here can never stop SENSE or swallow a command.
 """
 
 import functools
+import os
 import re
 import time
 
@@ -22,7 +23,8 @@ from . import phrases as P
 from . import replies as R
 from .config import MappingConfig
 from .doors import DoorLinks
-from .floorplan import FloorPlan
+from .floorplan import FloorPlan, layout_path
+from .home_model import HomeModel
 from .navigate import Navigator
 from .fingerprint import Embedder, orb_features, pack, sharpness, unpack
 from .objects import ObjectRooms
@@ -49,6 +51,15 @@ TOUR_STOP_WORDS = {"stop", "cancel", "stop learning", "stop learning rooms", "th
 # with one learned room every room looks most like that one.
 DIRECTIONS_DECLARED_S = 3 * 60
 DIRECTIONS_MIN_TAUGHT = 2
+
+# "What is in the kitchen?" / "How big is this room?": answered from the home's shapes
+# (home_model.py, the 3D map on the dashboard). Only for floor-plan rooms or "this room":
+# "what is in front of me" and "describe the scene" stay with SENSE's other answers.
+_ROOM_INFO = re.compile(
+    r"^(?:what(?:'s| is| all is| do i have| have i got| things are)(?: there)? in(?:side)?|whats in|what's inside|"
+    r"describe|how big is|what size is|how large is|tell me about)\s+(?P<n>.+?)(?:\s+like)?$")
+THIS_ROOM = {"this room", "the room", "here", "this place", "my current room", "the room i am in",
+             "the room i'm in", "this"}
 
 CANCEL_WORDS = {"cancel", "cancel that", "never mind", "nevermind", "forget it", "cancel learning"}
 
@@ -91,6 +102,8 @@ class HomeMap:
         self.last_landmarks = set()
         self.reload_rooms()
         self.plan, self.nav = None, None
+        self._plan_from_file = plan is None
+        self._plan_mtime = self._layout_mtime()
         try:                            # the floor plan (home_plan.json) is optional
             if plan is not False:       # plan=False: no floor plan (tests of the Phase 0 replies)
                 self.plan = plan if plan is not None else FloorPlan.load()
@@ -241,11 +254,15 @@ class HomeMap:
         reply = self._tour_control(t, now, heading)
         if reply:
             return reply
+        self.refresh_plan()
         if self.nav is not None and self.teach is None:
             reply = self.nav.control(text, heading, now)
             if reply:
                 return reply
             reply = self._navigate(t, now, known_names, heading)
+            if reply:
+                return reply
+            reply = self._room_info(t, now)
             if reply:
                 return reply
         cmd = P.parse(text, self.rooms.names(), known_names, self.cfg)
@@ -393,6 +410,64 @@ class HomeMap:
         print(f"🏠 Directions: to {goal.name}" + (f" from {start.name}" if start else
                                                  f" (current room: {cur})"))
         return self.nav.go(goal, start, heading, now, current_room=cur)
+
+    @staticmethod
+    def _layout_mtime():
+        path = layout_path()
+        return os.path.getmtime(path) if os.path.isfile(path) else None
+
+    def refresh_plan(self):
+        """A map saved on the dashboard can MOVE things (a new walking spot for the stove):
+        reload the plan between directions, never in the middle of them."""
+        mtime = self._layout_mtime()
+        if mtime == self._plan_mtime or not self._plan_from_file or self.plan is None:
+            return
+        if self.nav is not None and self.nav.busy:
+            return
+        try:
+            plan = FloorPlan.load()
+        except Exception as e:         # noqa: BLE001  keep the plan we have
+            print(f"🏠 New home map not loaded ({e})")
+            self._plan_mtime = mtime
+            return
+        self.plan, self.nav = plan, Navigator(plan)
+        self._home = None
+        self._plan_mtime = mtime
+        print("🏠 Home map updated from the dashboard")
+
+    def home_model(self):
+        """The home's shapes (home_model.py), reloaded when the dashboard saves a new layout."""
+        self.refresh_plan()
+        if self.plan is None:
+            return None
+        path = HomeModel.layout_path()
+        mtime = self._layout_mtime()
+        if getattr(self, "_home", None) is None or self._home_mtime != mtime:
+            self._home = HomeModel.load(self.plan, path)
+            self._home_mtime = mtime
+        return self._home
+
+    def _room_info(self, t, now):
+        m = _ROOM_INFO.match(t)
+        if not m:
+            return None
+        heard = re.sub(r"^(?:the|a|an)\s+", "", m.group("n")).strip()
+        if heard in THIS_ROOM or m.group("n") in THIS_ROOM:
+            room = self.current_room(now)
+            if room is None:
+                return ("I'm not sure which room this is. Ask me about a room by name, "
+                        "like: what is in the kitchen?")
+            name = room["name"]
+        else:
+            match = self.plan.find(heard)
+            if match is None or match.kind != "room":
+                return None
+            name = match.name
+        model = self.home_model()
+        reply = model.describe_room(name) if model else None
+        if reply:
+            print(f"🏠 Room info: {name}")
+        return reply
 
     def _where_am_i(self, now):
         declared = self.declared_room(now)
