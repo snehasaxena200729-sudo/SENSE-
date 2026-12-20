@@ -308,6 +308,11 @@ a.btn { text-decoration: none; }
 .hm-room-size { font-size: 0.5px; fill: var(--muted); text-anchor: middle; pointer-events: none; }
 .hm-door { stroke: #e6e8ec; stroke-width: 0.28; stroke-linecap: round; pointer-events: none; }
 .hm-door.outside { stroke: var(--cyan); }
+.hm-door.moved { stroke: var(--amber, #f5b942); }
+.hm-door-hit { stroke: transparent; stroke-width: 0.8; stroke-linecap: round; cursor: grab; pointer-events: stroke; }
+.hm-door-hit:hover { stroke: rgba(245, 185, 66, 0.35); }
+.homemap-leg { border: 1px solid var(--line, rgba(255,255,255,0.12)); border-radius: 10px; margin: 0; padding: 10px 12px; }
+.homemap-leg legend { font-weight: 600; padding: 0 4px; }
 .hm-door-name { font-size: 0.5px; fill: var(--cyan); pointer-events: none; }
 .hm-walks line { stroke: rgba(230, 232, 236, 0.22); stroke-width: 0.06; stroke-dasharray: 0.2 0.2; pointer-events: none; }
 .hm-walks circle { fill: rgba(230, 232, 236, 0.55); }
@@ -339,3 +344,15 @@ a.btn { text-decoration: none; }
 .hm-edge.h { cursor: ns-resize; }
 .hm-edge:hover { stroke: rgba(34, 211, 238, 0.45); }
 .hm-double { stroke: #e6e8ec; stroke-width: 0.06; pointer-events: none; }
+.hm-walks line.drawn { stroke: var(--amber); stroke-dasharray: none; stroke-width: 0.1; }
+.hm-walks line.changed { stroke: var(--violet); stroke-dasharray: none; stroke-width: 0.1; }
+.hm-walks line.sel { stroke: var(--cyan); stroke-dasharray: none; stroke-width: 0.16; }
+.hm-walks .hm-walk-hit { stroke: transparent; stroke-width: 0.7; pointer-events: stroke; cursor: pointer; stroke-dasharray: none; }
+.hm-walks circle.start { fill: var(--cyan); stroke: #04121a; stroke-width: 0.08; }
+.hm-walks circle.fresh { fill: var(--amber); }
+.hm-steps { font-size: 0.5px; font-weight: 700; fill: var(--text); text-anchor: middle; paint-order: stroke; stroke: var(--bg); stroke-width: 0.18px; pointer-events: none; }
+.hm-steps.sel { fill: var(--cyan); }
+.paths-mode .hm-walks { pointer-events: auto; }
+.paths-mode .hm-walks circle { cursor: pointer; pointer-events: all; }
+.paths-mode .hm-room rect, .paths-mode .hm-edge, .paths-mode .hm-handle, .paths-mode .hm-item rect { pointer-events: none; }
+.paths-mode .hm-walks line:not(.hm-walk-hit) { pointer-events: none; }
