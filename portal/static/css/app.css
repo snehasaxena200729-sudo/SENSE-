@@ -329,3 +329,8 @@ a.btn { text-decoration: none; }
 .homemap-swatch[data-c="7"] { background: #fb923c; }
 .homemap-warn { margin: 0; padding-left: 18px; color: var(--amber); }
 .homemap-warn li + li { margin-top: 4px; }
+.homemap-radios { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.homemap-radios legend { font-weight: 600; margin-bottom: 6px; }
+.homemap-radios label { display: flex; gap: 10px; align-items: center; cursor: pointer; }
+.homemap-preview { margin: 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--cyan-soft); color: var(--text); }
+.homemap-note { margin: 0; color: var(--amber); }
