@@ -35,6 +35,8 @@ STEP_M = 0.7
 WALL_H_M = 2.8
 PAD = 1.5                    # steps between a room's outermost spot and its wall
 DOOR_W = 1.4                 # door width in steps
+# Where two rooms meet: one wall between them ("shared", the default) or a wall each, side by side.
+JOINS = ("shared", "side")
 
 # Furniture sizes in metres: (long side, short side, height). The long side runs along the wall.
 SIZES = [
@@ -274,7 +276,7 @@ class HomeModel:
         if os.path.isfile(path):
             with open(path, encoding="utf-8") as f:
                 layout = json.load(f)
-        plan = plan or FloorPlan.load(moved=layout.get("moved") or {})
+        plan = plan or FloorPlan.load(moved=layout.get("moved") or {}, added=layout.get("added") or {})
         return cls(plan, layout)
 
     def merge(self, layout):
@@ -284,7 +286,8 @@ class HomeModel:
         out = {"step_m": _num(layout.get("step_m", self.auto["step_m"]), 0.3, 1.2, "step_m"),
                "wall_height_m": _num(layout.get("wall_height_m", self.auto["wall_height_m"]), 2.0, 5.0,
                                      "wall_height_m"),
-               "rooms": {}, "items": {}, "moved": json.loads(json.dumps(self.plan.moved))}
+               "rooms": {}, "items": {}, "moved": json.loads(json.dumps(self.plan.moved)),
+               "added": json.loads(json.dumps(self.plan.added)), "joins": {}}
         rooms = layout.get("rooms", {}) if layout.get("rooms") is not None else {}
         items = layout.get("items", {}) if layout.get("items") is not None else {}
         if not isinstance(rooms, dict) or not isinstance(items, dict):
@@ -306,6 +309,16 @@ class HomeModel:
                                  "y": _num(r.get("y"), -200, 200, f"{name} y"),
                                  "w": _num(r.get("w"), 1, 80, f"{name} width"),
                                  "h": _num(r.get("h"), 1, 80, f"{name} depth")}
+        joins = layout.get("joins") if layout.get("joins") is not None else {}
+        if not isinstance(joins, dict):
+            raise PlanError("joins must be an object")
+        for pair, how in joins.items():
+            parts = str(pair).split("|")
+            if len(parts) != 2 or any(norm(p) not in self.plan.rooms for p in parts) or norm(parts[0]) == norm(parts[1]):
+                raise PlanError(f"join '{pair}' must name two rooms, like 'hall|kitchen'")
+            if how not in JOINS:
+                raise PlanError(f"join '{pair}' must be one of: {', '.join(JOINS)}")
+            out["joins"]["|".join(sorted(norm(p) for p in parts))] = how
         for key, auto in self.auto["items"].items():
             it = items.get(key) or auto
             name = self.plan.places[key]["name"]
@@ -370,7 +383,8 @@ class HomeModel:
         if not isinstance(layout, dict):
             raise PlanError("the layout must be an object")
         moved = layout.get("moved", self.plan.moved)
-        plan = FloorPlan(self.plan.base_data, moved or {})
+        added = layout.get("added", self.plan.added)
+        plan = FloorPlan(self.plan.base_data, moved or {}, added or {})
         model = HomeModel(plan, layout)
         path = path or self.layout_path()
         data = {"_about": ["The home's shapes for the 3D map (mapping/home_model.py), in steps:",
@@ -523,7 +537,7 @@ class HomeModel:
             "warnings": self.warnings,
             "rooms": [{"key": k, "name": r["name"], "door": bool(r.get("door")), "stand": list(self.pos[r["stand"]])}
                       for k, r in plan.rooms.items()],
-            "items": [{"key": k, "name": plan.places[k]["name"],
+            "items": [{"key": k, "name": plan.places[k]["name"], "added": bool(plan.places[k].get("added")),
                        "room": plan.room_of(plan.places[k]["stand"]),
                        "room_key": self.plan._room_of.get(plan.places[k]["stand"]),
                        "stand": list(self.pos[plan.places[k]["stand"]])} for k in self.layout["items"]],

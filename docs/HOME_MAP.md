@@ -237,7 +237,22 @@ to that thing use the new spot at once, without a restart (not in the middle of 
 The moves are kept in `home_layout.json` under `"moved"`; `home_plan.json` itself is never
 rewritten, and "Undo" on the Moved things card puts a thing's directions back.
 
-Apart from moved things, saving changes only the shapes. The walks, and so every spoken
+**Moving rooms and walls.** In the 3D view pick **Move rooms** and drag a room's floor (its
+furniture comes along), or **Move walls** and drag a wall to make a room bigger or smaller.
+In Edit in 2D, drag a room, a wall or a corner. A wall that comes within about half a step
+of another room's wall snaps onto it, and SENSE asks: *one wall shared by both rooms, or two
+walls side by side?* The **Walls between rooms** card lists every pair of rooms that meet
+and lets you change this at any time (saved under `"joins"`). Moving a room does not move
+SENSE's walking spots (they come from your steps); the Check card says when one ends up
+outside its room.
+
+**Adding objects.** **Add object** (or **Duplicate** on a selected thing, for a second sofa)
+asks for a name, the kind of thing (for its size) and the room, then the same walking
+questions as a move. After **Save map** SENSE knows it by name: "take me to the guest sofa",
+"what is in the hall?". Added objects are kept under `"added"` and can be removed from the
+**Added objects** card.
+
+Apart from moved and added things, saving changes only the shapes. The walks, and so every spoken
 direction, stay exactly as they are in `home_plan.json`.
 
 **SENSE uses the same model.** Ask:
