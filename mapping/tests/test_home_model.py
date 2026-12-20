@@ -402,6 +402,75 @@ class MovedDoorsTests(unittest.TestCase):
         self.assertFalse(os.path.exists(self.path))
 
 
+class HazardsVersionsAndSizesTests(unittest.TestCase):
+    """Hazards SENSE warns about, earlier maps, and real sizes from a sensor."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "home_layout.json")
+        self.env = mock.patch.dict(os.environ, {"SENSE_HOME_LAYOUT": self.path})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+
+    def _directions(self, model):
+        from mapping.navigate import Navigator
+        plan = model.plan
+        nav = Navigator(plan, model.hazard_walks())
+        nav.go(plan.find("stove"), start=plan.find("main gate"))
+        return [s.text for s in nav.steps]
+
+    def test_a_hazard_near_a_walk_is_spoken_on_it(self):
+        model = HomeModel.load().save({"hazards": [{"kind": "stairs", "x": 0.3, "y": 2.0, "note": "two steps down"},
+                                                    {"kind": "wet", "x": 30, "y": 30}]})
+        self.assertEqual(model.hazard_walks(), {"gate|hall_pillar": ["stairs (two steps down)"]})
+        lines = self._directions(model)
+        self.assertIn("Careful: stairs (two steps down) on the way.", lines[1])
+        self.assertFalse(any("Careful" in l for l in lines[2:]))
+        self.assertFalse(any("Careful" in l for l in self._directions(HomeModel.load().save({"hazards": []}))))
+
+    def test_bad_hazards_are_refused(self):
+        model = HomeModel.load()
+        for bad in ([{"kind": "lava", "x": 0, "y": 0}], [{"kind": "wet", "x": "here", "y": 0}],
+                    [{"kind": "wet", "x": 0, "y": 0, "note": "<b>"}], "stairs",
+                    [{"kind": "wet", "x": 0, "y": 0}] * 41):
+            with self.subTest(bad=bad), self.assertRaises(PlanError):
+                model.save({"hazards": bad})
+
+    def test_each_save_keeps_the_map_before_it(self):
+        from mapping.home_model import HISTORY_KEEP, load_version, versions
+        model = HomeModel.load()
+        model.save({"step_m": 0.6})
+        self.assertEqual(versions(), [])
+        model.save({"step_m": 0.65})
+        vs = versions()
+        self.assertEqual(len(vs), 1)
+        self.assertEqual(load_version(vs[0]["id"])["step_m"], 0.6)
+        self.assertIsNone(load_version("../../etc"))
+        for i in range(HISTORY_KEEP + 3):
+            with mock.patch("mapping.home_model.time.time", return_value=2_000_000_000 + i):
+                model.save({"step_m": 0.7})
+        self.assertEqual(len(versions()), HISTORY_KEEP)
+
+    def test_a_measured_room_size_is_kept_for_the_guardian(self):
+        from mapping.home_model import record_room_size
+        model = record_room_size("Kitchen", 4.2, 2.1, source="depth sensor", now=1000.0)
+        self.assertEqual(model.layout["measured"]["kitchen"],
+                         {"w_m": 4.2, "h_m": 2.1, "source": "depth sensor", "at": 1000.0})
+        self.assertEqual(HomeModel.load().layout["measured"]["kitchen"]["w_m"], 4.2)
+        before = HomeModel.load().layout["rooms"]["kitchen"]
+        self.assertEqual(model.layout["rooms"]["kitchen"], before)       # nothing resized on its own
+        with self.assertRaises(PlanError):
+            record_room_size("garage", 3, 3)
+
+    def test_the_picture_position_is_checked(self):
+        saved = HomeModel.load().save({"background": {"x": -3, "y": -8, "w": 21, "h": 28, "opacity": 0.4, "version": 5}})
+        self.assertEqual(saved.layout["background"]["w"], 21.0)
+        with self.assertRaises(PlanError):
+            HomeModel.load().save({"background": {"x": 0, "y": 0, "w": 0, "h": 5}})
+
+
 class VoiceTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()

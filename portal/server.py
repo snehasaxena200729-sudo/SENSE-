@@ -60,9 +60,10 @@ def _static_files():
 
 
 class Route:
-    def __init__(self, method, pattern, handler, public=False, kind="json"):
+    def __init__(self, method, pattern, handler, public=False, kind="json", max_body=None):
         self.method, self.regex, self.handler = method, re.compile("^" + pattern + "$"), handler
         self.public, self.kind = public, kind
+        self.max_body = max_body or MAX_BODY
 
 
 def _id(fn):
@@ -87,6 +88,9 @@ ROUTES = [
     Route("GET", r"/api/settings", lambda c, m: api.settings_get(c)),
     Route("GET", r"/api/reminders", lambda c, m: api.reminders_list(c)),
     Route("GET", r"/api/homemap", lambda c, m: api.homemap(c)),
+    Route("GET", r"/api/homemap/live", lambda c, m: api.homemap_live(c)),
+    Route("GET", r"/api/homemap/versions", lambda c, m: api.homemap_versions(c)),
+    Route("GET", r"/api/homemap/background", lambda c, m: api.homemap_background(c), kind="image"),
     # images (looked up by id, private folder only)
     Route("GET", r"/api/unknown/(\d+)/photo", lambda c, m: api.G.unknown_photo_path(c.conn, int(m.group(1)), c.base),
           kind="image"),
@@ -110,6 +114,8 @@ ROUTES = [
     Route("POST", r"/api/sos/test", lambda c, m: api.sos_test(c)),
     Route("POST", r"/api/sos/alerts/(\d+)/snapshot/delete", _id(api.sos_snapshot_delete)),
     Route("POST", r"/api/homemap/save", lambda c, m: api.homemap_save(c)),
+    Route("POST", r"/api/homemap/route", lambda c, m: api.homemap_route(c)),
+    Route("POST", r"/api/homemap/background", lambda c, m: api.homemap_background_set(c), max_body=3_500_000),
     Route("POST", r"/api/reminders/add", lambda c, m: api.reminders_add(c)),
     Route("POST", r"/api/reminders/(\d+)/cancel", _id(api.reminders_cancel)),
     Route("POST", r"/api/settings/speed", lambda c, m: api.set_speed(c)),
@@ -193,12 +199,12 @@ class SensePortalHandler(http.server.BaseHTTPRequestHandler):
         host = self.headers.get("Host", "")
         return urllib.parse.urlparse(origin).netloc == host
 
-    def _body(self):
+    def _body(self, limit=MAX_BODY):
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             raise api.ApiError("Invalid Content-Length", 400)
-        if n > MAX_BODY:
+        if n > limit:
             raise api.ApiError("Request too large", 413)
         raw = self.rfile.read(n) if n > 0 else b""
         if not raw.strip():
@@ -258,7 +264,7 @@ class SensePortalHandler(http.server.BaseHTTPRequestHandler):
             if method == "POST":
                 if not self._same_origin() or not auth.csrf_ok(session, self.headers.get("X-CSRF-Token")):
                     return self.send_err(HTTPStatus.FORBIDDEN, "This request was blocked. Reload the page.")
-                body = self._body()
+                body = self._body(route.max_body)
             ctx = api.Ctx(conn, self.db_file, self.private_base, body=body, query=query,
                           username=session["username"], spawn=self.spawn)
             if route.handler == "password":
