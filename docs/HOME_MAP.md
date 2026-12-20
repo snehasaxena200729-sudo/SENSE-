@@ -29,6 +29,19 @@ sight**. Nothing SENSE already did has changed.
 Rooms are remembered after a restart. Saying "this room is the kitchen" in a
 room it already knows just tells it where you are.
 
+### Learn every room in one go
+
+Say **"Learn every room"** (or "teach all rooms"). SENSE lists the rooms of the
+floor plan it has not learned yet and walks you through them: "Go to the middle
+of the hall, then say ready." Say **ready**, turn slowly once (about 16 pictures),
+and it tells you the next room. "Skip" moves to the next room, "stop" ends it,
+and "relearn all rooms" does every room again.
+
+With only one room learned, every room looks most like that one (20 Dec: in the
+parents' room SENSE said "you seem to be in the kitchen"). So directions now use
+the room SENSE sees only once two or more rooms are learned, and the room you
+named only for 3 minutes. Otherwise they ask where you are.
+
 ### What is stored (no photos)
 
 SENSE saves **numbers only**, never a picture of your home. For each of
