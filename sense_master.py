@@ -473,6 +473,8 @@ def guardian_status():
         "face_recognition": face_ident is not None,
         "alert_level": notifier.level if hasattr(notifier, "level") else None,
         "voice_language": language_config.current(memory_db.get_setting),
+        # the directions being given right now, for the dashboard's live home map
+        "nav": getattr(home_map, "live_route", lambda: None)() if home_map is not None else None,
     }
 
 
