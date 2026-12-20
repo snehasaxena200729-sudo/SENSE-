@@ -166,10 +166,14 @@ WHO = _keys("kaun", "कौन")
 CAME = _keys("aaya", "aayi", "aaye", "aya", "aye", "tha", "thi", "the", "आया", "आई", "आए", "आये", "था", "थी", "थे")
 AM_I = _keys("hoon", "hun", "hu", "हूँ", "हूं", "हू")
 IS = _keys("hai", "hain", "he", "h", "है", "हैं")
-MODE_WORDS = _keys("mode", "मोड", "bolo", "boliye", "baat", "mein", "me", "में", "बोलो", "बोलिए", "बात")
+# Field test 20 Dec: "English mode" was heard as "English mood" and nothing switched,
+# so the usual mishearings of "mode" and of the language names count too.
+MODE_WORDS = _keys("mode", "mood", "mod", "moad", "mowed", "modes", "moods", "मोड", "मूड", "मॉड", "मोड़",
+                   "bolo", "boliye", "baat", "mein", "me", "में", "बोलो", "बोलिए", "बात")
 MODE_LANGS = {
-    "hindi": _keys("hindi", "हिंदी", "हिन्दी"),
-    "english": _keys("english", "angrezi", "angreji", "इंग्लिश", "अंग्रेज़ी", "अंग्रेजी"),
+    "hindi": _keys("hindi", "hindee", "hindhi", "indi", "हिंदी", "हिन्दी", "हिंडी"),
+    "english": _keys("english", "inglish", "englis", "anglish", "angrezi", "angreji",
+                     "इंग्लिश", "इंगलिश", "इंग्लिस", "अंग्रेज़ी", "अंग्रेजी"),
     "hinglish": _keys("hinglish", "हिंग्लिश"),
 }
 # Home navigation (mapping/navigate.py): "kitchen le chalo", "मुझे मंदिर ले चलो".

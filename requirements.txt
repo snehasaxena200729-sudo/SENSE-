@@ -10,6 +10,7 @@ opencv-python>=4.8   # 4.8+ needed for the face models (YuNet 2023). camera, Luc
 numpy
 SpeechRecognition    # microphone capture + recognize_whisper wrapper
 openai-whisper       # local Whisper speech-to-text (weights cached in ~/.cache/whisper after first run)
+mlx-whisper; sys_platform == "darwin" and platform_machine == "arm64"   # Hindi mode: large-v3-turbo on the Mac GPU. Then once: python -m language_config hindi-model turbo
 PyAudio              # PortAudio bindings used by SpeechRecognition's Microphone (macOS: brew install portaudio first)
 
 # System requirement (not pip): macOS `say` command for speech output.
