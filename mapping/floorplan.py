@@ -109,6 +109,44 @@ def apply_paths(data, paths=None, steps=None):
     return out
 
 
+def apply_doors(data, door_walks=None):
+    """The plan with doors moved on the dashboard: each moved door gets new walks.
+
+    door_walks = {"kitchen": {"in": {"from": "hall_c6", "dir": "right", "steps": 3},
+                              "out": {"to": "kitchen_1", "dir": "right", "steps": 1}}}
+      in:  from a spot on the hall side to the door; out: from the door to a spot in the room.
+    The door's old walks are dropped. FloorPlan checks that no room ends up joined
+    to another except through its door."""
+    if not door_walks:
+        return data
+    if not isinstance(door_walks, dict):
+        raise PlanError("moved doors must be an object")
+    out = json.loads(json.dumps(data))
+    rooms = {norm(k): r for k, r in out.get("rooms", {}).items()}
+    for room, dw in door_walks.items():
+        r = rooms.get(norm(room))
+        if r is None or not r.get("door"):
+            raise PlanError(f"moved door '{room}': not a room with a door")
+        if not isinstance(dw, dict) or not isinstance(dw.get("in"), dict) or not isinstance(dw.get("out"), dict):
+            raise PlanError(f"moved door '{room}': give the walk in to the door and the walk out of it")
+        door = r["door"]
+        spots = {w[0] for w in out["walks"]} | {w[3] for w in out["walks"]}
+        new = []
+        for side, a_key in (("in", "from"), ("out", "to")):
+            leg = dw[side]
+            other, d, n = leg.get(a_key), leg.get("dir"), leg.get("steps")
+            if other not in spots or other == door:
+                raise PlanError(f"moved door '{room}': the walk {side} must use a walking spot")
+            if d not in DIRS:
+                raise PlanError(f"moved door '{room}': direction must be one of {', '.join(DIRS)}")
+            if isinstance(n, bool) or not isinstance(n, (int, float)) or not 0.5 <= n <= 60:
+                raise PlanError(f"moved door '{room}': steps must be a number from 0.5 to 60")
+            n = round(float(n) * 2) / 2
+            new.append([other, d, n, door] if side == "in" else [door, d, n, other])
+        out["walks"] = [w for w in out["walks"] if door not in (w[0], w[3])] + new
+    return out
+
+
 def apply_added(data, added):
     """The plan with things ADDED on the dashboard (a second sofa, a new chair).
 
@@ -180,7 +218,7 @@ def apply_moves(data, moved, _new=False):
     return out
 
 
-CHANGE_KEYS = ("moved", "added", "paths", "steps")
+CHANGE_KEYS = ("moved", "added", "paths", "steps", "door_walks")
 
 
 def read_changes(path=None):
@@ -300,14 +338,16 @@ class Match:
 
 
 class FloorPlan:
-    def __init__(self, data, moved=None, added=None, paths=None, steps=None):
-        """data: home_plan.json. moved / added / paths / steps: changes made on the dashboard."""
+    def __init__(self, data, moved=None, added=None, paths=None, steps=None, door_walks=None):
+        """data: home_plan.json. moved / added / paths / steps / door_walks: changes made on the dashboard."""
         self.base_data = data
         self.moved = dict(moved or {})
         self.added = dict(added or {})
         self.paths = list(paths or [])
         self.steps = dict(steps or {})
-        data = apply_moves(apply_added(apply_paths(data, self.paths, self.steps), self.added), self.moved)
+        self.door_walks = dict(door_walks or {})
+        data = apply_moves(apply_added(apply_paths(apply_doors(data, self.door_walks), self.paths, self.steps),
+                                       self.added), self.moved)
         self.data = data
         self.adj = {}                    # spot -> [(other spot, dir, steps)]
         for w in data.get("walks", []):
@@ -348,17 +388,18 @@ class FloorPlan:
         self._room_of = self._assign_rooms()
         if len(self._component(next(iter(self.adj)))) != len(self.adj):
             raise PlanError("some spots cannot be reached from the others")
-        if self.paths:
-            # a drawn path must not join two rooms except through a door
+        if self.paths or self.door_walks:
+            # a drawn path or a moved door must not join two rooms except through a door
             base = FloorPlan(self.base_data)
             for spot, room in base._room_of.items():
                 if self._room_of.get(spot) != room:
-                    raise PlanError("a path joins two rooms without going through a door: start or end "
-                                    "paths between rooms at a door")
+                    raise PlanError("a path joins two rooms without going through a door: paths between rooms "
+                                    "must start or end at a door, and a moved door needs a hall spot on one side "
+                                    "and a spot in its room on the other")
 
     # ------------------------------------------------------------ loading
     @classmethod
-    def load(cls, path=None, moved=None, added=None, paths=None, steps=None):
+    def load(cls, path=None, moved=None, added=None, paths=None, steps=None, door_walks=None):
         """The plan, with the things the guardian moved on the dashboard (home_layout.json)."""
         path = path or os.environ.get("SENSE_HOME_PLAN") or DEFAULT_PATH
         with open(path, encoding="utf-8") as f:
@@ -368,8 +409,9 @@ class FloorPlan:
         added = saved["added"] if added is None else added
         paths = saved["paths"] if paths is None else paths
         steps = saved["steps"] if steps is None else steps
+        door_walks = saved["door_walks"] if door_walks is None else door_walks
         try:
-            return cls(data, moved, added, paths, steps)
+            return cls(data, moved, added, paths, steps, door_walks)
         except PlanError as e:
             print(f"🏠 Moved or added things in the home map ignored ({e})")
             return cls(data)

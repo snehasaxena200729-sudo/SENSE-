@@ -34,10 +34,16 @@ function onWall(r, x, y, width) {
   return { wall, y: wy, x: Math.min(Math.max(x, r.x + width / 2), r.x + r.w - width / 2) };
 }
 
+const doorKey = (n) => String(n || '').toLowerCase().replace(/[’`]/g, "'").replace(/[^a-z0-9' ]+/g, ' ')
+  .replace(/\s+/g, ' ').trim().replace(/^(?:the|a|an|our) /, '');
+
 export function doorsFor(data, layout) {
   return data.doors.map((d) => {
     const r = layout.rooms[d.room_key];
     if (!r) return d;
+    // a door moved on the dashboard: drawn where the guardian put it, on its room's nearest wall
+    const over = (layout.doors || {})[doorKey(d.name)];
+    if (over) return { ...d, ...onWall(r, over.x, over.y, d.width), moved: true };
     let [x, y] = d.spot;
     if (d.side !== null && d.side !== undefined) {
       const [vx, vy] = vec(d.side);
@@ -142,7 +148,8 @@ export function spotsFor(data, layout) {
     const [vx, vy] = vec(dirDeg(p.dir));
     const f = at[p.from];
     const x = f.x + vx * p.steps, y = f.y + vy * p.steps;
-    const sp = { id: p.to, x, y, room: f.room, room_key: f.room_key, door: false, moved: false, label: 'a new point', fresh: true };
+    const sp = { id: p.to, x, y, room: f.room, room_key: f.room_key, door: false, moved: false,
+      label: p.name ? `at the ${p.name}`.replace('the my ', 'my ') : 'a new point', fresh: true };
     out.push(sp);
     at[p.to] = sp;
   }
@@ -182,7 +189,7 @@ export default function homemap(el) {
   let viewerLoading = null;
   let selected = null;           // { kind: 'room'|'item', key }
   let showNames = true;
-  let editMode = '';             // 3D view: '' (look around) | 'items' | 'rooms' | 'walls'
+  let editMode = '';             // 3D view: '' (look around) | 'items' | 'rooms' | 'walls' | 'doors'
   let pathMode = false;          // 2D editor: drawing walking paths
   let pathStart = null;          // the spot a new path starts from
   let showPaths = false;         // 3D view: walking paths on the floor
@@ -221,7 +228,7 @@ export default function homemap(el) {
       if (viewer) viewer.setLabels(showNames); if (mode === 'edit') drawEditor();
     } }, 'Show names');
     const tools = h('div', { class: 'segmented', role: 'group', 'aria-label': 'What dragging does' },
-      [['', 'Look around'], ['items', 'Move things'], ['rooms', 'Move rooms'], ['walls', 'Move walls']].map(([m, t]) =>
+      [['', 'Look around'], ['items', 'Move things'], ['rooms', 'Move rooms'], ['walls', 'Move walls'], ['doors', 'Move doors']].map(([m, t]) =>
         h('button', { type: 'button', 'aria-pressed': String(editMode === m), onclick: (ev) => {
           editMode = m;
           for (const b of tools.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === ev.currentTarget));
@@ -259,14 +266,15 @@ export default function homemap(el) {
         : 'Click a dot (a walking spot) to start a new path. Click a path to change its number of steps.';
     }
     if (mode === 'edit') {
-      return 'Drag a room to move it (its things move with it), drag a wall or corner to resize, drag a thing to move it. '
+      return 'Drag a room to move it (its things move with it), drag a wall or corner to resize, drag a thing or a door to move it. '
         + 'Walls snap to the next room. Dots are SENSE’s walking spots: keep each one inside its room.';
     }
     if (editMode === 'items') return 'Drag a thing across the floor to move it. SENSE then asks a few questions so its directions stay right.';
     if (editMode === 'rooms') return 'Drag a room’s floor to move the whole room with its things. It snaps to the walls of the rooms next to it.';
+    if (editMode === 'doors') return 'Drag a door along its wall, or onto another wall of the same room. SENSE then asks how to walk through it.';
     if (editMode === 'walls') return 'Drag a wall to make its room bigger or smaller. It snaps to the next room’s wall; then choose one shared wall or two side by side.';
     return 'Drag to turn the house, scroll or pinch to zoom, right-drag to move. Tap a room or a thing to see it. '
-      + 'Pick Move things, Move rooms or Move walls to change the map.';
+      + 'Pick Move things, Move rooms, Move walls or Move doors to change the map.';
   }
 
   function setMode(m) {
@@ -352,7 +360,33 @@ export default function homemap(el) {
     raf = requestAnimationFrame(() => { raf = 0; if (mode === 'edit') drawEditor(); else draw3d(); renderStatus(); });
   }
 
+  // A door slides along its room's walls; it can't leave the room.
+  function moveDoor(name, start, dx, dy) {
+    const d = doorsFor(data, draft).find((x) => x.name === name);
+    const r = d && draft.rooms[d.room_key];
+    if (!r) return;
+    const p = onWall(r, snap(start.x + dx, 0.25), snap(start.y + dy, 0.25), d.width);
+    draft.doors = draft.doors || {};
+    draft.doors[doorKey(name)] = { x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 };
+  }
+
   function on3dDrag(ev) {
+    if (ev.kind === 'door') {
+      if (ev.phase === 'start') {
+        const d = doorsFor(data, draft).find((x) => x.name === ev.key);
+        dragState = { door: { x: d.x, y: d.y }, prev: clone((draft.doors || {})[doorKey(ev.key)] || null) };
+        return;
+      }
+      if (!dragState) return;
+      const st = dragState;
+      if (ev.phase === 'cancel') { dragState = null; return; }
+      moveDoor(ev.key, st.door, ev.dx, ev.dy);
+      if (ev.phase === 'move') { redrawSoon(); return; }
+      dragState = null;
+      changed();
+      askDoor(ev.key, st.prev);
+      return;
+    }
     if (ev.phase === 'start') {
       const key = ev.key;
       dragState = {
@@ -490,8 +524,15 @@ export default function homemap(el) {
       const line = d.wall === 'x'
         ? svg('line', { x1: d.x - half, x2: d.x + half, y1: -d.y, y2: -d.y })
         : svg('line', { x1: d.x, x2: d.x, y1: -(d.y - half), y2: -(d.y + half) });
-      line.setAttribute('class', `hm-door${d.outside ? ' outside' : ''}`);
+      line.setAttribute('class', `hm-door${d.outside ? ' outside' : ''}${d.moved ? ' moved' : ''}`);
       svgEl.append(line);
+      if (!pathMode) {
+        const hit = line.cloneNode();
+        hit.setAttribute('class', 'hm-door-hit');
+        hit.append(svg('title', {}, `Drag to move the ${d.name}`));
+        hit.addEventListener('pointerdown', (e) => startDoorDrag(e, d));
+        svgEl.append(hit);
+      }
       if (d.outside && showNames) {
         svgEl.append(svg('text', { x: d.x + (d.wall === 'y' ? -0.4 : 0), y: -d.y + (d.wall === 'x' ? 1.1 : 0),
           class: 'hm-door-name', 'text-anchor': d.wall === 'y' ? 'end' : 'middle' }, cap(d.name)));
@@ -623,6 +664,31 @@ export default function homemap(el) {
     window.addEventListener('pointerup', onUp);
   }
 
+  function startDoorDrag(e, d) {
+    e.preventDefault();
+    e.stopPropagation();
+    const [sx, sy] = toSketch(e);
+    const start = { x: d.x, y: d.y };
+    const prev = clone((draft.doors || {})[doorKey(d.name)] || null);
+    let moved = false;
+    const onMove = (ev) => {
+      const [x, y] = toSketch(ev);
+      const dx = snap(x - sx, 0.25), dy = snap(y - sy, 0.25);
+      if (!dx && !dy && !moved) return;
+      moved = true;
+      moveDoor(d.name, start, dx, dy);
+      drawEditor();
+      renderStatus();
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (moved) { changed(); askDoor(d.name, prev); }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
+
   function onKey(e) {
     if (!selected) return;
     const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
@@ -746,55 +812,107 @@ export default function homemap(el) {
   // A moved thing on the map is only a drawing until we know how to walk to it. These
   // questions turn it into directions: from which walking spot, which way, how many steps.
   // The walking questions: from which spot, which way, how many steps. Filled in from the map.
-  function walkForm(it, roomKey, name, cands) {
+  // Points steps can be measured from, besides SENSE's walking spots: the room's corners,
+  // its doors (a little inside), and its centre. "0 steps" then means right at that point.
+  function roomPoints(rk) {
+    const r = draft.rooms[rk];
+    const room = data.rooms.find((x) => x.key === rk);
+    if (!r || !room) return [];
+    const nm = room.name.toLowerCase().startsWith('my ') ? room.name : `the ${room.name}`;
+    const inset = 0.5;
+    const pts = [
+      { label: `the centre of ${nm}`, x: r.x + r.w / 2, y: r.y + r.h / 2 },
+      { label: `the up-left corner of ${nm}`, x: r.x + inset, y: r.y + r.h - inset },
+      { label: `the up-right corner of ${nm}`, x: r.x + r.w - inset, y: r.y + r.h - inset },
+      { label: `the down-left corner of ${nm}`, x: r.x + inset, y: r.y + inset },
+      { label: `the down-right corner of ${nm}`, x: r.x + r.w - inset, y: r.y + inset },
+    ];
+    for (const d of doorsFor(data, draft)) {
+      const onThis = d.wall === 'y' ? (Math.abs(d.x - r.x) < 0.05 || Math.abs(d.x - r.x - r.w) < 0.05) && d.y > r.y && d.y < r.y + r.h
+        : (Math.abs(d.y - r.y) < 0.05 || Math.abs(d.y - r.y - r.h) < 0.05) && d.x > r.x && d.x < r.x + r.w;
+      if (!onThis) continue;
+      const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+      const x = d.wall === 'y' ? d.x + Math.sign(cx - d.x) * 0.75 : d.x;
+      const y = d.wall === 'x' ? d.y + Math.sign(cy - d.y) * 0.75 : d.y;
+      pts.push({ label: `just inside ${d.name.toLowerCase().startsWith('main') ? 'the ' : 'the '}${d.name}`.replace('the my ', 'my '), x, y });
+    }
+    return pts.map((pt, i) => ({ ...pt, id: `pt:${i}`, kind: 'point' }));
+  }
+
+  // The walking questions: measured from where, which way, how many steps. Filled in from the map.
+  function walkForm(it, roomKey, name) {
     const from = h('select', { class: 'input', id: 'hm-from' });
     const dir = h('select', { class: 'input', id: 'hm-dir' }, DIRS.map(([n]) => h('option', { value: n }, cap(DIR_WORDS[n]))));
     const steps = h('input', { class: 'input', id: 'hm-steps', type: 'number', min: '0', max: '30', step: '0.5' });
     const preview = h('p', { class: 'homemap-preview small' });
     let list = [];
-    const spot = () => list.find((c) => c.sp.id === from.value).sp;
-    function setRoom(rk) {
-      list = data.spots.filter((sp) => sp.room_key === rk && !sp.door && !sp.moved)
-        .map((sp) => ({ sp, d: Math.hypot(sp.x - it.x, sp.y - it.y) })).sort((x, y) => x.d - y.d);
-      from.replaceChildren(...list.map(({ sp, d }) => h('option', { value: sp.id }, `${cap(sp.label)} (${Math.round(d * 2) / 2} steps away)`)));
-      if (list.length) fill();
-      return list.length > 0;
+    let rk = roomKey;
+    const ref = () => list.find((c) => c.id === from.value);
+    function setRoom(k) {
+      rk = k;
+      const dist = (p) => Math.hypot(p.x - it.x, p.y - it.y);
+      const spots = data.spots.filter((sp) => sp.room_key === k && !sp.door && !sp.moved)
+        .map((sp) => ({ id: sp.id, kind: 'spot', x: sp.x, y: sp.y, label: `the spot ${sp.label}` }));
+      list = [...spots, ...(spots.length ? roomPoints(k) : [])].map((p) => ({ ...p, d: dist(p) }));
+      const opt = (p) => h('option', { value: p.id }, `${cap(p.label)} (${Math.round(p.d * 2) / 2} steps away)`);
+      from.replaceChildren(
+        h('optgroup', { label: 'SENSE’s walking spots' }, list.filter((p) => p.kind === 'spot').sort((x, y) => x.d - y.d).map(opt)),
+        h('optgroup', { label: 'Corners, doors and the centre' }, list.filter((p) => p.kind === 'point').map(opt)));
+      if (spots.length) { from.value = list.filter((p) => p.kind === 'spot').sort((x, y) => x.d - y.d)[0].id; fill(); }
+      return spots.length > 0;
     }
     function fill() {
-      const w = walkTo(spot(), it.x, it.y);
+      const w = walkTo(ref(), it.x, it.y);
       dir.value = w.dir;
       steps.value = String(w.steps);
       say();
     }
     function say() {
       if (!list.length) { preview.textContent = ''; return; }
-      const sp = spot();
+      const r = ref();
       const n = parseFloat(steps.value) || 0;
       const nm = typeof name === 'function' ? name() : name;
       preview.textContent = n > 0
-        ? `SENSE will guide the user to the spot ${sp.label}, then ${n} step${n === 1 ? '' : 's'} ${DIR_WORDS[dir.value]}, `
+        ? `SENSE will guide the user to ${r.label}, then ${n} step${n === 1 ? '' : 's'} ${DIR_WORDS[dir.value]}, `
           + `and say the ${nm} is in front of them.`
-        : `SENSE will guide the user to the spot ${sp.label} and say the ${nm} is right there, ${DIR_WORDS[dir.value]} of them on the map.`;
+        : `SENSE will guide the user to ${r.label} and say the ${nm} is right there, ${DIR_WORDS[dir.value]} of them on the map.`;
+      if (r.kind === 'point') preview.textContent += ' SENSE adds a short walking path to that point for this.';
     }
     from.addEventListener('change', fill);
     dir.addEventListener('change', say);
     steps.addEventListener('input', say);
     const el = h('div', { class: 'stack' },
-      h('div', { class: 'field' }, h('label', { for: 'hm-from' }, 'Which walking spot is it nearest to?'), from),
+      h('div', { class: 'field' }, h('label', { for: 'hm-from' }, 'Count the steps from where?'), from,
+        h('span', { class: 'help' }, 'A walking spot, a corner of the room, a door, or the centre.')),
       h('div', { class: 'grid cols-2 homemap-fields' },
         h('div', { class: 'field' }, h('label', { for: 'hm-dir' }, 'Which way from there?'), dir),
         h('div', { class: 'field' }, h('label', { for: 'hm-steps' }, 'How many of the user’s steps?'), steps)),
       h('p', { class: 'muted small' }, 'Count the steps if you can: SENSE gives directions in the user’s own steps. ',
-        '0 means it is within reach from that spot.'),
+        '0 means it is within reach of the place you count from.'),
       preview);
     setRoom(roomKey);
     return {
       el, setRoom, say, fill,
       value() {
-        const sp = spot();
-        return { from: sp.id, dir: dir.value, steps: Math.min(30, Math.max(0, snap(parseFloat(steps.value) || 0))), spot: sp };
+        const r = ref();
+        return { ref: r, roomKey: rk, dir: dir.value, steps: Math.min(30, Math.max(0, snap(parseFloat(steps.value) || 0))),
+          spot: { x: r.x, y: r.y } };
       },
     };
+  }
+
+  // The walking spot to count from: the one chosen, or a new path to the corner / door / centre.
+  function fromSpot(v) {
+    if (v.ref.kind === 'spot') return v.ref.id;
+    const spots = data.spots.filter((sp) => sp.room_key === v.roomKey && !sp.door && !sp.moved);
+    const near = spots.map((sp) => ({ sp, d: Math.hypot(sp.x - v.ref.x, sp.y - v.ref.y) })).sort((a, b) => a.d - b.d)[0];
+    if (near.d < 0.75) return near.sp.id;
+    const w = walkTo(near.sp, v.ref.x, v.ref.y);
+    const id = nextPathId();
+    draft.paths = draft.paths || [];
+    draft.paths.push({ from: near.sp.id, to: id, dir: w.dir, steps: Math.max(0.5, Math.round(w.dist * 2) / 2),
+      name: v.ref.label.replace(/^the /, '') });
+    return id;
   }
 
   // the drawing follows the steps the guardian gave
@@ -844,7 +962,7 @@ export default function homemap(el) {
           answered = true;
           if (yes.checked || isAdded) {
             const v = form.value();
-            const walk = { from: v.from, dir: v.dir, steps: v.steps };
+            const walk = { from: fromSpot(v), dir: v.dir, steps: v.steps };
             if (isAdded) draft.added[key] = { ...draft.added[key], ...walk };
             else { draft.moved = draft.moved || {}; draft.moved[key] = walk; }
             meta.room_key = roomKey; meta.room = room.name;
@@ -857,6 +975,121 @@ export default function homemap(el) {
       ],
       onClose: () => { if (!answered) putBack(); },
     });
+  }
+
+  // ---------------------------------------------------------------- "did the door really move?"
+  // An outside door (main gate, balcony) is only drawn: SENSE's way to it stays as it is.
+  // A room's door is how SENSE walks into the room, so a real move needs the new walk in
+  // (from a spot outside the room to the door) and out (from the door to a spot inside).
+  function askDoor(name, prev) {
+    const d = doorsFor(data, draft).find((x) => x.name === name);
+    const k = doorKey(name);
+    const putBack = () => {
+      draft.doors = draft.doors || {};
+      if (prev) draft.doors[k] = prev; else delete draft.doors[k];
+      changed();
+    };
+    if (!d) return;
+    if (d.outside || !d.door_spot) {
+      toast(`Moved the ${name} on the drawing. SENSE’s directions to it stay the same.`, 'ok');
+      return;
+    }
+    const r = draft.rooms[d.room_key];
+    const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    const outX = d.wall === 'y' ? d.x - Math.sign(cx - d.x) * 0.75 : d.x;
+    const outY = d.wall === 'x' ? d.y - Math.sign(cy - d.y) * 0.75 : d.y;
+    const otherKey = roomAt(draft, outX, outY);
+    const free = (sp) => !sp.door && !sp.moved && !/^path_/.test(sp.id);
+    let outside = data.spots.filter((sp) => free(sp) && sp.room_key === otherKey);
+    if (!outside.length) outside = data.spots.filter((sp) => free(sp) && sp.room_key !== d.room_key);
+    const insideSpots = data.spots.filter((sp) => free(sp) && sp.room_key === d.room_key);
+    if (!outside.length || !insideSpots.length) {
+      toast(`SENSE has no walking spots on both sides of the ${name}, so it was put back.`, 'error');
+      putBack();
+      return;
+    }
+    const dirOf = (ax, ay, bx, by) => {
+      const deg = ((Math.round(((Math.atan2(bx - ax, by - ay) * 180) / Math.PI) / 45) * 45) % 360 + 360) % 360;
+      return DIRS.find((x) => x[1] === deg)[0];
+    };
+    const stepsOf = (ax, ay, bx, by) => Math.max(0.5, Math.round(Math.hypot(bx - ax, by - ay) * 2) / 2);
+    const leg = (id, labelText, spots, toDoor) => {
+      const dist = (sp) => Math.hypot(sp.x - d.x, sp.y - d.y);
+      const sorted = spots.slice().sort((a, b) => dist(a) - dist(b));
+      const sel = h('select', { class: 'input', id: `hm-door-${id}` },
+        sorted.map((sp) => h('option', { value: sp.id }, `${cap(sp.label)} (${stepsWord(Math.round(dist(sp) * 2) / 2)} away)`)));
+      const dir = h('select', { class: 'input', id: `hm-door-${id}-dir` }, DIRS.map(([n]) => h('option', { value: n }, cap(DIR_WORDS[n]))));
+      const steps = h('input', { class: 'input', id: `hm-door-${id}-steps`, type: 'number', min: '0.5', max: '60', step: '0.5' });
+      const fill = () => {
+        const sp = sorted.find((x) => x.id === sel.value);
+        dir.value = toDoor ? dirOf(sp.x, sp.y, d.x, d.y) : dirOf(d.x, d.y, sp.x, sp.y);
+        steps.value = String(stepsOf(sp.x, sp.y, d.x, d.y));
+      };
+      sel.addEventListener('change', fill);
+      fill();
+      return {
+        el: h('fieldset', { class: 'homemap-leg' }, h('legend', {}, labelText),
+          h('div', { class: 'field' }, h('label', { for: `hm-door-${id}` }, toDoor ? 'From which walking spot?' : 'To which walking spot?'), sel),
+          h('div', { class: 'grid cols-2 homemap-fields' },
+            h('div', { class: 'field' }, h('label', { for: `hm-door-${id}-dir` }, toDoor ? 'Which way to the door?' : 'Which way from the door?'), dir),
+            h('div', { class: 'field' }, h('label', { for: `hm-door-${id}-steps` }, 'How many steps?'), steps))),
+        value: () => ({ spot: sel.value, dir: dir.value, steps: Math.min(60, Math.max(0.5, snap(parseFloat(steps.value) || 0.5))) }),
+      };
+    };
+    const room = data.rooms.find((x) => x.key === d.room_key);
+    const other = otherKey && data.rooms.find((x) => x.key === otherKey);
+    const the = (n) => (n.toLowerCase().startsWith('my ') ? n : `the ${n}`);
+    const legIn = leg('in', `Walking to the door${other ? ` from ${the(other.name)}` : ''}`, outside, true);
+    const legOut = leg('out', `Walking into ${the(room.name)}`, insideSpots, false);
+    const yes = h('input', { type: 'radio', name: 'hm-door-moved', id: 'hm-door-yes', checked: true });
+    const no = h('input', { type: 'radio', name: 'hm-door-moved', id: 'hm-door-no' });
+    const walks = h('div', { class: 'stack' }, legIn.el, legOut.el,
+      h('p', { class: 'muted small' }, 'Filled in from the map. Count the user’s steps if you can.'));
+    for (const x of [yes, no]) x.addEventListener('change', () => walks.classList.toggle('hidden', no.checked));
+    let answered = false;
+    const m = modal({
+      heading: `You moved the ${name}`, headIcon: 'home',
+      body: [h('fieldset', { class: 'homemap-radios' },
+        h('legend', {}, `Is the ${name} really in a new place?`),
+        h('label', { for: 'hm-door-yes' }, yes, ' Yes, the door is there now'),
+        h('label', { for: 'hm-door-no' }, no, ' No, I was only fixing the drawing')), walks],
+      actions: [
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => { answered = true; m.close(); putBack(); } }, 'Put it back'),
+        h('button', { class: 'btn primary', type: 'button', onclick: () => {
+          answered = true;
+          if (yes.checked) {
+            const a = legIn.value(), b = legOut.value();
+            draft.door_walks = draft.door_walks || {};
+            draft.door_walks[d.room_key] = { in: { from: a.spot, dir: a.dir, steps: a.steps },
+              out: { to: b.spot, dir: b.dir, steps: b.steps } };
+            toast(`Got it. Save the map and SENSE will walk the user through the ${name} in its new place.`, 'ok');
+          }
+          m.close();
+          changed();
+        } }, 'Done'),
+      ],
+      onClose: () => { if (!answered) putBack(); },
+    });
+  }
+
+  function doorsCard() {
+    const moved = Object.keys(draft.doors || {});
+    if (!moved.length) return null;
+    const all = doorsFor(data, draft);
+    const label = (id) => (data.spots.find((sp) => sp.id === id) || { label: id }).label;
+    return card('home', 'Moved doors', 'Where the doors are now',
+      h('div', { class: 'list' }, moved.map((k) => {
+        const d = all.find((x) => doorKey(x.name) === k);
+        const dw = d && (draft.door_walks || {})[d.room_key];
+        return h('div', { class: 'list-item' },
+          h('div', { class: 'main-text' }, h('div', { class: 'title' }, cap(d ? d.name : k)),
+            h('div', { class: 'meta' }, dw
+              ? `Walk in from ${label(dw.in.from)}: ${stepsWord(dw.in.steps)} ${DIR_WORDS[dw.in.dir]}`
+              : 'Only the drawing moved; directions are as before')),
+          h('button', { class: 'btn ghost sm', type: 'button', 'aria-label': `Put the ${d ? d.name : k} back`,
+            onclick: () => { delete draft.doors[k]; if (d && draft.door_walks) delete draft.door_walks[d.room_key]; changed(); } },
+          icon('x', 'sm'), 'Undo'));
+      })));
   }
 
   // ---------------------------------------------------------------- add an object (or a copy of one)
@@ -877,6 +1110,7 @@ export default function homemap(el) {
     const nameIn = h('input', { class: 'input', id: 'hm-add-name', maxlength: '40', value: defName, autocomplete: 'off',
       placeholder: 'e.g. guest sofa, study chair' });
     const kind = h('select', { class: 'input', id: 'hm-add-kind' }, KINDS.map(([k, t]) => h('option', { value: k }, t)));
+    kind.value = 'other';
     const roomSel = h('select', { class: 'input', id: 'hm-add-room' },
       data.rooms.filter((r) => hasSpots(r.key)).map((r) => h('option', { value: r.key }, cap(r.name))));
     const s = draft.step_m;
@@ -930,7 +1164,7 @@ export default function homemap(el) {
           const roomKey = roomSel.value;
           const room = data.rooms.find((r) => r.key === roomKey);
           draft.added = draft.added || {};
-          draft.added[key] = { from: v.from, dir: v.dir, steps: v.steps };
+          draft.added[key] = { from: fromSpot(v), dir: v.dir, steps: v.steps };
           if (src) draft.added[key].like = src.key;
           placeBySteps(it, v);
           draft.items[key] = { x: it.x, y: it.y, w: it.w, d: it.d, h_m: it.h_m };
@@ -975,7 +1209,7 @@ export default function homemap(el) {
   function addedCard() {
     const added = Object.entries(draft.added || {});
     if (!added.length) return null;
-    const label = (id) => (data.spots.find((sp) => sp.id === id) || { label: id }).label;
+    const label = (id) => (spotsFor(data, draft).find((sp) => sp.id === id) || { label: id }).label;
     return card('box', 'Added objects', 'SENSE can guide the user to these by name',
       h('div', { class: 'list' }, added.map(([key, a]) => h('div', { class: 'list-item' },
         h('div', { class: 'main-text' }, h('div', { class: 'title' }, cap(key)),
@@ -989,7 +1223,7 @@ export default function homemap(el) {
   function movedCard() {
     const moved = Object.entries(draft.moved || {});
     if (!moved.length) return null;
-    const label = (id) => (data.spots.find((sp) => sp.id === id) || { label: id }).label;
+    const label = (id) => (spotsFor(data, draft).find((sp) => sp.id === id) || { label: id }).label;
     return card('pin', 'Moved things', 'SENSE’s directions go to the new places',
       h('div', { class: 'list' }, moved.map(([key, mv]) => {
         const meta = data.items.find((i) => i.key === key);
@@ -1087,6 +1321,7 @@ export default function homemap(el) {
       selectedCard(),
       addedCard() || '',
       movedCard() || '',
+      doorsCard() || '',
       wallsCard() || '',
       card('home', 'Rooms', 'Tap a room to select it', h('div', { class: 'list' }, data.rooms.map((meta) => {
         const r = draft.rooms[meta.key];
