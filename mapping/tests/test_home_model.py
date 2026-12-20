@@ -1,0 +1,189 @@
+"""The home as shapes for the 3D map (mapping/home_model.py) and "what is in the kitchen".
+
+    python -m unittest mapping.tests.test_home_model
+"""
+
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from unittest import mock
+
+import mapping
+from mapping.floorplan import FloorPlan, PlanError
+from mapping.home_model import HomeModel, auto_layout, solve_positions
+
+
+class Clock:
+    def __init__(self, t=1_000_000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+class AutoLayoutTests(unittest.TestCase):
+    def setUp(self):
+        self.plan = FloorPlan.load()
+        self.model = HomeModel(self.plan)
+
+    def test_positions_fit_every_walk_closely(self):
+        pos = solve_positions(self.plan)
+        self.assertEqual(pos["gate"], (0.0, 0.0))
+        # straight up from the gate to the pillar: 4 steps
+        self.assertAlmostEqual(pos["hall_pillar"][1], 4.0, delta=0.3)
+        # the kitchen is to the right of the hall, the parents' room below my room
+        self.assertGreater(pos["kitchen_9"][0], pos["kitchen_door"][0])
+        self.assertLess(pos["parents_12"][1], pos["myroom_1"][1])
+
+    def test_every_room_and_thing_has_a_shape(self):
+        lay = self.model.layout
+        self.assertEqual(set(lay["rooms"]), set(self.plan.rooms))
+        # doors and the main gate are gaps in walls, everything else is a box
+        self.assertNotIn("main gate", lay["items"])
+        self.assertNotIn("kitchen door", lay["items"])
+        for key in ("stove", "mandir", "my bed", "pillar", "parents' sofa"):
+            self.assertIn(key, lay["items"])
+
+    def test_rooms_do_not_overlap_and_hold_their_own_spots(self):
+        self.assertEqual(self.model.warnings, [])
+
+    def test_each_spot_is_in_its_own_room(self):
+        for spot, (x, y) in self.model.pos.items():
+            if spot in self.model.door_spots():
+                continue
+            self.assertEqual(self.model.room_at(x, y), self.plan.room_of(spot), spot)
+
+    def test_doors_sit_on_walls(self):
+        doors = {d["name"]: d for d in self.model.doors()}
+        self.assertEqual(set(doors), {"kitchen door", "my room door", "parents' room door",
+                                      "main gate", "balcony door"})
+        hall = self.model.layout["rooms"]["hall"]
+        self.assertEqual(doors["main gate"]["y"], hall["y"])               # bottom wall
+        self.assertEqual(doors["balcony door"]["x"], hall["x"])            # left wall
+        self.assertEqual(doors["kitchen door"]["x"], hall["x"] + hall["w"])  # right wall
+
+    def test_things_are_in_their_rooms(self):
+        self.assertIn("stove", self.model.items_in("kitchen"))
+        self.assertIn("my bed", self.model.items_in("my room"))
+        self.assertNotIn("my bed", self.model.items_in("kitchen"))
+
+    def test_walks_and_routes_are_untouched(self):
+        before = json.dumps(self.plan.data["walks"])
+        HomeModel(self.plan, {"rooms": {"kitchen": {"x": 6, "y": 7, "w": 9, "h": 4}}})
+        self.assertEqual(json.dumps(self.plan.data["walks"]), before)
+
+
+class SpeechTests(unittest.TestCase):
+    def setUp(self):
+        self.model = HomeModel(FloorPlan.load())
+
+    def test_describe_kitchen(self):
+        s = self.model.describe_room("kitchen")
+        self.assertTrue(s.startswith("The kitchen is about "), s)
+        self.assertIn("metres", s)
+        self.assertIn("the stove", s)
+
+    def test_my_room_is_your_room(self):
+        s = self.model.describe_room("my room")
+        self.assertTrue(s.startswith("Your room is about"), s)
+        self.assertIn("your bed", s)
+
+    def test_room_size_follows_step_length(self):
+        w, d = self.model.room_size("kitchen")
+        r = self.model.layout["rooms"]["kitchen"]
+        self.assertAlmostEqual(w, round(r["w"] * 0.7, 1))
+        big = HomeModel(self.model.plan, {"step_m": 0.8})
+        self.assertGreater(big.room_size("kitchen")[0], w)
+
+    def test_nearby(self):
+        near = self.model.nearby("kitchen_5", facing=90)
+        names = [n for n, _, _ in near]
+        self.assertIn("stove", names)
+        stove = next(t for t in near if t[0] == "stove")
+        self.assertEqual(stove[2], "on your right")          # facing into the kitchen, the stove is down
+
+    def test_unknown_room(self):
+        self.assertIsNone(self.model.describe_room("garage"))
+
+
+class SaveTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "home_layout.json")
+        self.model = HomeModel(FloorPlan.load())
+
+    def test_save_and_load_round_trip(self):
+        lay = json.loads(json.dumps(self.model.layout))
+        lay["rooms"]["kitchen"]["w"] = 12
+        lay["items"]["stove"]["x"] += 1
+        saved = self.model.save(lay, self.path)
+        self.assertTrue(saved.saved)
+        again = HomeModel.load(self.model.plan, self.path)
+        self.assertEqual(again.layout["rooms"]["kitchen"]["w"], 12)
+        self.assertEqual(again.layout["items"]["stove"]["x"], lay["items"]["stove"]["x"])
+
+    def test_bad_layouts_are_refused_and_nothing_is_written(self):
+        for bad in ({"rooms": {"garage": {"x": 0, "y": 0, "w": 3, "h": 3}}},
+                    {"rooms": {"kitchen": {"x": 0, "y": 0, "w": -3, "h": 3}}},
+                    {"rooms": {"kitchen": {"x": "a", "y": 0, "w": 3, "h": 3}}},
+                    {"items": {"stove": {"x": 1e9, "y": 0, "w": 1, "d": 1}}},
+                    {"step_m": 5},
+                    {"rooms": []}):
+            with self.assertRaises(PlanError, msg=str(bad)):
+                self.model.save(bad, self.path)
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_a_partial_layout_keeps_the_rest_automatic(self):
+        m = HomeModel(self.model.plan, {"rooms": {"kitchen": {"x": 6, "y": 7, "w": 9, "h": 4}}})
+        self.assertEqual(m.layout["rooms"]["hall"], auto_layout(self.model.plan)["rooms"]["hall"])
+
+    def test_overlap_is_a_warning_not_an_error(self):
+        lay = json.loads(json.dumps(self.model.layout))
+        lay["rooms"]["kitchen"] = dict(lay["rooms"]["hall"])
+        m = HomeModel(self.model.plan, lay)
+        self.assertTrue(any("overlap" in w for w in m.warnings))
+
+
+class VoiceTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.env = mock.patch.dict(os.environ, {"SENSE_HOME_LAYOUT": os.path.join(self.dir, "l.json")})
+        self.env.start()
+        self.clock = Clock()
+        self.home = mapping.HomeMap(sqlite3.connect(":memory:"), "run1", clock=self.clock)
+
+    def tearDown(self):
+        self.env.stop()
+
+    def test_what_is_in_the_kitchen(self):
+        s = self.home.handle("what is in the kitchen")
+        self.assertIn("stove", s)
+
+    def test_how_big_is_my_room(self):
+        self.assertTrue(self.home.handle("how big is my room").startswith("Your room is about"))
+
+    def test_this_room_uses_the_room_you_named(self):
+        self.assertIn("not sure which room", self.home.handle("what is in this room"))
+        self.home.handle("this room is the kitchen")
+        self.home.handle("cancel")
+        self.assertIn("The kitchen is about", self.home.handle("what is in this room"))
+
+    def test_other_questions_are_left_alone(self):
+        for t in ("what is in front of me", "describe the scene", "tell me about rahul", "what is in my hand"):
+            self.assertIsNone(self.home.handle(t), t)
+
+    def test_a_saved_layout_is_picked_up(self):
+        before = self.home.handle("how big is the kitchen")
+        model = self.home.home_model()
+        lay = json.loads(json.dumps(model.layout))
+        lay["rooms"]["kitchen"]["w"] = 20
+        model.save(lay)
+        self.home._home_mtime = -1           # same second as before on some file systems
+        self.assertNotEqual(self.home.handle("how big is the kitchen"), before)
+        self.assertIn("14 metres", self.home.handle("how big is the kitchen"))
+
+
+if __name__ == "__main__":
+    unittest.main()

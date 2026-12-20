@@ -289,3 +289,43 @@ a.btn { text-decoration: none; }
 @media (max-width: 520px) { #top-status { display: none; } }
 .empty .btn .icon { width: 16px; height: 16px; color: inherit; }
 .grid { align-items: start; }
+
+/* ------------------------------------------------------------- home map (views/homemap.js) */
+.homemap-card { padding: 0; overflow: hidden; }
+.homemap-stage { position: relative; height: min(68vh, 640px); min-height: 360px; background: var(--bg); }
+.homemap-stage canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.homemap-stage canvas:active { cursor: grabbing; }
+.homemap-hint { margin: 0; padding: 10px 16px; border-top: 1px solid var(--line); }
+.homemap-svg { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; }
+.homemap-svg:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
+.hm-grid line { stroke: #1a2233; stroke-width: 0.03; }
+.hm-grid line.major { stroke: #243049; stroke-width: 0.05; }
+.hm-room rect { cursor: move; }
+.hm-room .hm-handle { fill: var(--cyan); stroke: #04121a; stroke-width: 0.06; }
+.hm-handle.sw, .hm-handle.ne { cursor: nesw-resize; }
+.hm-handle.se, .hm-handle.nw { cursor: nwse-resize; }
+.hm-room-name { font-size: 0.75px; font-weight: 700; text-anchor: middle; pointer-events: none; }
+.hm-room-size { font-size: 0.5px; fill: var(--muted); text-anchor: middle; pointer-events: none; }
+.hm-door { stroke: #e6e8ec; stroke-width: 0.28; stroke-linecap: round; pointer-events: none; }
+.hm-door.outside { stroke: var(--cyan); }
+.hm-door-name { font-size: 0.5px; fill: var(--cyan); pointer-events: none; }
+.hm-walks line { stroke: rgba(230, 232, 236, 0.22); stroke-width: 0.06; stroke-dasharray: 0.2 0.2; pointer-events: none; }
+.hm-walks circle { fill: rgba(230, 232, 236, 0.55); }
+.hm-walks circle.out { fill: var(--rose); }
+.hm-item rect { fill: #2a3346; stroke: #9aa4b2; stroke-width: 0.06; cursor: move; }
+.hm-item.selected rect { stroke: var(--cyan); stroke-width: 0.12; fill: #23405a; }
+.hm-item-name { font-size: 0.42px; fill: var(--text); text-anchor: middle; pointer-events: none; }
+.hm-here { fill: rgba(34, 211, 238, 0.35); stroke: var(--cyan); stroke-width: 0.1; }
+.homemap-fields { gap: 10px; }
+.homemap-room { width: 100%; text-align: left; background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm); cursor: pointer; }
+.homemap-room[aria-pressed="true"] { border-color: var(--line-2); background: var(--panel-2); }
+.homemap-swatch { width: 14px; height: 14px; border-radius: 4px; flex: none; background: var(--teal); }
+.homemap-swatch[data-c="1"] { background: #f5b94a; }
+.homemap-swatch[data-c="2"] { background: #8b7cf6; }
+.homemap-swatch[data-c="3"] { background: #22d3ee; }
+.homemap-swatch[data-c="4"] { background: #34d399; }
+.homemap-swatch[data-c="5"] { background: #f472b6; }
+.homemap-swatch[data-c="6"] { background: #a3e635; }
+.homemap-swatch[data-c="7"] { background: #fb923c; }
+.homemap-warn { margin: 0; padding-left: 18px; color: var(--amber); }
+.homemap-warn li + li { margin-top: 4px; }
