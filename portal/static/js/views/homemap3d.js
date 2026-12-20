@@ -85,6 +85,7 @@ export function createViewer(container, { onPick, onDrag } = {}) {
   let labels = [];
   let editMode = '';            // '' | 'items' | 'walls' | 'rooms'
   let wallPicks = [];
+  let doorPicks = [];
   let step = 0.7;
 
   function render() { renderer.render(scene, camera); }
@@ -114,13 +115,14 @@ export function createViewer(container, { onPick, onDrag } = {}) {
   }
 
   // ---------------------------------------------------------------- build
-  function update(data, layout, doors, currentKey, shared = []) {
+  function update(data, layout, doors, currentKey, shared = [], paths = []) {
     disposeGroup(home);
     scene.remove(home);
     home = new THREE.Group();
     scene.add(home);
     pickables = [];
     wallPicks = [];
+    doorPicks = [];
     labels = [];
     const s = layout.step_m;
     step = s;
@@ -207,6 +209,18 @@ export function createViewer(container, { onPick, onDrag } = {}) {
       home.add(rl);
     });
 
+    // every door gets a see-through handle, shown while moving doors
+    const handleMat = new THREE.MeshBasicMaterial({ color: 0xf5b94a, transparent: true, opacity: 0.6, depthTest: false, depthWrite: false });
+    for (const d of doors) {
+      const geo = d.wall === 'x' ? new THREE.BoxGeometry(d.width * s, DOOR_H, 0.4) : new THREE.BoxGeometry(0.4, DOOR_H, d.width * s);
+      const m = new THREE.Mesh(geo, handleMat);
+      m.position.set(X(d.x), DOOR_H / 2, Z(d.y));
+      m.visible = editMode === 'doors';
+      m.userData = { kind: 'door', key: d.name, name: d.name };
+      home.add(m);
+      doorPicks.push(m);
+    }
+
     // outside doors (main gate, balcony): a coloured threshold and a name
     for (const d of doors.filter((x) => x.outside)) {
       const mat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0b4a55 });
@@ -244,6 +258,27 @@ export function createViewer(container, { onPick, onDrag } = {}) {
       g.add(l);
       labels.push(l);
       home.add(g);
+    }
+
+    // walking paths on the floor, with their steps
+    const pathMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.75 });
+    const drawnMat = new THREE.MeshBasicMaterial({ color: 0xf5b94a, transparent: true, opacity: 0.9 });
+    for (const p of paths) {
+      const ax = X(p.x1), az = Z(p.y1), bx = X(p.x2), bz = Z(p.y2);
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len < 0.01) continue;
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.02, len), p.drawn ? drawnMat : pathMat);
+      strip.position.set((ax + bx) / 2, 0.03, (az + bz) / 2);
+      strip.rotation.y = Math.atan2(bx - ax, bz - az);
+      home.add(strip);
+      for (const [x, z] of [[ax, az], [bx, bz]]) {
+        const dot = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.03, 16), p.drawn ? drawnMat : pathMat);
+        dot.position.set(x, 0.035, z);
+        home.add(dot);
+      }
+      const l = label(String(p.steps), { size: 44, colour: p.drawn ? '#04121a' : '#e6e8ec', bg: p.drawn ? 'rgba(245,185,74,0.95)' : 'rgba(11,17,32,0.85)' });
+      l.position.set((ax + bx) / 2, 0.35, (az + bz) / 2);
+      home.add(l);
     }
 
     // where SENSE last placed the user
@@ -318,10 +353,10 @@ export function createViewer(container, { onPick, onDrag } = {}) {
     const p = new THREE.Vector3();
     return ray.ray.intersectPlane(floorPlane, p) ? p : null;
   }
-  const WANT = { items: 'item', rooms: 'room', walls: 'wall' };
+  const WANT = { items: 'item', rooms: 'room', walls: 'wall', doors: 'door' };
   function hitFor(mode) {
     const want = WANT[mode];
-    const list = mode === 'walls' ? wallPicks : pickables;
+    const list = mode === 'walls' ? wallPicks : mode === 'doors' ? doorPicks : pickables;
     return ray.intersectObjects(list, false).find((h) => h.object.userData.kind === want) || null;
   }
   el.addEventListener('pointerdown', (e) => {
@@ -367,7 +402,12 @@ export function createViewer(container, { onPick, onDrag } = {}) {
     if (hit && onPick) onPick(hit.object.userData);
   });
 
-  function setEditMode(m) { editMode = m || ''; el.style.cursor = ''; }
+  function setEditMode(m) {
+    editMode = m || '';
+    el.style.cursor = '';
+    for (const d of doorPicks) d.visible = editMode === 'doors';
+    render();
+  }
 
   function dispose() {
     ro.disconnect();
