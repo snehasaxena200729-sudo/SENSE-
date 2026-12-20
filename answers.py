@@ -312,7 +312,7 @@ def summarise_changes(events, max_items=4, since=None):
 # ----------------------------------------------------------------------
 _SOS_RE = re.compile(
     r"\b(?:sos|emergency|i need help|danger)\b"
-    r"|\bhelp me\b(?!\s+(?:get|go|find|look|search|locate|read)\b)"
+    r"|\bhelp me\b(?!\s+(?:get|go|find|look|search|locate|read|check|identify|count|recogni[sz]e)\b)"
 )
 _SOS_FALSE_CONTEXT_RE = re.compile(r"\b(?:what does|read(?: this| that)?|does that say)\b")
 SPEECH_MODE_RATES = {"slow": "150", "normal": "190", "fast": "235"}
