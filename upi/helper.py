@@ -65,6 +65,56 @@ _STATUS = re.compile(r"\b(?:did|has|was|is)\b.{0,12}\b(?:payment|it|money|transa
                      r"पेमेंट हुआ|पेमेंट हो गया|पेमेंट गया|पैसे गए|पैसे चले गए", re.I)
 
 
+# "Pay 100 rupees" / "pay rs 250" / "pay two hundred" / "100 rupaye bhejo": scan, and remember the
+# amount. Whisper hears "rupees" as "rubles" (field test 21 Dec), so those count as rupees too.
+_CUR = r"(?:rupees?|rupee|rubles?|roubles?|rupay\w*|rupaiy\w*|rupiya|rupaye|rupe|rs\.?|inr|bucks|₹|/-|रुपये|रुपए|रुपया|रूपये)"
+_NUM_WORDS = (r"(?:(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|"
+              r"thirty|forty|fifty|sixty|seventy|eighty|ninety|a|ek|do|teen|char|paanch|panch|das|bees|pachas|"
+              r"pachaas|hundred|thousand|sau|hazaar|hazar|and)[ -]?)+")
+_NUM = r"(?P<num>\d[\d,]*(?:\.\d{1,2})?|" + _NUM_WORDS + r")"
+_PAY_AMOUNT = re.compile(
+    r"^(?:please |i want to |i need to |i have to |help me |can you |let me |now )*pay (?:him |her |them |the shop "
+    r"|the shopkeeper |it )?(?:" + _CUR + r" ?)?" + _NUM.replace("num", "num1") + r"(?: ?" + _CUR + r")?(?: only)?$|"
+    r"\b(?:pay|give|transfer)\b(?! me\b).{0,20}?(?:" + _CUR + r" ?)?" + _NUM.replace("num", "num2") + r" ?" + _CUR + r"|"
+    r"(?:" + _CUR + r" ?)?" + _NUM.replace("num", "num3") + r" ?" + _CUR
+    + r" (?:pay|bhejo|bhej do|dena|de do|do|dene hain|ka payment|ka bhugtan|भेजो|दो|देने|का पेमेंट)", re.I)
+_PAY_ALONE = re.compile(r"^(?:pay|pay now|pay karo|pay kar do|payment|पेमेंट करो)$", re.I)
+_ONES = {"a": 1, "one": 1, "ek": 1, "two": 2, "do": 2, "three": 3, "teen": 3, "four": 4, "char": 4, "five": 5,
+         "paanch": 5, "panch": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "das": 10,
+         "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "bees": 20, "thirty": 30, "forty": 40,
+         "fifty": 50, "pachas": 50, "pachaas": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+_SCALE = {"hundred": 100, "sau": 100, "thousand": 1000, "hazaar": 1000, "hazar": 1000}
+
+
+def _words_to_number(words):
+    """'two hundred fifty' -> 250, 'paanch sau' -> 500, 'hundred' -> 100; None if not a number."""
+    total, cur = 0, 0
+    for w in re.split(r"[ -]+", words.strip()):
+        if not w or w == "and":
+            continue
+        if w in _ONES:
+            cur += _ONES[w]
+        elif w in _SCALE:
+            cur = max(cur, 1) * _SCALE[w]
+            if _SCALE[w] >= 1000:
+                total, cur = total + cur, 0
+        else:
+            return None
+    n = total + cur
+    return n or None
+
+
+def wanted_amount(text):
+    """'pay 100 rupees' -> '100.00'; 'pay two hundred' -> '200.00'; None when no amount is said."""
+    m = _PAY_AMOUNT.search(_clean(text))
+    if not m:
+        return None
+    raw = next(g for g in (m.group("num1"), m.group("num2"), m.group("num3")) if g)
+    raw = raw.strip().replace(",", "")
+    n = raw if re.fullmatch(r"\d+(?:\.\d{1,2})?", raw) else _words_to_number(raw.lower())
+    return link.clean_amount(str(n)) if n else None
+
+
 def _clean(text):
     t = (text or "").lower().replace("’", "'")
     t = re.sub(r"\s+", " ", t).strip(" .?!")
@@ -93,6 +143,7 @@ class UPIHelper:
         self._opened_said = False
         self._checked_db = -1e9
         self._out = []                 # UPIMessages waiting for poll()
+        self.wanted = None             # "pay 100 rupees": the amount the user said ("100.00")
 
     # ------------------------------------------------------------ voice
     def match_command(self, text):
@@ -109,7 +160,7 @@ class UPIHelper:
             return "STATUS"
         if _REPEAT.search(t) and self.payment is not None:
             return "REPEAT"
-        if _SCAN.search(t):
+        if _SCAN.search(t) or _PAY_ALONE.match(t) or wanted_amount(t):
             return "SCAN"
         return None
 
@@ -122,7 +173,10 @@ class UPIHelper:
             self.scanning, self.scan_started = True, now
             self._sighting, self._first_hint_done = None, False
             self._last_hint = now
-            return "Hold the QR code in front of the camera, about a foot away. I'll tell you who it pays."
+            self.wanted = wanted_amount(text)
+            start = f"Okay, {link.rupees(self.wanted)}. " if self.wanted else ""
+            return start + ("Hold the QR code in front of the camera, about a foot away. "
+                            "I'll tell you who it pays.")
         if cmd == "STOP":
             was = self.scanning
             self.scanning = False
@@ -167,7 +221,23 @@ class UPIHelper:
         if isinstance(result, link.NotPayment):
             return result.text
         self.payment, self.payment_at = result, now
-        return link.describe(result) + " " + self._handoff(now)
+        said = link.describe(result) + self._amount_check(result)
+        return said + " " + self._handoff(now)
+
+    def _amount_check(self, p):
+        """The amount the user asked for ("pay 100 rupees") against the code."""
+        want, self.wanted = self.wanted, None
+        if not want:
+            return ""
+        if p.amount:
+            if float(p.amount) == float(want):
+                return f" That matches the {link.rupees(want)} you said."
+            return (f" Careful: you said {link.rupees(want)}, but this code asks for {link.rupees(p.amount)}. "
+                    "Check with the shop before you pay.")
+        if any(k == "sign" for k, _ in p.extra):     # a signed shop code: changing it can make the app refuse
+            return f" Type {link.rupees(want)} in your UPI app."
+        p.amount = want                              # a plain shop code: the amount goes to the UPI app
+        return f" I've filled in {link.rupees(want)} for you."
 
     # ------------------------------------------------------------ camera
     def feed(self, frame, now=None, camera_moving=False):
