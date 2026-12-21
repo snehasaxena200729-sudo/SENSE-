@@ -125,7 +125,23 @@ ROUTES = [
     Route("POST", r"/api/ping", lambda c, m: api.ping(c)),
     Route("POST", r"/api/review/name", lambda c, m: api.review_name(c)),
     Route("POST", r"/api/review/dismiss", lambda c, m: api.review_dismiss(c)),
+    # UPI: link the user's phone (the pay page below)
+    Route("GET", r"/api/upi/phone", lambda c, m: api.upi_phone(c)),
+    Route("POST", r"/api/upi/phone/new", lambda c, m: api.upi_phone_new(c)),
+    Route("POST", r"/api/upi/phone/remove", lambda c, m: api.upi_phone_remove(c)),
 ]
+
+# The user's phone page (upi/): no guardian sign-in. The secret in the link is the key,
+# checked on every request; wrong secrets count towards the sign-in lockout.
+PHONE_TOKEN = r"/pay/([A-Za-z0-9_-]{20,100})"
+PHONE_ROUTES = [
+    Route("GET", PHONE_TOKEN, "page", kind="html"),
+    Route("GET", PHONE_TOKEN + r"/pending", lambda c, m: api.pay_pending(c)),
+    Route("POST", PHONE_TOKEN + r"/opened", lambda c, m: api.pay_opened(c)),
+    Route("POST", PHONE_TOKEN + r"/cancel", lambda c, m: api.pay_cancel(c)),
+    Route("POST", PHONE_TOKEN + r"/message", lambda c, m: api.pay_message(c)),
+]
+_TOKEN_IN_PATH = re.compile(r"^/pay/[^/]+")
 
 
 class SensePortalHandler(http.server.BaseHTTPRequestHandler):
@@ -141,7 +157,7 @@ class SensePortalHandler(http.server.BaseHTTPRequestHandler):
     # ---------------------------------------------------------------- plumbing
     def log_message(self, fmt, *args):   # method + path only: no query strings, cookies or bodies
         try:
-            path = urllib.parse.urlparse(self.path).path
+            path = _TOKEN_IN_PATH.sub("/pay/<secret>", urllib.parse.urlparse(self.path).path)
         except Exception:  # noqa: BLE001
             path = "?"
         sys.stderr.write(f"{time.strftime('%H:%M:%S')} {self.command} {path} {args[1] if len(args) > 1 else ''}\n")
@@ -250,6 +266,8 @@ class SensePortalHandler(http.server.BaseHTTPRequestHandler):
                 if m:
                     route, match = r, m
                     break
+        if route is None and path.startswith("/pay/"):
+            return self._phone(method, path)
         if route is None:
             return self.send_err(HTTPStatus.NOT_FOUND, "Not found")
         conn = None
@@ -267,6 +285,7 @@ class SensePortalHandler(http.server.BaseHTTPRequestHandler):
                 body = self._body(route.max_body)
             ctx = api.Ctx(conn, self.db_file, self.private_base, body=body, query=query,
                           username=session["username"], spawn=self.spawn)
+            ctx.host, ctx.port = self.headers.get("Host"), self.server.server_address[1]
             if route.handler == "password":
                 return self._password(conn, session, body)
             result = route.handler(ctx, match)
@@ -281,6 +300,65 @@ class SensePortalHandler(http.server.BaseHTTPRequestHandler):
             return self.send_err(e.status, e.message)
         except Exception as e:  # noqa: BLE001
             sys.stderr.write(f"dashboard error on {method} {path}: {type(e).__name__}: {e}\n")
+            return self.send_err(HTTPStatus.INTERNAL_SERVER_ERROR, "Something went wrong. Please try again.")
+        finally:
+            if conn is not None:
+                conn.close()
+
+    # ---------------------------------------------------------------- the user's phone (UPI pay page)
+    def _phone_body(self):
+        """JSON as everywhere, plus plain text and form posts: SMS-forwarding apps send those."""
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype in ("", "application/json"):
+            return self._body()
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise api.ApiError("Invalid Content-Length", 400)
+        if n > MAX_BODY:
+            raise api.ApiError("Request too large", 413)
+        raw = (self.rfile.read(n) if n > 0 else b"").decode("utf-8", "replace")
+        if ctype == "text/plain":
+            return {"text": raw}
+        if ctype == "application/x-www-form-urlencoded":
+            return {k: v[0] for k, v in urllib.parse.parse_qs(raw).items()}
+        raise api.ApiError("Send JSON or plain text", 415)
+
+    def _phone(self, method, path):
+        from upi import store as upi_store
+        route, match = None, None
+        for r in PHONE_ROUTES:
+            if r.method == method:
+                m = r.regex.match(path)
+                if m:
+                    route, match = r, m
+                    break
+        if route is None:
+            return self.send_err(HTTPStatus.NOT_FOUND, "Not found")
+        addr = self.client_address[0]
+        if self.limiter.locked(addr):
+            return self.send_err(HTTPStatus.TOO_MANY_REQUESTS, "Too many wrong links. Wait 15 minutes.")
+        conn = None
+        try:
+            conn = self._conn()
+            upi_store.migrate(conn)
+            if not upi_store.phone_token_ok(conn, match.group(1)):
+                self.limiter.failed(addr)
+                return self.send_err(HTTPStatus.NOT_FOUND, "This phone link is not valid. Make a new one in "
+                                     "the SENSE dashboard: Settings, Phone for UPI payments.")
+            if route.kind == "html":
+                return self.send_file(os.path.join(TEMPLATES_DIR, "pay.html"), ctype="text/html")
+            body = {}
+            if method == "POST":
+                if not self._same_origin():
+                    return self.send_err(HTTPStatus.FORBIDDEN, "This request was blocked. Reload the page.")
+                body = self._phone_body()
+            ctx = api.Ctx(conn, self.db_file, self.private_base, body=body, username=None, spawn=self.spawn)
+            return self.send_json(route.handler(ctx, match))
+        except api.ApiError as e:
+            return self.send_err(e.status, e.message, e.extra)
+        except Exception as e:  # noqa: BLE001
+            sys.stderr.write(f"pay page error on {method}: {type(e).__name__}: {e}\n")
             return self.send_err(HTTPStatus.INTERNAL_SERVER_ERROR, "Something went wrong. Please try again.")
         finally:
             if conn is not None:
