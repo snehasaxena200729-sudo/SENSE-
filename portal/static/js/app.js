@@ -11,6 +11,7 @@ import memory from './views/memory.js';
 import homemap from './views/homemap.js';
 import sos from './views/sos.js';
 import reminders from './views/reminders.js';
+import diary from './views/diary.js';
 import settings from './views/settings.js';
 
 const VIEWS = [
@@ -20,6 +21,7 @@ const VIEWS = [
   { id: 'memory', label: 'Environmental Memory', icon: 'box', view: memory },
   { id: 'homemap', label: 'Home Map', icon: 'map', view: homemap },
   { id: 'reminders', label: 'Reminders', icon: 'bell', view: reminders },
+  { id: 'diary', label: 'Daily Diary', icon: 'history', view: diary },
   { id: 'sos', label: 'SOS & Emergency', icon: 'sos', view: sos, cls: 'nav-sos' },
   { id: 'settings', label: 'Settings', icon: 'settings', view: settings },
 ];

@@ -50,6 +50,8 @@ def migrate(conn):
     sos_store.migrate(conn)
     from reminders.manager import migrate as reminders_migrate
     reminders_migrate(conn)
+    from diary.store import migrate as diary_migrate
+    diary_migrate(conn)
     conn.execute("""CREATE TABLE IF NOT EXISTS pending_reviews (
         id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, category TEXT, snapshot_path TEXT,
         timestamp REAL, room TEXT, status TEXT DEFAULT 'PENDING')""")
@@ -564,6 +566,93 @@ def reminders_cancel(ctx, rid):
     if not _reminders(ctx).cancel(rid):
         _bad("No such reminder.", 404)
     return reminders_list(ctx)
+
+
+# ------------------------------------------------------------------ daily memory diary
+_DAY = __import__("re").compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+DIARY_KINDS = {"done": "reminder", "no_answer": "reminder", "missed": "reminder", "visit": "people",
+               "regular": "people", "stranger": "people", "paid": "money", "received": "money", "refund": "money",
+               "failed": "money", "request": "money", "opened": "money", "sos": "sos", "note": "note"}
+
+
+def _diary(ctx):
+    from diary import Diary
+    return Diary(ctx.conn, clock=lambda: ctx.now)
+
+
+def _diary_offset(ctx):
+    """?day=today | yesterday | YYYY-MM-DD (up to 60 days back) -> whole days before today."""
+    day = str(ctx.query.get("day") or "today").strip().lower()
+    if day in ("today", ""):
+        return 0
+    if day == "yesterday":
+        return -1
+    m = _DAY.match(day)
+    if not m:
+        _bad("Choose a day.")
+    try:
+        ts = time.mktime((int(m.group(1)), int(m.group(2)), int(m.group(3)), 12, 0, 0, 0, 0, -1))
+    except (OverflowError, ValueError):
+        _bad("Choose a day.")
+    lt = time.localtime(ctx.now)
+    noon = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 12, 0, 0, 0, 0, -1))
+    off = int(round((ts - noon) / 86400))
+    if off > 0 or off < -60:
+        _bad("Choose a day in the last 60 days.")
+    return off
+
+
+def diary_get(ctx):
+    d = _diary(ctx)
+    off = _diary_offset(ctx)
+    rep = d.report(ctx.now, off)
+    start, _ = d.bounds(ctx.now, off)
+    lt = time.localtime(start + 43200)
+    on, minutes = d.nightly()
+    entries = []
+    for e, line in zip(rep["entries"], d.sentences(rep["entries"])):
+        entries.append({"ts": e["ts"], "kind": e["kind"], "group": DIARY_KINDS.get(e["kind"], "other"), "text": line,
+                        "note_id": e.get("id") if e["kind"] == "note" else None})
+    counts = {}
+    for x in entries:
+        counts[x["group"]] = counts.get(x["group"], 0) + 1
+    return {"date": f"{lt.tm_year:04d}-{lt.tm_mon:02d}-{lt.tm_mday:02d}", "offset": off,
+            "label": "Today" if off == 0 else "Yesterday" if off == -1 else time.strftime("%A %d %B", lt),
+            "entries": entries, "spoken": rep["spoken"], "spent": rep["spent"], "counts": counts,
+            "nightly": {"on": on, "time": f"{minutes // 60:02d}:{minutes % 60:02d}"}}
+
+
+def diary_note_add(ctx):
+    """{text}: a note in today's diary, said as "your guardian noted: ..."."""
+    from diary.store import NOTE_MAX, clean_note
+    text = clean_note(ctx.body.get("text"))
+    if not text:
+        _bad(f"Write the note (at most {NOTE_MAX} characters).")
+    _diary(ctx).add_note(text, ctx.now, source="guardian")
+    ctx.query = {"day": "today"}
+    return diary_get(ctx)
+
+
+def diary_note_delete(ctx, nid):
+    from diary.store import delete_note
+    if not delete_note(ctx.conn, nid):
+        _bad("No such note.", 404)
+    return diary_get(ctx)
+
+
+def diary_nightly_set(ctx):
+    """{on: bool, time: "HH:MM" between 17:00 and 23:59}"""
+    on = bool(ctx.body.get("on"))
+    m = _TIME.match(str(ctx.body.get("time") or "21:00").strip())
+    if not m:
+        _bad("Choose a time.")
+    minutes = int(m.group(1)) * 60 + int(m.group(2))
+    try:
+        _diary(ctx).set_nightly(on, minutes)
+    except ValueError:
+        _bad("Choose a time between 5 PM and midnight.")
+    ctx.query = {"day": "today"}
+    return diary_get(ctx)
 
 
 # ------------------------------------------------------------------ home map (2D editor + 3D view)
