@@ -374,3 +374,19 @@ a.btn { text-decoration: none; }
 .homemap-measured p { margin: 0; }
 .homemap-undo { gap: 4px; }
 .break { word-break: break-all; }
+
+/* Home map: new map from a floor plan picture */
+.modal.modal-wide { width: min(1040px, 100%); max-height: calc(100vh - 32px); overflow: auto; }
+.homemap-import-pic { border: 1px solid var(--line-2); border-radius: 12px; overflow: hidden; background: #fff; }
+.homemap-import-svg { display: block; width: 100%; height: auto; max-height: 52vh; }
+.homemap-import-svg.drawing { cursor: crosshair; }
+.homemap-import-label { fill: #0b1120; font-weight: 700; paint-order: stroke; stroke: rgba(255, 255, 255, 0.85); stroke-width: 4px; pointer-events: none; }
+.homemap-import-label.gate { fill: #92400e; }
+.homemap-import-door { fill: var(--ok); stroke: #0b1120; stroke-width: 2px; }
+.homemap-import-door.outside { fill: var(--amber); }
+.homemap-import-door.gate { fill: var(--rose); }
+.homemap-import-new { fill: rgba(34, 211, 238, 0.2); stroke: var(--cyan); }
+.homemap-import-room { gap: 8px; flex-wrap: nowrap; }
+.homemap-import-room .input { flex: 1; }
+.homemap-import-h { font-size: 14px; margin: 4px 0 0; }
+.input.sm { padding: 4px 8px; font-size: 13px; }

@@ -3,7 +3,8 @@
 // answer "what is in the kitchen?" and "how big is this room?". The walking routes
 // (home_plan.json) never change here, so directions keep working whatever is drawn.
 import * as api from '../api.js';
-import { h, icon, mount, loading, errorState, card, badge, toast, modal, ago, dateTime } from '../ui.js';
+import { h, icon, mount, loading, errorState, card, badge, toast, modal, ago, dateTime, confirmDialog } from '../ui.js';
+import { openImport } from './homemap_import.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const SNAP = 0.5;
@@ -1096,6 +1097,46 @@ export default function homemap(el) {
         h('p', { class: 'muted small' }, 'Pink dots on the 3D map show where SENSE last saw things. Turn them off with Show objects.')));
   }
 
+  // ---------------------------------------------------------------- a whole new plan (from a picture)
+  function useNewMap(fresh) {
+    data = fresh;
+    draft = clone(data.layout);
+    undoStack = []; redoStack = []; lastSnap = JSON.stringify(draft);
+    try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
+    live = { nav: data.nav || null, objects: data.objects || [], running: !!data.running };
+    selected = null; testRoute = null; testCardEl = null; vbFixed = null;
+    if (viewer) { viewer.dispose(); viewer = null; }
+    render();
+    const main = document.getElementById('main');
+    if (main) main.scrollTo(0, 0);
+    window.scrollTo(0, 0);
+  }
+
+  function plansCard() {
+    const ps = data.plans || [];
+    return card('map', 'Floor plans', data.plan_from_picture ? 'In use: made from a picture' : 'In use: the original floor plan',
+      h('div', { class: 'stack' },
+        h('p', { class: 'muted small' }, 'Upload a picture of a floor plan and SENSE makes the rooms, doors and walking routes from it.'),
+        h('div', { class: 'row' }, h('button', { class: 'btn sm', type: 'button', id: 'hm-new-from-picture', onclick: () => {
+          if (dirty()) { toast('Save or discard your changes first.', 'error'); return; }
+          openImport({ onDone: useNewMap });
+        } }, icon('image', 'sm'), 'New map from a picture')),
+        ps.length ? h('div', { class: 'list' }, ps.slice(0, 5).map((p) => h('div', { class: 'list-item' },
+          h('div', { class: 'main-text' }, h('div', { class: 'title' }, p.original ? 'The original floor plan' : 'A plan from a picture'),
+            h('div', { class: 'meta' }, `In use until ${dateTime(p.at)}`)),
+          h('button', { class: 'btn ghost sm', type: 'button', onclick: () => restorePlan(p) }, icon('history', 'sm'), 'Go back to it')))) : null));
+  }
+
+  async function restorePlan(p) {
+    const ok = await confirmDialog({ heading: 'Go back to this floor plan?',
+      text: 'SENSE will use this plan and its map again. The one in use now is kept here too.', confirmLabel: 'Go back' });
+    if (!ok) return;
+    let fresh;
+    try { fresh = await api.post('/api/homemap/plan_restore', { id: p.id }); } catch (e) { toast(e.message, 'error'); return; }
+    useNewMap(fresh);
+    toast('Back to the earlier floor plan.', 'ok');
+  }
+
   // ---------------------------------------------------------------- earlier maps
   function versionsCard() {
     const vs = data.versions || [];
@@ -1847,6 +1888,7 @@ export default function homemap(el) {
       doorsCard() || '',
       wallsCard() || '',
       versionsCard(),
+      plansCard(),
       card('home', 'Rooms', 'Tap a room to select it', h('div', { class: 'list' }, data.rooms.map((meta) => {
         const r = draft.rooms[meta.key];
         const n = data.items.filter((i) => i.room_key === meta.key).length;

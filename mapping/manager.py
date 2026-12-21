@@ -23,7 +23,7 @@ from . import phrases as P
 from . import replies as R
 from .config import MappingConfig
 from .doors import DoorLinks
-from .floorplan import FloorPlan, layout_path
+from .floorplan import FloorPlan, layout_path, local_plan_path
 from .home_model import HomeModel
 from .navigate import Navigator
 from .fingerprint import Embedder, orb_features, pack, sharpness, unpack
@@ -443,8 +443,11 @@ class HomeMap:
 
     @staticmethod
     def _layout_mtime():
-        path = layout_path()
-        return os.path.getmtime(path) if os.path.isfile(path) else None
+        """Changes when the dashboard saves a map or makes a new plan from a picture."""
+        out = []
+        for path in (layout_path(), local_plan_path()):
+            out.append(os.path.getmtime(path) if os.path.isfile(path) else None)
+        return tuple(out)
 
     def refresh_plan(self):
         """A map saved on the dashboard can MOVE things (a new walking spot for the stove):

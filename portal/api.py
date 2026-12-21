@@ -607,6 +607,10 @@ def _home_payload(ctx, model):
     out["places"] = sorted({r["name"] for r in model.plan.rooms.values()}
                            | {p["name"] for p in model.plan.places.values()})
     out["versions"] = versions()[:20]
+    from mapping.floorplan import local_plan_path
+    from mapping.plan_from_image import plans
+    out["plans"] = plans()
+    out["plan_from_picture"] = os.path.isfile(local_plan_path())
     out["has_background"] = bool(_background_path(ctx, must_exist=True))
     return out
 
@@ -664,6 +668,60 @@ def _background_path(ctx, must_exist=False):
 
 def homemap_background(ctx):
     return _background_path(ctx, must_exist=True)
+
+
+def _jpeg_from_body(ctx):
+    import base64
+    raw = ctx.body.get("image")
+    prefix = "data:image/jpeg;base64,"
+    if not isinstance(raw, str) or not raw.startswith(prefix):
+        raise ApiError("Send the floor plan picture as a JPEG.")
+    try:
+        data = base64.b64decode(raw[len(prefix):], validate=True)
+    except ValueError:
+        raise ApiError("The picture could not be read.")
+    if not data.startswith(b"\xff\xd8") or len(data) > 2_500_000:
+        raise ApiError("The picture must be a JPEG under 2.5 MB.")
+    return data
+
+
+def homemap_detect(ctx):
+    """New map from a picture, step 1: keep the picture and say what was found in it."""
+    from mapping.floorplan import PlanError
+    from mapping.plan_from_image import detect
+    data = _jpeg_from_body(ctx)
+    try:
+        found = detect(data)
+    except PlanError as e:
+        raise ApiError(str(e))
+    except ImportError:
+        raise ApiError("Reading floor plans needs OpenCV (pip install opencv-python).", 500)
+    paths.ensure_private_dir(ctx.base)
+    paths.write_private_bytes(_background_path(ctx), data)
+    found["version"] = int(ctx.now)
+    return found
+
+
+def homemap_from_image(ctx):
+    """New map from a picture, step 2: the rooms and doors the guardian checked become the map."""
+    from mapping.floorplan import PlanError
+    from mapping.plan_from_image import build, install
+    try:
+        plan, layout = build(ctx.body.get("spec"))
+        model = install(plan, layout)
+    except PlanError as e:
+        raise ApiError(str(e))
+    return _home_payload(ctx, model)
+
+
+def homemap_plan_restore(ctx):
+    from mapping.floorplan import PlanError
+    from mapping.plan_from_image import restore
+    try:
+        restore(ctx.body.get("id"))
+    except PlanError as e:
+        raise ApiError(str(e), 404)
+    return _home_payload(ctx, _home_model())
 
 
 def homemap_background_set(ctx):
