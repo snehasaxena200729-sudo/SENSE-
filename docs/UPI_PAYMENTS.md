@@ -87,6 +87,64 @@ Understood bank formats include SBI, HDFC, ICICI, Axis, Kotak, PNB and Bank of B
 "Acct XX123 debited for Rs 250.00; SHARMA STORES credited") and app notifications ("You paid ₹250
 to Sharma Stores").
 
+## Scam guard: "is this code safe to pay?"
+
+Before a scanned code goes to the phone, `upi/guard.py` checks it against the user's **trusted
+payees** (family and friends added on the dashboard, shops saved by voice) and **every payment
+SENSE has seen go out** (six months). It then says one of four things:
+
+| Level | When | What SENSE says | Sent to the phone? |
+| --- | --- | --- | --- |
+| known | a trusted payee, or one paid before, nothing odd | "This is Mom's UPI ID, from your trusted payees." / "You've paid Sharma Stores 6 times before." | yes |
+| new | never paid before, nothing odd | "You haven't paid this UPI ID before." | yes |
+| caution | something to check | "Careful. You usually pay Ramesh Tea Stall about 25 rupees. This one is 250 rupees. That's one zero more than usual." | yes, with the warning on the phone page |
+| danger | looks like a scam | **said first**: "Warning. This code could be a scam. This UPI ID looks like Sharma Stores', sharmastores, at ok axis, but it is not the same. It could be a fake sticker over the real code. I haven't sent it to your phone. If you're sure, say: send it anyway." | **no**, until "send it anyway" |
+
+Scam signs (danger):
+
+* **Look-alike UPI ID**: one or two letters away from a trusted or regular payee's (`sharrnastores`
+  for `sharmastores`, `0` for `o`, a letter added, dropped or swapped, a dot, a faked bank like
+  `@0kaxis`). This is the fake-sticker-over-the-real-QR scam. Phone-number IDs one digit apart
+  are different people, so they are not flagged.
+* **Borrowed name**: the name of a trusted payee or regular shop on a UPI ID never seen for them.
+* **Scam words** in the name or note: refund, cashback, KYC, customer care, helpline, lottery,
+  prize, "receive money", police, income tax, customs, processing fee, "work from home" and their
+  Hindi forms (रिफंड, इनाम, केवाईसी, पैसे पाने के लिए...). Each says why ("Scanning a QR code never
+  gives you money", "Police and government offices never ask for money by QR code").
+* **A bank or the government on a personal UPI ID**: "State Bank of India" on `98xxxxxx10@ybl`.
+  Shops named after a brand ("Airtel Gallery", "Jio Point") are not flagged; a signed merchant code
+  is not flagged.
+* **Foreign look-alike letters** (Cyrillic "Ѕ" in "Ѕharma Stores").
+* **"Pay Mom 500"** and the code isn't Mom's saved UPI ID or phone number.
+
+Things to check (caution): an unusual amount for this payee (an extra zero is named), 10,000
+rupees or more to someone new, over the 1 lakh UPI limit, the same payee paid in the last 15
+minutes ("make sure you're not paying twice"), a known UPI ID whose name changed, the same name
+at a different bank, or an unknown code with no name.
+
+Voice commands:
+
+| Say | What SENSE does |
+| --- | --- |
+| "Pay Mom" / "Pay Mom 500" / "Pay Sharma Stores" | Scans, and checks the code is that trusted payee's |
+| "Send it anyway" / "Pay anyway" / "I'm sure, send it" / "Phir bhi bhejo" | Sends a held code to the phone (with the warning on the page) |
+| "Why did you warn me?" / "Is this safe?" / "Kya ye safe hai?" | The reasons again |
+| "Trust this shop" / "Save this payee as milkman" | Adds the scanned code to the trusted payees |
+| "Forget this shop" | Takes it off |
+| "Who do I trust?" | Lists the trusted payees |
+
+The guard commands work for 5 minutes after a scan. **Dashboard → Settings → Trusted payees**
+adds family by name and UPI ID or phone number (a contact's phone-number UPI ID, like
+`9876543210@ybl`, counts as theirs). The payment history is built from payment messages and from
+Pay taps on the phone page, each payment counted once.
+
+SENSE never blocks a payment for good: the user always decides. Only the UPI ID, name, amount and
+time of a payment are kept, for six months.
+
+Tests: `upi/tests/test_guard.py` and the 10,000-case stress test `python tools/stress_upi_guard.py`
+(trusted, regular and new payees, look-alikes, borrowed names, scam words, bank names, amounts,
+paying twice, "pay Mom", the whole voice flow, other commands not taken, random junk).
+
 ## Privacy and security
 
 * The phone link holds a long random secret. It is shown once on the dashboard and stored
@@ -103,9 +161,11 @@ to Sharma Stores").
 | `upi/link.py` | Reads a QR payload (UPI link or Bharat QR), rebuilds a clean link, says amounts and UPI IDs |
 | `upi/scanner.py` | Finds and reads a QR code in a camera frame (OpenCV), and the "move it" hints |
 | `upi/confirm.py` | Reads bank SMS / app notifications and compares them with the scanned code |
-| `upi/store.py` | The tables SENSE and the dashboard share: hand-offs, payment messages, phone link |
+| `upi/store.py` | The tables SENSE and the dashboard share: hand-offs, payment messages, phone link, trusted payees, payment history |
+| `upi/guard.py` | The scam guard: is this code a trusted payee, a look-alike, a scam? |
 | `upi/helper.py` | The voice commands and the per-frame scanning, wired into `sense_master.py` |
 | `portal/templates/pay.html`, `portal/static/js/pay.js` | The phone page |
 
-Tests: `python -m unittest discover -s upi/tests -t .` and `portal/tests/test_upi_phone.py`.
+Tests: `python -m unittest discover -s upi/tests -t .`, `portal/tests/test_upi_phone.py` and
+`python tools/stress_upi_guard.py` (10,000 cases).
 Real app on a clip: `python tools/smoke_run.py clip.mp4 210 "scan the qr code@30" "spell it@170"`.

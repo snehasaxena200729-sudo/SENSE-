@@ -30,11 +30,12 @@ import re
 import time
 from collections import namedtuple
 
-from . import confirm, link, store
+from . import confirm, guard, link, store
 
 UPIMessage = namedtuple("UPIMessage", "text is_answer key")
 
 SCAN_TIMEOUT_S = 25.0
+DOUBLE_RECORD_S = 120        # a payment message this soon after one for the same UPI ID and amount is the same payment
 LOOK_EVERY_S = 0.25          # QR decoding a few times a second is plenty
 HINT_EVERY_S = 4.0
 FIRST_HINT_S = 6.0           # nothing found yet: how to hold it
@@ -63,6 +64,26 @@ _STATUS = re.compile(r"\b(?:did|has|was|is)\b.{0,12}\b(?:payment|it|money|transa
                      r"\b(?:go(?:ne)? through|went through|succe\w*|done|work(?:ed)?|paid|complete\w*)\b|"
                      r"\bpayment status\b|\blast payment\b|\b(?:payment|paise) (?:hua|hui|ho gaya|ho gayi|gaye|gaya)\b|"
                      r"पेमेंट हुआ|पेमेंट हो गया|पेमेंट गया|पैसे गए|पैसे चले गए", re.I)
+
+# Scam guard (guard.py) commands.
+_PAYEE = r"(?:shop|store|payee|person|upi ?id|upi|code|qr(?: code)?|merchant|vendor|dukaan|dukan)"
+_ANYWAY = re.compile(r"\b(?:send|pay|open|put)\b.{0,15}\b(?:anyway|anyways|regardless|still)\b|"
+                     r"\bi'?m sure\b.{0,15}\b(?:send|pay)\b|\b(?:phir bhi|fir bhi)\b.{0,12}\b(?:bhejo|bhej do|pay)\b|"
+                     r"\b(?:bhejo|bhej do|pay karo)\b.{0,6}\b(?:phir bhi|fir bhi)\b|फिर भी भेजो", re.I)
+_TRUST = re.compile(r"\b(?:trust|save|remember|add)\b (?:this|that|the) " + _PAYEE +
+                    r"\b(?: (?:as|named|called) (?P<label>[\w .'-]{1,40}))?(?: (?:to|in) (?:my )?(?:trusted|contacts)\b.*)?$|"
+                    r"\b(?:trust|save) (?:this|that|it)$|\bi trust (?:this|that|them|it)\b|"
+                    r"\b(?:yeh|ye) (?:dukaan|dukan|shop) (?:yaad rakho|save karo)\b", re.I)
+_UNTRUST = re.compile(r"\b(?:forget|remove|delete|untrust)\b (?:this|that|the) " + _PAYEE +
+                      r"\b(?: from (?:my )?trusted\b.*)?$|\b(?:don'?t|do not|stop) trust(?:ing)? (?:this|that|it|them)\b|"
+                      r"\buntrust\b", re.I)
+_LIST_TRUSTED = re.compile(r"\bwho do i trust\b|\b(?:list|tell me|read|say|what are|who are)\b.{0,10}\btrusted\b|"
+                           r"\btrusted (?:payees|contacts|shops|people|list)\b", re.I)
+_WHY = re.compile(r"\bwhy\b.{0,30}\b(?:warn\w*|scam|careful|suspicious|held|hold|danger\w*|fake|not send|didn'?t send|"
+                  r"stop\w*)\b|\bis (?:it|this|that)(?: code| payment)? (?:safe|a scam|fake|real|genuine|okay to pay|"
+                  r"ok to pay|safe to pay)\b|\b(?:kya )?(?:ye|yeh) (?:safe|sahi|asli) hai\b|\bscam (?:hai|to nahi)\b", re.I)
+_PAY_NAMED = re.compile(r"^(?:please |i want to |i need to |i have to |help me |can you |let me |now )*"
+                        r"(?:pay|send money to|send (?:rs\.? ?|₹ ?)?\d[\d,]* (?:rupees? )?to|transfer (?:money )?to)\b", re.I)
 
 
 # "Pay 100 rupees" / "pay rs 250" / "pay two hundred" / "100 rupaye bhejo": scan, and remember the
@@ -144,6 +165,18 @@ class UPIHelper:
         self._checked_db = -1e9
         self._out = []                 # UPIMessages waiting for poll()
         self.wanted = None             # "pay 100 rupees": the amount the user said ("100.00")
+        self.wanted_payee = None       # "pay Mom": the trusted payee the user named (a store row)
+        self.verdict = None            # the scam guard's Verdict for self.payment
+        self.held = False              # the guard held this payment back: "send it anyway" sends it
+        self._learned = set()          # payment message ids already added to the history
+        self._last_handoff = None      # (id, Payment) of the last hand-off, for the history
+
+    def _trusted(self):
+        try:
+            return store.list_trusted(self.conn)
+        except Exception as e:  # noqa: BLE001
+            print(f"UPI trusted list error: {e}")
+            return []
 
     # ------------------------------------------------------------ voice
     def match_command(self, text):
@@ -152,6 +185,18 @@ class UPIHelper:
             return None
         if _STOP.search(t):
             return "STOP"
+        # Scam-guard commands only in the minutes after a scan ("trust this" an hour later is about something else).
+        recent = self.payment is not None and self.clock() - self.payment_at <= store.HANDOFF_TTL_S
+        if recent and _ANYWAY.search(t):
+            return "SEND_ANYWAY"
+        if recent and _WHY.search(t):
+            return "WHY"
+        if recent and _UNTRUST.search(t):
+            return "UNTRUST"
+        if recent and _TRUST.search(t):
+            return "TRUST"
+        if _LIST_TRUSTED.search(t):
+            return "LIST_TRUSTED"
         if _SPELL.search(t) and self.payment is not None:
             return "SPELL"
         if _SEND.search(t):
@@ -162,7 +207,20 @@ class UPIHelper:
             return "REPEAT"
         if _SCAN.search(t) or _PAY_ALONE.match(t) or wanted_amount(t):
             return "SCAN"
+        if _PAY_NAMED.match(t) and guard.find_label(t, self._trusted()) is not None:   # "pay mom", "pay sharma stores"
+            return "SCAN"
         return None
+
+    def _wanted(self, text):
+        """(amount, trusted payee) from "pay Mom 500" / "pay 100 rupees"."""
+        payee = guard.find_label(text, self._trusted()) if _PAY_NAMED.match(_clean(text)) or \
+            re.search(r"\b(?:pay|bhejo|send|transfer|de do|dena)\b", _clean(text)) else None
+        rest = _clean(text)
+        if payee is not None:
+            lab = re.escape(payee["label"].lower())
+            rest = re.sub(r"(?:\bto )?\b" + lab + r"(?:'s)?\b", " ", rest)
+            rest = re.sub(r" +", " ", rest).strip()
+        return wanted_amount(rest), payee
 
     def handle(self, text, now=None):
         cmd = self.match_command(text)
@@ -173,8 +231,10 @@ class UPIHelper:
             self.scanning, self.scan_started = True, now
             self._sighting, self._first_hint_done = None, False
             self._last_hint = now
-            self.wanted = wanted_amount(text)
-            start = f"Okay, {link.rupees(self.wanted)}. " if self.wanted else ""
+            self.wanted, self.wanted_payee = self._wanted(text)
+            to = f" to {self.wanted_payee['label']}" if self.wanted_payee else ""
+            start = f"Okay, {link.rupees(self.wanted)}{to}. " if self.wanted else (f"Okay, paying {self.wanted_payee['label']}. "
+                                                                              if self.wanted_payee else "")
             return start + ("Hold the QR code in front of the camera, about a foot away. "
                             "I'll tell you who it pays.")
         if cmd == "STOP":
@@ -189,10 +249,38 @@ class UPIHelper:
             return f"The UPI ID is: {link.spelled_vpa(self.payment.vpa)}."
         if cmd == "REPEAT":
             return link.describe(self.payment)
-        if cmd == "SEND":
+        if cmd in ("SEND", "SEND_ANYWAY"):
             if self.payment is None or now - self.payment_at > store.HANDOFF_TTL_S:
                 return "Scan the shop's QR code first. Say: scan the QR code."
+            if self.held and cmd == "SEND":
+                return ("I held this payment back because it could be a scam. " + " ".join(self.verdict.reasons) +
+                        " If you're sure, say: send it anyway.")
+            if self.held:
+                self.held = False
+                return "Okay, you've decided. " + self._handoff(now)
             return self._handoff(now)
+        if cmd == "WHY":
+            v = self.verdict
+            if v is None:
+                return "I haven't checked a code yet."
+            if v.level in ("danger", "caution"):
+                first = "This code could be a scam. " if v.level == "danger" else "This code needs a check. "
+                return first + " ".join(v.reasons)
+            return "I found nothing wrong with this code. " + guard.say(v)[1] + " " + SAFETY
+        if cmd == "TRUST":
+            return self._trust(text, now)
+        if cmd == "UNTRUST":
+            n = store.remove_trusted(self.conn, vpa=self.payment.vpa)
+            return ("Okay, I've taken it off your trusted payees." if n else
+                    "This UPI ID isn't in your trusted payees.")
+        if cmd == "LIST_TRUSTED":
+            rows = self._trusted()
+            if not rows:
+                return ("You have no trusted payees yet. Add family on the SENSE dashboard, or after scanning a "
+                        "shop's code say: trust this shop.")
+            names = [r["label"] for r in rows]
+            more = f", and {len(names) - 10} more" if len(names) > 10 else ""
+            return f"Your trusted payees: {', '.join(names[:10])}{more}."
         if cmd == "STATUS":
             since = self.payment_at - 60 if self.payment is not None else now - EXPECT_FOR_S
             c = store.latest_confirmation(self.conn, since=since)
@@ -203,12 +291,31 @@ class UPIHelper:
             return self._say_confirmation(c, now)
         return None
 
+    def _trust(self, text, now):
+        m = _TRUST.search(_clean(text))
+        label = (m.group("label") or "").strip() if m and m.groupdict().get("label") else ""
+        label = link.nice_name(label) if label else link.nice_name(self.payment.name)
+        if not label:
+            return "This code has no name. Say: save this payee as, and then a name, like: save this payee as milkman."
+        try:
+            store.add_trusted(self.conn, label, vpa=self.payment.vpa, payee_name=self.payment.name,
+                              source="voice", now=now)
+        except ValueError as e:
+            return str(e)
+        warn = " You saved it even though I warned you, so check it with them in person." if \
+            self.verdict is not None and self.verdict.level == "danger" else ""
+        if self.verdict is not None:
+            self.verdict.known_as = label
+        return f"Okay, {label} is now a trusted payee. Next time I'll tell you it's them.{warn}"
+
     # ------------------------------------------------------------ hand-off
     def _handoff(self, now):
         if not store.has_phone(self.conn):
             return ("To pay, open your UPI app and choose pay to UPI ID. Say: spell it, to hear the UPI ID "
                     "letter by letter. " + SAFETY)
-        self.handoff_id = store.add_handoff(self.conn, self.payment, link.to_upi_uri(self.payment), now)
+        warning = guard.spoken_warning(self.verdict) if self.verdict is not None else ""
+        self.handoff_id = store.add_handoff(self.conn, self.payment, link.to_upi_uri(self.payment), now, warning)
+        self._last_handoff = (self.handoff_id, self.payment)
         self._opened_said = False
         if store.phone_online(self.conn, now):
             return "I've sent it to your phone. On the SENSE page, double-tap Pay to open your UPI app. " + SAFETY
@@ -221,8 +328,29 @@ class UPIHelper:
         if isinstance(result, link.NotPayment):
             return result.text
         self.payment, self.payment_at = result, now
+        want, payee = self.wanted, self.wanted_payee
+        self.wanted_payee = None
         said = link.describe(result) + self._amount_check(result)
-        return said + " " + self._handoff(now)
+        try:
+            v = guard.check(result, self._trusted(), store.paid_history(self.conn, now - store.PAID_KEEP_S), now,
+                            wanted_payee=payee, amount=want)
+        except Exception as e:  # noqa: BLE001  (the guard must never stop a payment being read)
+            print(f"UPI scam guard error: {e}")
+            v = None
+        self.verdict, self.held = v, False
+        if v is None:
+            return said + " " + self._handoff(now)
+        if payee is not None and not (payee.get("vpa") or payee.get("phone")) and v.level != "danger":
+            said += (f" I don't have {guard.possessive(payee['label'])} UPI ID saved, so I can't check this is theirs.")
+        phone = store.has_phone(self.conn)
+        before, after = guard.say(v, has_phone=phone)
+        if v.hold:
+            self.held = phone
+            out = before + " " + said
+            if not phone:
+                out += " " + SAFETY
+            return out
+        return said + (" " + after if after else "") + " " + self._handoff(now)
 
     def _amount_check(self, p):
         """The amount the user asked for ("pay 100 rupees") against the code."""
@@ -268,7 +396,33 @@ class UPIHelper:
             h = store.latest_handoff(self.conn, now - EXPECT_FOR_S)
             if h is not None:
                 expected = link.Payment(vpa=h["vpa"], name=h["name"] or "", amount=h["amount"] or "")
+        self._learn(c, conf, expected, now)
         return confirm.speak(conf, expected)
+
+    def _learn(self, c, conf, expected, now):
+        """A "paid" message goes into the payment history the scam guard checks against."""
+        if conf.kind != "paid" or c.get("id") in self._learned:
+            return
+        self._learned.add(c.get("id"))
+        try:
+            vpa = name = ""
+            if expected is not None and confirm.same_party(conf.party, expected) is not False and \
+                    (not expected.amount or not conf.amount or expected.amount == conf.amount):
+                vpa, name = expected.vpa, expected.name
+            elif "@" in (conf.party or ""):
+                vpa = conf.party
+            if not vpa:
+                return
+            hid = None
+            if self._last_handoff and self._last_handoff[1].vpa.lower() == vpa.lower():
+                hid = self._last_handoff[0]
+            if hid is None:   # the same message forwarded twice (SMS and app notification)
+                for h in store.paid_history(self.conn, now - DOUBLE_RECORD_S):
+                    if h["vpa"] == vpa.lower() and (h.get("amount") or "") == (conf.amount or ""):
+                        return
+            store.record_paid(self.conn, vpa, name, conf.amount, now, "message", hid)
+        except Exception as e:  # noqa: BLE001
+            print(f"UPI history error: {e}")
 
     def _check_db(self, now):
         if now - self._checked_db < CHECK_DB_EVERY_S:
@@ -279,6 +433,9 @@ class UPIHelper:
                 state, _ = store.handoff_state(self.conn, self.handoff_id)
                 if state == "opened":
                     self._opened_said = True
+                    if self._last_handoff and self._last_handoff[0] == self.handoff_id:
+                        p = self._last_handoff[1]
+                        store.record_paid(self.conn, p.vpa, p.name, p.amount, now, "opened", self.handoff_id)
                     self._out.append(UPIMessage("Your UPI app is opening on your phone. " + SAFETY, False,
                                                 "upi-opened"))
                 elif state in ("expired", "cancelled", "replaced", None):
