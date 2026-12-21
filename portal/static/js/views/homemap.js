@@ -457,7 +457,9 @@ export default function homemap(el) {
         title: 'Undo (Ctrl+Z)', onclick: () => undoRedo(true) }, 'Undo'),
       h('button', { class: 'btn ghost sm', type: 'button', disabled: !redoStack.length, title: 'Redo (Ctrl+Y)',
         onclick: () => undoRedo(false) }, 'Redo'));
-    status.replaceChildren(ur,
+    const upload = h('button', { class: 'btn sm', type: 'button', id: 'hm-upload-plan-top', onclick: startImport,
+      title: 'Upload a floor plan picture and SENSE makes a new 2D and 3D map from it' }, icon('image', 'sm'), 'Upload floor plan');
+    status.replaceChildren(upload, ur,
       cur ? badge(`SENSE: in ${data.rooms.find((r) => r.key === cur).name}`, 'ok', true) : badge('Room not known right now', ''),
       dirty() ? badge('Unsaved changes', 'amber') : badge(data.saved ? 'Saved' : 'Worked out from the floor plan', ''),
       save || '');
@@ -1112,15 +1114,18 @@ export default function homemap(el) {
     window.scrollTo(0, 0);
   }
 
+  function startImport() {
+    if (dirty()) { toast('Save or discard your changes first.', 'error'); return; }
+    openImport({ onDone: useNewMap });
+  }
+
   function plansCard() {
     const ps = data.plans || [];
     return card('map', 'Floor plans', data.plan_from_picture ? 'In use: made from a picture' : 'In use: the original floor plan',
       h('div', { class: 'stack' },
         h('p', { class: 'muted small' }, 'Upload a picture of a floor plan and SENSE makes the rooms, doors and walking routes from it.'),
-        h('div', { class: 'row' }, h('button', { class: 'btn sm', type: 'button', id: 'hm-new-from-picture', onclick: () => {
-          if (dirty()) { toast('Save or discard your changes first.', 'error'); return; }
-          openImport({ onDone: useNewMap });
-        } }, icon('image', 'sm'), 'New map from a picture')),
+        h('div', { class: 'row' }, h('button', { class: 'btn sm', type: 'button', id: 'hm-new-from-picture', onclick: startImport },
+          icon('image', 'sm'), 'New map from a picture')),
         ps.length ? h('div', { class: 'list' }, ps.slice(0, 5).map((p) => h('div', { class: 'list-item' },
           h('div', { class: 'main-text' }, h('div', { class: 'title' }, p.original ? 'The original floor plan' : 'A plan from a picture'),
             h('div', { class: 'meta' }, `In use until ${dateTime(p.at)}`)),
