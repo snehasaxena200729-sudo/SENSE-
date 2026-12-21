@@ -295,3 +295,25 @@ walk from the door into the room, saved as `door_walks`:
 
 `floorplan.apply_doors` replaces the door's old walks with these two. A change that
 leaves a room unreachable, or joins it to another room without its door, is refused.
+
+### Hazards, test routes, live map, earlier maps and real sizes
+
+- **Hazards** (`hazards` in `home_layout.json`: kind stairs / step / wet / low / edge / other,
+  x, y, a short note). `HomeModel.hazard_walks()` finds every walk within 1.2 steps of a
+  hazard; `Navigator(plan, hazards)` adds "Careful: stairs (two steps down) on the way." to
+  that stretch of the directions. The manager loads them with the plan.
+- **Test a route**: `POST /api/homemap/route {from, to}` runs the same `Navigator` on the
+  saved map and returns every line SENSE would speak, plus the route's spots to draw.
+- **Live map**: `Navigator.progress()` (goal, route, the spot the user last reached, steps
+  left) goes into the dashboard heartbeat as `nav`; `GET /api/homemap/live` returns it with
+  SENSE's object memory (`environmental_memory`, `object_rooms`, last five `events`), and the
+  page polls it every 3 seconds.
+- **Floor plan picture**: uploaded once (made a JPEG of at most 1600 px in the browser) to
+  `private_data/homemap/background.jpg`; where it sits is `background` in the layout.
+- **Earlier maps**: every save first copies the old `home_layout.json` into
+  `home_layout_history/` (the newest 20 are kept, gitignored). The dashboard can open one,
+  then Save brings it back. Undo / redo (Ctrl+Z / Ctrl+Y) work inside the page.
+- **Real sizes**: `home_model.record_room_size(room, width_m, depth_m, source)` (or
+  `HomeMap.report_room_size`) is the hook for a depth sensor. It stores `measured` in the
+  layout; the dashboard shows it and resizes the room only when the guardian taps
+  "Use the measured size".

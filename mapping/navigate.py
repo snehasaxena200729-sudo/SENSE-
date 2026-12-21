@@ -174,8 +174,12 @@ class Step:
 
 
 class Navigator:
-    def __init__(self, plan):
+    def __init__(self, plan, hazards=None):
         self.plan = plan
+        # {"a|b": ["the stairs", ...]}: hazards the guardian marked near a walk
+        # (home_model.HomeModel.hazard_walks). Spoken as "Careful: ..." on that stretch.
+        self.hazards = hazards or {}
+        self.route = None
         self.reset()
 
     def reset(self):
@@ -280,6 +284,7 @@ class Navigator:
                 return f"You are already at {the(goal.name)}. It is {side_words(goal.side - facing)}."
             return f"You are already at {the(goal.name)}."
         route = plan.route(spot, goal.stand, facing)
+        self.route = route
         self.steps = self._build(route, anchor)
         self.remaining = [0] + [l.steps for l in route.legs]
         self.state = "guiding"
@@ -317,6 +322,9 @@ class Navigator:
             walk = f"{verb} {about(leg.steps)}" + (f", through {the(door)} door" if door else "") \
                 + (f", to {the(landmark)}" if landmark and not door else "")
             parts.append(walk + ".")
+            warn = self._hazards_on(route, k)
+            if warn:
+                parts.append(f"Careful: {self._or(warn)} on the way.")
             for after, name, side in leg.passes[:2]:
                 parts.append(f"After {about(after).replace('about ', '')}, {the(name)} is {side_words(side)}.")
             last = k == len(legs) - 1
@@ -329,6 +337,43 @@ class Navigator:
                 parts.append(self._arrival_hint(leg.dir))
             steps.append(Step(" ".join(parts), targets, arrive=last))
         return steps
+
+    def _hazards_on(self, route, k):
+        """Hazards marked near any walk of leg k ('the stairs', 'a wet floor')."""
+        if not self.hazards:
+            return []
+        prev = route.start if k == 0 else route.legs[k - 1].to
+        spots = [prev] + list(route.legs[k].through) + [route.legs[k].to]
+        out = []
+        for a, b in zip(spots, spots[1:]):
+            for h in self.hazards.get("|".join(sorted((a, b))), []):
+                if h not in out:
+                    out.append(h)
+        return out[:3]
+
+    def spots(self):
+        """Every spot of the route being guided, in order (for the dashboard's live map)."""
+        r = self.route
+        if r is None:
+            return []
+        out = [r.start]
+        for leg in r.legs:
+            out += list(leg.through) + [leg.to]
+        return out
+
+    def progress(self):
+        """Where the directions are: None when idle."""
+        if self.state is None:
+            return None
+        out = {"state": self.state, "goal": self.goal.name if self.goal else None}
+        if self.state == "guiding" and self.route is not None:
+            legs = self.route.legs
+            leg = max(0, min(self.i - 1, len(legs) - 1))     # step 0 places you at the start
+            out.update(route=self.spots(), leg=leg, started=self.i > 0,
+                       at=self.route.start if leg == 0 else legs[leg - 1].to,
+                       to=legs[leg].to if legs else self.route.start,
+                       steps_left=sum(l.steps for l in legs[leg:]))
+        return out
 
     def _landmark_at(self, spot):
         """A place you can touch where a stretch ends ('to the pillar'), or None."""
