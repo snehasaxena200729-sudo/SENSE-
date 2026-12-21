@@ -3,6 +3,8 @@
 SENSE can read printed text that you hold up to the camera, like a medicine label, a sign or a page.
 The code is in the `ocr/` folder and is **optional**. If it's missing or Tesseract isn't installed, SENSE runs exactly as before.
 
+**Medicine expiry dates and rupee notes** ("when does this expire?", "how much is this note?") build on this and are described in `docs/MONEY_AND_MEDICINE.md`.
+
 ## Setup (once, on the Mac)
 
 ```bash
