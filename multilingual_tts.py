@@ -975,6 +975,15 @@ PATTERNS = [
      _turn),
     (re.compile(r"^you are currently in (?P<room>.+)$"), _now_in_room),
 ]
+# The daily diary's sentences (diary/hindi.py). SENSE speaks as before without them.
+try:
+    from diary import hindi as _diary_hindi
+    PATTERNS += _diary_hindi.PATTERNS
+    for _k, _v in _diary_hindi.FIXED.items():
+        FIXED.setdefault(_k, _v)
+except Exception:  # noqa: BLE001
+    pass
+
 _ROOM_PREFIX = re.compile(r"^(?P<here>here )?in (?P<room>the [a-z ]+?|your room), (?P<rest>.+)$")
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 
