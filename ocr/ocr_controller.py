@@ -98,6 +98,8 @@ class OCRController:
         self.money_frame = None
         self.money_scale = 1.0
         self.money_i = 0
+        self.money_base = None           # the way up a note was read (money.way_up), None = searching
+        self.money_angle = 0
         self.held_box = None             # (box, time): a flat thing held up (sense_master), for notes
         self.engine = engine if engine is not None else TesseractEngine(self.config, clock=clock)
         # Text detection ("where is the text?"). Never downloads here: create()
@@ -224,6 +226,7 @@ class OCRController:
         self.money_votes = None
         self.money_frame = None
         self.money_i = 0
+        self.money_base = None
         if mode == CONTINUOUS:
             self.repeats.clear()
 
@@ -621,7 +624,9 @@ class OCRController:
         if camera_moving and waited < cfg.money_moving_grace_s:
             return
         # a different picture each time: straight and turned both ways (a note in the hand is tilted)
-        image, self.money_scale, turned = money.view_image(self._money_source(frame, now), self.money_i)
+        self.money_angle = money.view_angle(self.money_i, self.money_base)[0]
+        image, self.money_scale, turned = money.view_image(self._money_source(frame, now), self.money_i,
+                                                           self.money_base)
         self.money_i += 1
         try:
             self.engine.start(image, 11)
@@ -637,8 +642,12 @@ class OCRController:
             return
         votes, cfg = self.money_votes, self.config
         if result.ok:
+            words_before = len(votes.note_words)
             found = votes.add(result.words, self.money_frame, cfg.money_min_conf, self.money_scale,
                               colour=getattr(self, "money_colour", False))
+            if self.money_base is None and (found or len(votes.note_words) > words_before):
+                self.money_base = money.way_up(self.money_angle)    # keep to this way up
+                self.log(f"📖 Money: the note is read turned {self.money_base} degrees")
             self.log(f"📖 Money read {votes.reads} ({result.seconds:.2f}s, scale {self.money_scale:.2f}): "
                      f"values {found}, note words {sorted(votes.note_words)}")
         else:
