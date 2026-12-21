@@ -12,7 +12,46 @@ export default function settings(el) {
     mount(el, h('div', { class: 'stack' },
       h('div', { class: 'grid cols-2' }, accountCard(s), speechCard(s)),
       notificationsCard(s.sos),
+      upiCard(),
       privacyCard(s)));
+  }
+
+  // ---------------------------------------------------------------- UPI phone (upi/ package)
+  function upiCard() {
+    const body = h('div', { class: 'stack' }, h('p', { class: 'muted small' }, 'Loading…'));
+    let links = null;
+    let qr = null;
+    async function refresh() {
+      let st;
+      try { st = await api.get('/api/upi/phone'); } catch (e) { mount(body, h('p', { class: 'muted small' }, e.message)); return; }
+      const state = st.linked
+        ? badge(st.online ? 'Phone page open now' : (st.last_seen ? 'Linked, page not open' : 'Linked, not opened yet'), st.online ? 'ok' : 'violet', true)
+        : badge('No phone linked', '', true);
+      const linkList = links ? h('div', { class: 'stack' },
+        h('div', { class: 'notice info small' }, icon('shield', 'sm'), h('span', {},
+          'Scan this code with the user’s phone camera, or open the link on it (same Wi-Fi), and add the page to the home screen. It is shown only now; anyone with it can see payments SENSE scanned, so keep it private.')),
+        qr ? h('img', { src: qr, width: 180, height: 180, alt: 'QR code of the phone link. Scan it with the user’s phone camera.' }) : null,
+        ...links.map((l) => h('div', { class: 'mono small break' }, l))) : null;
+      mount(body,
+        h('div', { class: 'row between' }, h('strong', {}, 'User’s phone'), state),
+        h('p', { class: 'muted small' }, 'When the user says “scan the QR code”, SENSE reads the shop’s name, UPI ID and amount aloud and puts the payment on this phone page. One double-tap opens their own UPI app with everything filled in; they check the name and enter their PIN there. SENSE never sends money.'),
+        linkList,
+        h('div', { class: 'row' },
+          h('button', { class: 'btn', type: 'button', onclick: makeLink }, st.linked ? 'Make a new phone link' : 'Link a phone'),
+          st.linked ? h('button', { class: 'btn ghost', type: 'button', onclick: unlink }, 'Unlink phone') : null),
+        h('p', { class: 'muted small' }, 'Payment messages: an SMS-forwarding app (Android) or a Shortcuts automation (iPhone) can post bank messages to the phone link + ',
+          h('span', { class: 'mono' }, '/message'), ', and SENSE reads them aloud: “250 rupees paid to Sharma Stores. That matches the code you scanned.” Only the amount and name are kept, for a week. See docs/UPI_PAYMENTS.md.'));
+    }
+    async function makeLink() {
+      try { const r = await api.post('/api/upi/phone/new', {}); links = r.links; qr = r.qr; toast('New phone link made. The old one no longer works.', 'ok'); refresh(); }
+      catch (e) { toast(e.message, 'error'); }
+    }
+    async function unlink() {
+      try { await api.post('/api/upi/phone/remove', {}); links = null; qr = null; toast('Phone unlinked.', 'ok'); refresh(); }
+      catch (e) { toast(e.message, 'error'); }
+    }
+    refresh();
+    return card('send', 'Phone for UPI payments', 'Hand scanned QR payments to the user’s phone', body);
   }
 
   // ---------------------------------------------------------------- account

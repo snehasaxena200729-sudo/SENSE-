@@ -373,3 +373,4 @@ a.btn { text-decoration: none; }
 .homemap-measured { border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
 .homemap-measured p { margin: 0; }
 .homemap-undo { gap: 4px; }
+.break { word-break: break-all; }
