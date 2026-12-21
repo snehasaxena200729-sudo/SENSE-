@@ -202,7 +202,9 @@ last_guide_seen = (0.0, [])                              # (time, observations) 
 # for several frames before SENSE believes it. Small items are confused most.
 MIN_CONFIDENCE = {"phone": 0.55, "remote": 0.55, "mouse": 0.55, "cup": 0.50,
                   "bottle": 0.45, "book": 0.50, "laptop": 0.50, "person": 0.50,
-                  "chair": 0.60}   # chair: phantom "orange chair" in the field test of 18 Dec
+                  "chair": 0.60,
+                  "bp monitor": 0.65}   # bp monitor: a phone in the hand was one (21 Dec)
+# chair: phantom "orange chair" in the field test of 18 Dec
 DEFAULT_MIN_CONFIDENCE = 0.50
 # SENSE_CONF_PROFILE=recall (off by default): lower thresholds only for classes where
 # tools/stress_detection.py found no extra unlabelled boxes when lowered (COCO photos,
@@ -281,6 +283,8 @@ ALLOWED_ITEMS = {
     # a "toothbrush" held up to the camera is renamed "pen" first (held.py); COCO
     # has no pen class and says toothbrush for every pen and pencil (20 Dec)
     "pen": "pen",
+    # a "toothbrush" box with a "book" box on it is a flat printed strip (held.py, 21 Dec)
+    "medicine strip": "medicine strip",
 }
 
 # Roadmap O1: obstacles the COCO-trained YOLOv8 model already recognises.
@@ -1924,6 +1928,7 @@ while True:
     if should_run_yolo:
         last_person_boxes = [d.xyxy for d in detections if d.name == "person" and d.conf >= 0.35]
     person_boxes_now = [d.xyxy for d in detections if d.name == "person" and d.conf >= 0.35]
+    book_boxes_now = [d.xyxy for d in detections if d.name == "book"]   # flat printed things (held.py)
     if detections:
         for det in detections:       # COCO and household boxes (household.py), one shape
             raw_name = det.name
@@ -1936,7 +1941,9 @@ while True:
             # Held up to the camera (held.py): "toothbrush" -> "pen", a squat "phone" -> "bottle"
             is_held = held_items.is_held(raw_name, det.xyxy, person_boxes_now, frame_width, frame_height)
             if is_held:
-                raw_name = held_items.held_name(raw_name, det.xyxy)
+                raw_name = held_items.held_name(raw_name, det.xyxy, book_boxes_now)
+                if ocr is not None and raw_name in ("book", "medicine strip", "wallet"):
+                    ocr.set_held_box(det.xyxy, current_time)   # key M reads the note there (ocr/)
 
             # Persistent identity + proximity for things you can walk into
             sense_name = "person" if raw_name == "person" else HAZARD_ITEMS.get(raw_name)

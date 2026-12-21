@@ -14,6 +14,7 @@ from a QR code. The `upi/` package only reads the code, checks it and passes it 
 | --- | --- |
 | "Scan the QR code" / "Who am I paying?" / "I want to pay" / "QR code padho" / "क्यूआर कोड स्कैन करो" | "Hold the QR code in front of the camera, about a foot away." Looks for up to 25 seconds, with hints: "Bring it closer, slowly", "The code is on your left. Turn a little to the left", "Hold it still for a moment" |
 | (code read) | "UPI payment code. Pay to Sharma Stores. UPI ID: sharma, at ok axis. Amount: 250 rupees." Then the hand-off (below), and always: "Check the name your UPI app shows before you enter your PIN." |
+| "Pay 100 rupees" / "Pay Rs 250" / "Pay two hundred" / "100 rupaye bhejo" (also when Whisper hears "rubles") | "Okay, 100 rupees. Hold the QR code in front of the camera..." Then, after the code is read: no amount in the code: "I've filled in 100 rupees for you" (the phone's UPI app opens with 100 filled in); same amount: "That matches the 100 rupees you said"; a different amount: "Careful: you said 100 rupees, but this code asks for 250 rupees." A signed shop code is never changed: "Type 100 rupees in your UPI app." |
 | "Spell it" | "The UPI ID is: S, H, A, R, M, A, at, O, K, A, X, I, S." (to type it in the app) |
 | "Repeat the UPI ID" | Says the payment again |
 | "Send it to my phone" | Sends the last scanned payment to the phone again (within 5 minutes) |

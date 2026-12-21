@@ -79,7 +79,9 @@ class OCRConfig:
     expiry_psm_modes: tuple = (11, 3)   # sparse text first: strips print dates in odd corners
 
     # --- Money ("how much is this note?", ocr/money.py) ------------------------
-    money_wait_s: float = 6.0        # read frames for at most this long, then answer
+    money_wait_s: float = 8.0        # read frames for at most this long, then answer
+    money_extra_s: float = 5.0       # ...and this much longer when part of a note was seen
+    money_box_fresh_s: float = 1.0   # a held box from the detector this recent is where the note is
     money_min_reads: int = 2         # never answer from a single frame unless time runs out
     money_min_conf: float = 75.0     # a value token must score at least this (a cut-off "₹2000"
                                      # read as "20)" scored 60 in testing)
