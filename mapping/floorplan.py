@@ -44,6 +44,21 @@ MOVED_PREFIX = "at_"
 MAX_MOVE_STEPS = 30
 
 
+def local_plan_path():
+    """A plan made on the dashboard from a picture (plan_from_image.py). Used instead of
+    home_plan.json when it exists; it sits next to the layout file and is gitignored."""
+    return os.environ.get("SENSE_HOME_PLAN_LOCAL") or os.path.join(
+        os.path.dirname(os.path.abspath(layout_path())), "home_plan.local.json")
+
+
+def plan_path():
+    """The walking plan in use: SENSE_HOME_PLAN, else the dashboard's local plan, else home_plan.json."""
+    if os.environ.get("SENSE_HOME_PLAN"):
+        return os.environ["SENSE_HOME_PLAN"]
+    local = local_plan_path()
+    return local if os.path.isfile(local) else DEFAULT_PATH
+
+
 def layout_path():
     """The guardian's saved map (home_model.py). It may also say where things were MOVED to."""
     return os.environ.get("SENSE_HOME_LAYOUT") or DEFAULT_LAYOUT
@@ -401,7 +416,7 @@ class FloorPlan:
     @classmethod
     def load(cls, path=None, moved=None, added=None, paths=None, steps=None, door_walks=None):
         """The plan, with the things the guardian moved on the dashboard (home_layout.json)."""
-        path = path or os.environ.get("SENSE_HOME_PLAN") or DEFAULT_PATH
+        path = path or plan_path()
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
         saved = read_changes()

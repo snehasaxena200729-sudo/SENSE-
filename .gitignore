@@ -59,3 +59,5 @@ ocr_testset/
 door_distance_results.csv
 mapping/home_layout.json
 mapping/home_layout_history/
+mapping/home_plan.local.json
+mapping/home_plan_history/
