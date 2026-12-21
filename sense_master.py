@@ -399,6 +399,16 @@ except Exception as e:
     home_map = None
     print(f"🏠 Home map off ({e})")
 
+# UPI payment help (upi/ package): "scan the QR code" reads a shop's UPI QR aloud and
+# hands it to the user's phone; payment messages from the phone are read aloud.
+# SENSE never moves money. SENSE runs exactly as before without it.
+try:
+    import upi as upi_pkg
+    upi_help = upi_pkg.create()
+except Exception as e:  # noqa: BLE001
+    upi_help = None
+    print(f"💳 UPI QR help off ({e})")
+
 # Routine reminders (reminders/ package): "remind me to take my medicine at 9 pm".
 # Stored in sense_memory.db, spoken by the main loop; SENSE runs as before without it.
 import reminders as reminders_pkg
@@ -473,6 +483,8 @@ def guardian_status():
         "face_recognition": face_ident is not None,
         "alert_level": notifier.level if hasattr(notifier, "level") else None,
         "voice_language": language_config.current(memory_db.get_setting),
+        # the directions being given right now, for the dashboard's live home map
+        "nav": getattr(home_map, "live_route", lambda: None)() if home_map is not None else None,
     }
 
 
@@ -776,6 +788,14 @@ def answer_voice_query(user_text):
         rem_reply = routine.handle(user_text, current_time, requests_only=True)
         if rem_reply:
             speak(rem_reply)
+            return
+    # "scan the QR code" / "who am I paying?" / "QR code padho" / "spell it" / "did my payment go
+    # through?": UPI help (upi/), read as said, before the rewrite. Never before an SOS.
+    if upi_help is not None and not answers.is_sos_command(user_text) \
+            and not answers.is_sos_command(ml.text or ""):
+        upi_reply = upi_help.handle(user_text, current_time)
+        if upi_reply:
+            speak(upi_reply)
             return
     if ml.status == multilingual_commands.AMBIGUOUS and home_map is not None:
         # Home directions are waiting for "where are you?" / "next": they read Hindi place
@@ -1749,6 +1769,11 @@ while True:
                                     and notifier.safety_clear())
         if reminder_now:
             speak(reminder_now)
+        elif upi_help is not None:   # payment messages are still read out (no camera: no scanning)
+            upi_msg = upi_help.poll(time.time(), can_speak=not is_speaking() and not is_listening
+                                    and notifier.safety_clear())
+            if upi_msg:
+                speak(upi_msg.text)
         key = cv2.waitKey(30) & 0xFF
         if key == ord('q'):
             subprocess.run(["killall", "say"], stderr=subprocess.DEVNULL)
@@ -1834,6 +1859,12 @@ while True:
     if is_camera_moving:
         last_camera_move_time = current_time
     camera_is_stable = (current_time - last_camera_move_time) > 0.8
+    if upi_help is not None:  # does nothing until "scan the QR code"; payment messages checked once a second
+        upi_help.feed(raw_frame, current_time, camera_moving=is_camera_moving)
+        upi_msg = upi_help.poll(current_time, can_speak=not is_listening and not is_speaking()
+                                and notifier.safety_clear())
+        if upi_msg:
+            speak(upi_msg.text)
     if ocr is not None:  # does nothing until asked; tesseract runs as its own process, never blocks
         ocr.feed(raw_frame, current_time, camera_moving=is_camera_moving)
         ocr_msg = ocr.poll(current_time, can_speak=not is_listening and not is_speaking())

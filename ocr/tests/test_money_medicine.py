@@ -130,7 +130,8 @@ class NoteValues(unittest.TestCase):
             self.assertTrue(money.is_money_question(t), t)
         for t in ("where is my cash", "find my money", "take a note", "what is this", "read this",
                   "remind me to withdraw cash at 5 pm", "how much time is left", "notebook",
-                  "read this note", "what does this note say", "read the note"):
+                  "read this note", "what does this note say", "read the note",
+                  "pay 500 rupees", "did my payment of 500 rupees go through"):   # UPI help (upi/)
             self.assertFalse(money.is_money_question(t), t)
 
 

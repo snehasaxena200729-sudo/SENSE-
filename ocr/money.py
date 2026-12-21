@@ -66,7 +66,7 @@ MONEY_RE = re.compile(
 
 
 # "read this note" / "what does this note say" is a paper note: read it, don't count it
-_NOT_MONEY_RE = re.compile(r"\b(where|find|lost|kept|left|remind|reminder|spend|spent|read|say|says|written)\b")
+_NOT_MONEY_RE = re.compile(r"\b(where|find|lost|kept|left|remind|reminder|spend|spent|read|say|says|written|pay|paid|paying|payment|upi|qr)\b")
 
 
 def is_money_question(text):

@@ -27,7 +27,9 @@ looks wrong. The walks, and so every spoken route, never change here.
 import json
 import math
 import os
+import re
 import tempfile
+import time
 
 from .floorplan import DIRS, MOVED_PREFIX, FloorPlan, PlanError, layout_path, norm, side_words, walk_key, wrap
 
@@ -37,6 +39,12 @@ PAD = 1.5                    # steps between a room's outermost spot and its wal
 DOOR_W = 1.4                 # door width in steps
 # Where two rooms meet: one wall between them ("shared", the default) or a wall each, side by side.
 JOINS = ("shared", "side")
+# Hazards the guardian marks on the map; SENSE says "Careful: <words> on the way."
+HAZARDS = {"stairs": "stairs", "step": "a step", "wet": "a wet floor", "low": "a low shelf",
+           "edge": "a sharp edge", "other": "something in the way"}
+HAZARD_NEAR = 1.2            # steps: a hazard this close to a walk is warned about on it
+MAX_HAZARDS = 40
+HISTORY_KEEP = 20            # saved versions of the map kept for "go back to an earlier map"
 
 # Furniture sizes in metres: (long side, short side, height). The long side runs along the wall.
 SIZES = [
@@ -346,6 +354,54 @@ class HomeModel:
                                  "w": _num(it.get("w"), 0.2, 20, f"{name} width"),
                                  "d": _num(it.get("d"), 0.2, 20, f"{name} depth"),
                                  "h_m": _num(it.get("h_m", auto["h_m"]), 0.1, 5.0, f"{name} height")}
+        out["hazards"] = self._merge_hazards(layout.get("hazards"))
+        out["background"] = self._merge_background(layout.get("background"))
+        out["measured"] = self._merge_measured(layout.get("measured"))
+        return out
+
+    @staticmethod
+    def _merge_hazards(raw):
+        raw = [] if raw is None else raw
+        if not isinstance(raw, list) or len(raw) > MAX_HAZARDS:
+            raise PlanError(f"hazards must be a list of at most {MAX_HAZARDS}")
+        out = []
+        for i, hz in enumerate(raw, 1):
+            if not isinstance(hz, dict) or hz.get("kind") not in HAZARDS:
+                raise PlanError(f"hazard {i}: kind must be one of {', '.join(HAZARDS)}")
+            note = hz.get("note") or ""
+            if not isinstance(note, str) or len(note) > 60 or not re.fullmatch(r"[\w '’,.-]*", note):
+                raise PlanError(f"hazard {i}: the note must be up to 60 letters")
+            out.append({"kind": hz["kind"], "x": _num(hz.get("x"), -200, 200, f"hazard {i} x"),
+                        "y": _num(hz.get("y"), -200, 200, f"hazard {i} y"), "note": note.strip()})
+        return out
+
+    @staticmethod
+    def _merge_background(raw):
+        if not raw:
+            return None
+        if not isinstance(raw, dict):
+            raise PlanError("background must be an object")
+        return {"x": _num(raw.get("x"), -400, 400, "background x"), "y": _num(raw.get("y"), -400, 400, "background y"),
+                "w": _num(raw.get("w"), 1, 400, "background width"),
+                "h": _num(raw.get("h"), 1, 400, "background height"),
+                "opacity": _num(raw.get("opacity", 0.5), 0.05, 1.0, "background opacity"),
+                "version": int(_num(raw.get("version", 1), 0, 1e12, "background version"))}
+
+    def _merge_measured(self, raw):
+        raw = {} if raw is None else raw
+        if not isinstance(raw, dict):
+            raise PlanError("measured must be an object")
+        out = {}
+        for k, m in raw.items():
+            key = norm(k)
+            if key not in self.plan.rooms or not isinstance(m, dict):
+                raise PlanError(f"measured '{k}' is not a room on the map")
+            src = m.get("source") or "sensor"
+            if not isinstance(src, str) or len(src) > 40:
+                raise PlanError(f"measured '{k}': source must be a short name")
+            out[key] = {"w_m": _num(m.get("w_m"), 0.5, 60, f"measured {k} width"),
+                        "h_m": _num(m.get("h_m"), 0.5, 60, f"measured {k} depth"),
+                        "source": src, "at": _num(m.get("at", 0), 0, 1e11, f"measured {k} time")}
         return out
 
     def check(self):
@@ -369,6 +425,26 @@ class HomeModel:
             r = rooms.get(room_key)
             if r and not self._inside(r, it["x"], it["y"], 0.25):
                 out.append(f"The {self.plan.places[key]['name']} is outside {self.plan.rooms[room_key]['name']}.")
+        return out
+
+    def hazard_words(self, hz):
+        if hz["kind"] == "other" and hz.get("note"):
+            return _thing(hz["note"]) if not hz["note"].lower().startswith(("a ", "an ", "the ")) else hz["note"]
+        word = HAZARDS[hz["kind"]]
+        return f"{word} ({hz['note']})" if hz.get("note") else word
+
+    def hazard_walks(self):
+        """{"a|b": ["stairs", ...]}: hazards within HAZARD_NEAR steps of each walk (navigate.Navigator)."""
+        out = {}
+        for hz in self.layout.get("hazards") or []:
+            for a, _, _, b in self.plan.data.get("walks", []):
+                if a not in self.pos or b not in self.pos:
+                    continue
+                if _seg_dist(hz["x"], hz["y"], *self.pos[a], *self.pos[b]) <= HAZARD_NEAR:
+                    words = out.setdefault(walk_key(a, b), [])
+                    w = self.hazard_words(hz)
+                    if w not in words:
+                        words.append(w)
         return out
 
     def _walks(self):
@@ -427,6 +503,7 @@ class HomeModel:
                            "Delete this file to go back to the shapes worked out from home_plan.json."],
                 **model.layout}
         folder = os.path.dirname(os.path.abspath(path))
+        _keep_version(path)
         fd, tmp = tempfile.mkstemp(prefix=".home_layout.", suffix=".json", dir=folder)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -590,6 +667,77 @@ class HomeModel:
             "moved": self.layout["moved"],
             "walks": self._walks(),
         }
+
+
+def _seg_dist(px, py, ax, ay, bx, by):
+    dx, dy = bx - ax, by - ay
+    t = 0.0 if dx == dy == 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(px - ax - t * dx, py - ay - t * dy)
+
+
+# ------------------------------------------------------------ earlier maps
+_VERSION = re.compile(r"^[0-9]{10,13}$")
+
+
+def history_dir(path=None):
+    """Earlier saved maps live next to the layout file, in home_layout_history/."""
+    path = path or layout_path()
+    return os.path.join(os.path.dirname(os.path.abspath(path)), "home_layout_history")
+
+
+def _keep_version(path):
+    """Before a save replaces the map, keep a copy of it (the newest HISTORY_KEEP)."""
+    if not os.path.isfile(path):
+        return
+    folder = history_dir(path)
+    os.makedirs(folder, exist_ok=True)
+    stamp = str(int(time.time() * 1000))
+    with open(path, "rb") as f:
+        data = f.read()
+    with open(os.path.join(folder, stamp + ".json"), "wb") as f:
+        f.write(data)
+    old = sorted(n for n in os.listdir(folder) if n.endswith(".json") and _VERSION.match(n[:-5]))
+    for n in old[:-HISTORY_KEEP]:
+        os.unlink(os.path.join(folder, n))
+
+
+def versions(path=None):
+    """Earlier maps, newest first: [{"id", "at"}]."""
+    folder = history_dir(path)
+    if not os.path.isdir(folder):
+        return []
+    ids = sorted((n[:-5] for n in os.listdir(folder) if n.endswith(".json") and _VERSION.match(n[:-5])), reverse=True)
+    return [{"id": i, "at": int(i) / 1000.0} for i in ids]
+
+
+def load_version(vid, path=None):
+    """The layout saved as version `vid` (a string of digits), or None."""
+    if not isinstance(vid, str) or not _VERSION.match(vid):
+        return None
+    p = os.path.join(history_dir(path), vid + ".json")
+    if not os.path.isfile(p):
+        return None
+    with open(p, encoding="utf-8") as f:
+        data = json.load(f)
+    data.pop("_about", None)
+    return data
+
+
+# ------------------------------------------------------------ real sizes from a sensor
+def record_room_size(room, width_m, depth_m, source="depth sensor", now=None, path=None):
+    """The hook for a depth sensor (or a tape measure): a room's real size in metres.
+
+    Stored under "measured" in home_layout.json. The dashboard shows it next to the
+    drawn size and the guardian can apply it with one tap; nothing is resized on its own.
+    width_m runs left-right on the map, depth_m up-down. Returns the saved model."""
+    model = HomeModel.load(path=path)
+    key = model._room_key(room)
+    if key is None:
+        raise PlanError(f"'{room}' is not a room on the map")
+    layout = json.loads(json.dumps(model.layout))
+    layout.setdefault("measured", {})[key] = {"w_m": float(width_m), "h_m": float(depth_m),
+                                              "source": str(source)[:40], "at": float(now or time.time())}
+    return model.save(layout, path=path)
 
 
 def _m(v):
