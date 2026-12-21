@@ -576,17 +576,117 @@ def _home_model():
         raise ApiError(f"The floor plan could not be read: {e}", 500)
 
 
-def _home_payload(ctx, model):
+def _home_live(ctx):
+    """Where SENSE is now, the directions it is giving, and where it last saw things."""
     status = _status(ctx.conn, ctx.now)
     _, declared = _room_rows(ctx.conn)
+    nav = status.get("nav") if status.get("running") and isinstance(status.get("nav"), dict) else None
+    return {"current_room": (status.get("room") if status.get("running") else None) or declared,
+            "running": bool(status.get("running")), "nav": nav,
+            "objects": _home_objects(ctx.conn), "server_time": ctx.now}
+
+
+def _home_objects(conn, limit=60):
+    """SENSE's object memory for the map: name, room, when, and the last few sightings."""
+    out = []
+    for o in _inventory(conn, limit):
+        hist = []
+        if table_exists(conn, "events"):
+            hist = [{"ts": ts, "event": e, "zone": z} for ts, e, z in conn.execute(
+                "SELECT ts, event, zone FROM events WHERE lower(name) = ? ORDER BY ts DESC LIMIT 5",
+                (o["name"].lower(),))]
+        out.append({"name": o["name"], "room": o["room"], "last_seen": o["last_seen"], "zone": o["zone"],
+                    "status": o["status"], "dist_feet": o["dist_feet"], "history": hist})
+    return out
+
+
+def _home_payload(ctx, model):
+    from mapping.home_model import versions
     out = model.to_json()
-    out["current_room"] = (status.get("room") if status.get("running") else None) or declared
-    out["server_time"] = ctx.now
+    out.update(_home_live(ctx))
+    out["places"] = sorted({r["name"] for r in model.plan.rooms.values()}
+                           | {p["name"] for p in model.plan.places.values()})
+    out["versions"] = versions()[:20]
+    out["has_background"] = bool(_background_path(ctx, must_exist=True))
     return out
 
 
 def homemap(ctx):
     return _home_payload(ctx, _home_model())
+
+
+def homemap_live(ctx):
+    return _home_live(ctx)
+
+
+def homemap_route(ctx):
+    """'Test a route': the exact words SENSE would speak from one place to another."""
+    from mapping.navigate import Navigator
+    model = _home_model()
+    plan = model.plan
+    src, dst = str(ctx.body.get("from") or "")[:80], str(ctx.body.get("to") or "")[:80]
+    a, b = plan.find(src), plan.find(dst)
+    if a is None or b is None:
+        raise ApiError(f"SENSE doesn't know '{src if a is None else dst}'. Pick a place from the list.")
+    if a.kind == "ambiguous" or b.kind == "ambiguous":
+        raise ApiError("That name fits more than one place. Pick a place from the list.")
+    nav = Navigator(plan, model.hazard_walks())
+    first = nav.go(b, start=a)
+    if nav.state != "guiding":
+        hint = first if nav.state is None else (f"From {a.name}, SENSE needs a place to start, like a door or a thing "
+                                                 f"in it. Pick one of those instead.")
+        return {"lines": [hint], "route": [], "steps": 0}
+    lines = [first] + [st.text for st in nav.steps[1:]]
+    return {"lines": lines, "route": nav.spots(), "steps": round(sum(l.steps for l in nav.route.legs), 1),
+            "hazards": sorted({w for lst in model.hazard_walks().values() for w in lst if any(w in ln for ln in lines)})}
+
+
+def homemap_versions(ctx):
+    from mapping.home_model import load_version, versions
+    vid = ctx.query.get("id")
+    if vid:
+        layout = load_version(vid)
+        if layout is None:
+            raise ApiError("That earlier map was not found.", 404)
+        return {"id": vid, "layout": layout}
+    return {"versions": versions()}
+
+
+BACKGROUND_FILE = "background.jpg"
+
+
+def _background_path(ctx, must_exist=False):
+    p = paths.resolve(paths.HOMEMAP, BACKGROUND_FILE, ctx.base)
+    if must_exist and not (p and os.path.isfile(p)):
+        return None
+    return p
+
+
+def homemap_background(ctx):
+    return _background_path(ctx, must_exist=True)
+
+
+def homemap_background_set(ctx):
+    """A photo or scan of the floor plan to trace over (JPEG, made small in the browser)."""
+    import base64
+    raw = ctx.body.get("image")
+    if raw is None:                                     # remove it
+        p = _background_path(ctx, must_exist=True)
+        if p:
+            os.remove(p)
+        return {"ok": True}
+    prefix = "data:image/jpeg;base64,"
+    if not isinstance(raw, str) or not raw.startswith(prefix):
+        raise ApiError("Send the floor plan picture as a JPEG.")
+    try:
+        data = base64.b64decode(raw[len(prefix):], validate=True)
+    except ValueError:
+        raise ApiError("The picture could not be read.")
+    if not data.startswith(b"\xff\xd8") or len(data) > 2_500_000:
+        raise ApiError("The picture must be a JPEG under 2.5 MB.")
+    paths.ensure_private_dir(ctx.base)
+    paths.write_private_bytes(_background_path(ctx), data)
+    return {"ok": True, "version": int(ctx.now)}
 
 
 def homemap_save(ctx):
@@ -609,3 +709,120 @@ def legacy_snapshot_path(name):
     folder = os.path.realpath(LEGACY_SNAPSHOTS)
     p = os.path.realpath(os.path.join(folder, name))
     return p if os.path.dirname(p) == folder and os.path.isfile(p) else None
+
+
+# ------------------------------------------------------------------ UPI phone page (upi/ package)
+def _lan_addresses():
+    """This computer's address on the home Wi-Fi (no packet is sent: a UDP 'connect' only picks a route)."""
+    import socket
+    out = []
+    for probe in ("10.255.255.255", "192.168.255.255"):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect((probe, 1))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127.") and ip not in out:
+                out.append(ip)
+        except OSError:
+            pass
+        finally:
+            s.close()
+    return out
+
+
+def upi_phone(ctx):
+    from upi import store as U
+    U.migrate(ctx.conn)
+    seen = U.phone_last_seen(ctx.conn)
+    return {"linked": U.has_phone(ctx.conn), "last_seen": seen or None,
+            "online": U.phone_online(ctx.conn, ctx.now)}
+
+
+def upi_phone_new(ctx):
+    """A new phone link (the old one stops working). The secret is shown once, here."""
+    from upi import store as U
+    U.migrate(ctx.conn)
+    token = U.new_phone_token(ctx.conn)
+    port = str(getattr(ctx, "port", None) or 8000)
+    host = getattr(ctx, "host", None) or ""
+    links = [f"http://{ip}:{port}/pay/{token}" for ip in _lan_addresses()]
+    if host and not host.split(":")[0] in ("localhost", "127.0.0.1", "[::1]"):
+        own = f"http://{host}/pay/{token}"
+        if own not in links:
+            links.insert(0, own)
+    out = upi_phone(ctx)
+    out["links"] = links or [f"http://<this-computer's-ip>:{port}/pay/{token}"]
+    out["qr"] = _qr_data_url(links[0]) if links else None   # scan it with the user's phone camera
+    return out
+
+
+def _qr_data_url(text):
+    """A QR picture of the phone link (OpenCV, already installed for SENSE), as a data: URL."""
+    try:
+        import base64
+        import cv2
+        img = cv2.QRCodeEncoder.create().encode(text)
+        img = cv2.resize(img, None, fx=6, fy=6, interpolation=cv2.INTER_NEAREST)
+        ok, png = cv2.imencode(".png", img)
+        return "data:image/png;base64," + base64.b64encode(png.tobytes()).decode() if ok else None
+    except Exception:  # noqa: BLE001  (no OpenCV here: the link text is enough)
+        return None
+
+
+def upi_phone_remove(ctx):
+    from upi import store as U
+    U.migrate(ctx.conn)
+    U.remove_phone(ctx.conn)
+    U.cancel_handoffs(ctx.conn)
+    return upi_phone(ctx)
+
+
+def pay_pending(ctx):
+    """For the phone page: the payment waiting to be opened, rebuilt from checked fields."""
+    from upi import link as L, store as U
+    U.phone_seen(ctx.conn, ctx.now)
+    h = U.phone_handoff(ctx.conn, ctx.now)
+    if h is None:
+        return {"payment": None}
+    uri = h["uri"] if h["uri"].startswith("upi://pay?") else ""
+    if not uri:
+        return {"payment": None}
+    return {"payment": {"id": h["id"], "name": h["name"] or "", "vpa": h["vpa"], "amount": h["amount"] or "",
+                        "amount_words": L.rupees(h["amount"]) if h["amount"] else "",
+                        "uri": uri, "opened": h["opened"], "apps": [{"name": n, "uri": u} for n, u in L.app_links(uri)],
+                        "expires_in": max(0, int(h["created"] + U.HANDOFF_TTL_S - ctx.now))}}
+
+
+def pay_opened(ctx):
+    from upi import store as U
+    hid = _int(ctx.body.get("id"))
+    return {"ok": U.mark_opened(ctx.conn, hid, ctx.now)}
+
+
+def pay_cancel(ctx):
+    from upi import store as U
+    U.cancel_handoffs(ctx.conn)
+    return {"ok": True}
+
+
+MESSAGE_KEYS = ("text", "message", "msg", "body", "sms", "content", "notification")
+
+
+def pay_message(ctx):
+    """A bank SMS / UPI app notification from the user's phone (an SMS-forwarding app,
+    an iPhone Shortcut, or pasted on the phone page). Only the kind, amount and name
+    are kept; the text itself is not stored."""
+    from upi import confirm as C, store as U
+    text = ""
+    for k in MESSAGE_KEYS:
+        v = ctx.body.get(k)
+        if isinstance(v, str) and v.strip():
+            text = v
+            break
+    if not text:
+        _bad("Send the message text as {\"text\": \"...\"}.")
+    c = C.parse_message(text[:1000])
+    if c is None:
+        return {"ok": True, "understood": False}
+    U.add_confirmation(ctx.conn, c, ctx.now)
+    return {"ok": True, "understood": True, "kind": c.kind, "amount": c.amount}

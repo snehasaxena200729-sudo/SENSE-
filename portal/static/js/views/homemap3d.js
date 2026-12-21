@@ -53,7 +53,7 @@ function label(text, { size = 64, colour = '#e6e8ec', bg = 'rgba(11,17,32,0.78)'
   return sp;
 }
 
-export function createViewer(container, { onPick, onDrag } = {}) {
+export function createViewer(container, { onPick, onDrag, onFloor } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -79,6 +79,11 @@ export function createViewer(container, { onPick, onDrag } = {}) {
 
   let home = new THREE.Group();
   scene.add(home);
+  // live things drawn over the home (route, where the user is, objects, hazards):
+  // redrawn on their own, without rebuilding the walls
+  let overlay = new THREE.Group();
+  scene.add(overlay);
+  let overlayPicks = [];
   let pickables = [];
   let framed = false;
   let showLabels = true;
@@ -353,10 +358,10 @@ export function createViewer(container, { onPick, onDrag } = {}) {
     const p = new THREE.Vector3();
     return ray.ray.intersectPlane(floorPlane, p) ? p : null;
   }
-  const WANT = { items: 'item', rooms: 'room', walls: 'wall', doors: 'door' };
+  const WANT = { items: 'item', rooms: 'room', walls: 'wall', doors: 'door', hazards: 'hazard' };
   function hitFor(mode) {
     const want = WANT[mode];
-    const list = mode === 'walls' ? wallPicks : mode === 'doors' ? doorPicks : pickables;
+    const list = mode === 'walls' ? wallPicks : mode === 'doors' ? doorPicks : mode === 'hazards' ? overlayPicks : pickables;
     return ray.intersectObjects(list, false).find((h) => h.object.userData.kind === want) || null;
   }
   el.addEventListener('pointerdown', (e) => {
@@ -398,7 +403,12 @@ export function createViewer(container, { onPick, onDrag } = {}) {
     }
     if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
     pointer(e);
-    const hit = ray.intersectObjects(pickables, false)[0];
+    const hit = ray.intersectObjects([...overlayPicks, ...pickables], false)[0];
+    if (editMode === 'hazards' && onFloor && !(hit && hit.object.userData.kind === 'hazard')) {
+      const p = floorPoint();
+      if (p) onFloor({ x: p.x / step, y: -p.z / step });
+      return;
+    }
     if (hit && onPick) onPick(hit.object.userData);
   });
 
@@ -409,14 +419,104 @@ export function createViewer(container, { onPick, onDrag } = {}) {
     render();
   }
 
+  // ov: { route: {points: [{x, y}], done}, person: {x, y, label}, objects: [{x, y, label, key}],
+  //       hazards: [{x, y, label, key}], test: {points} }  (sketch steps)
+  function setOverlay(ov = {}) {
+    scene.remove(overlay);
+    disposeGroup(overlay);
+    overlay = new THREE.Group();
+    scene.add(overlay);
+    overlayPicks = [];
+    const s = step;
+    const X = (x) => x * s, Z = (y) => -y * s;
+    const line = (pts, colour, width, y, opacity = 0.95) => {
+      const mat = new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity, depthTest: false });
+      for (let i = 1; i < pts.length; i++) {
+        const ax = X(pts[i - 1].x), az = Z(pts[i - 1].y), bx = X(pts[i].x), bz = Z(pts[i].y);
+        const len = Math.hypot(bx - ax, bz - az);
+        if (len < 0.01) continue;
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(width, 0.03, len), mat);
+        strip.position.set((ax + bx) / 2, y, (az + bz) / 2);
+        strip.rotation.y = Math.atan2(bx - ax, bz - az);
+        strip.renderOrder = 5;
+        overlay.add(strip);
+        const dot = new THREE.Mesh(new THREE.CylinderGeometry(width * 1.1, width * 1.1, 0.03, 16), mat);
+        dot.position.set(bx, y, bz);
+        dot.renderOrder = 5;
+        overlay.add(dot);
+      }
+    };
+    if (ov.test && ov.test.points && ov.test.points.length > 1) {
+      line(ov.test.points, 0xf472b6, 0.16, 0.06);
+      const end = ov.test.points[ov.test.points.length - 1];
+      const l = label('Test route ends here', { size: 48, colour: '#1a0612', bg: 'rgba(244,114,182,0.95)' });
+      l.position.set(X(end.x), 1.2, Z(end.y));
+      overlay.add(l);
+    }
+    if (ov.route && ov.route.points && ov.route.points.length > 1) {
+      const done = Math.max(0, Math.min(ov.route.done || 0, ov.route.points.length - 1));
+      if (done > 0) line(ov.route.points.slice(0, done + 1), 0x64748b, 0.14, 0.07, 0.8);
+      line(ov.route.points.slice(done), 0x34d399, 0.16, 0.08);
+    }
+    if (ov.person) {
+      const g = new THREE.Group();
+      const mat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0e6b7a });
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 1.2, 24), mat);
+      body.position.y = 0.6;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 24, 16), mat);
+      head.position.y = 1.4;
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.4, 0.55, 40),
+        new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide, transparent: true, opacity: 0.6 }));
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.03;
+      g.add(body, head, ring);
+      g.position.set(X(ov.person.x), 0, Z(ov.person.y));
+      overlay.add(g);
+      const l = label(ov.person.label || 'Here', { size: 60, colour: '#04121a', bg: 'rgba(34,211,238,0.95)' });
+      l.position.set(X(ov.person.x), 2.0, Z(ov.person.y));
+      overlay.add(l);
+    }
+    for (const o of ov.objects || []) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.13, 20, 14),
+        new THREE.MeshStandardMaterial({ color: 0xf472b6, emissive: 0x5b1236 }));
+      m.position.set(X(o.x), 0.95, Z(o.y));
+      m.userData = { kind: 'object', key: o.key, name: o.label };
+      overlay.add(m);
+      overlayPicks.push(m);
+      const l = label(o.label, { size: 50, colour: '#1a0612', bg: 'rgba(244,114,182,0.92)' });
+      l.position.set(X(o.x), 1.3, Z(o.y));
+      overlay.add(l);
+    }
+    for (const hz of ov.hazards || []) {
+      const g = new THREE.Group();
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.55, 3),
+        new THREE.MeshStandardMaterial({ color: 0xf5b94a, emissive: 0x5a3a05 }));
+      cone.position.y = 0.28;
+      cone.userData = { kind: 'hazard', key: hz.key, name: hz.label };
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.02, 24),
+        new THREE.MeshBasicMaterial({ color: 0xf5b94a, transparent: true, opacity: 0.35 }));
+      pad.position.y = 0.02;
+      pad.userData = cone.userData;
+      g.add(cone, pad);
+      g.position.set(X(hz.x), 0, Z(hz.y));
+      overlay.add(g);
+      overlayPicks.push(cone, pad);
+      const l = label(hz.label, { size: 44, colour: '#241703', bg: 'rgba(245,185,74,0.95)' });
+      l.position.set(X(hz.x), 0.9, Z(hz.y));
+      overlay.add(l);
+    }
+    render();
+  }
+
   function dispose() {
     ro.disconnect();
     controls.dispose();
+    disposeGroup(overlay);
     disposeGroup(home);
     renderer.dispose();
     renderer.domElement.remove();
   }
 
   resize();
-  return { update, setLabels, setEditMode, resetView, render, dispose, canvas: renderer.domElement };
+  return { update, setOverlay, setLabels, setEditMode, resetView, render, dispose, canvas: renderer.domElement };
 }

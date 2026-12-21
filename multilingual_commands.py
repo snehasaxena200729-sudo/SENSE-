@@ -156,7 +156,9 @@ TELL = _keys("batao", "bataiye", "bataye", "bata", "बताओ", "बताइ
 REMEMBER = _keys("yaad", "याद")
 DESCRIBE = _keys("kaisa", "kaisi", "kaise", "कैसा", "कैसी", "कैसे")
 SEE = _keys("dikh", "dikhta", "dikhai", "dikhayi", "dekh", "dekho", "dekhte", "दिख", "दिखता", "दिखाई", "देख", "देखो")
-AROUND = _keys("aaspaas", "aas", "paas", "aaspas", "आसपास", "आस", "पास")
+AROUND = _keys("aaspaas", "aas", "paas", "aaspas", "saamne", "samne", "saamane", "आसपास", "आस", "पास", "सामने")
+# "time kya hua hai?" / "kitne baje hain?" / "समय क्या है?" -> "what time is it"
+TIME_WORDS = _keys("time", "samay", "samaya", "baje", "baja", "टाइम", "समय", "बजे", "बजा")
 STOP = _keys("ruko", "roko", "band", "bas", "रुको", "रोको", "बंद", "बस")
 QUIET = _keys("chup", "चुप")
 READ = _keys("read", "padho", "padh", "padhna", "padhne", "padhiye", "padhke", "पढ़ो", "पढ़", "पढ़िए", "पढ़ना", "पढ़ने")
@@ -261,12 +263,13 @@ HINGLISH_MARKERS = (_keys("kahan", "kahaan", "kaha", "kidhar", "hai", "hain", "m
                           "rakhna", "kijiye", "chabi", "kursi", "darwaza", "botal", "bistar", "joote",
                           "chashma", "mez", "seedhi", "chalo", "jao", "pahunchao", "rasoi", "kamra", "kamre",
                           "dobara", "agla", "hila", "hili", "khiska", "khiski", "hataya", "subah", "raat",
+                          "chup", "raho", "saamne", "samne", "baje", "samay", "kitna",
                           "rupaye", "rupaiye", "kaunsa", "kaunsi", "konsa", "konsi", "dawai"))
 # ('hai' is safe as a marker: Whisper writes the English greeting as "Hi".)
 
 _ALL_KNOWN = (set(OBJECT_KEYS) | PEOPLE_WORDS | MY | WHERE | FIND | HELP | SOS_ALWAYS | WHAT | THIS | HOW_MANY
               | CHANGED | MOVED | set().union(*(w for w, _, _ in SINCE_WORDS)) | TELL | REMEMBER | DESCRIBE | SEE | AROUND | STOP | QUIET | READ | SLOW | FAST | WHO
-              | CAME | AM_I | IS | FILLER | set().union(*QUALIFIERS.values())
+              | CAME | AM_I | IS | FILLER | TIME_WORDS | set().union(*QUALIFIERS.values())
               | GO | ROOM_WORD | PARENTS | AGAIN | NEXT | set().union(*PLACE_WORDS.values())
               | MONEY_WORDS | EXPIRY_WORDS | WHICH)
 
@@ -475,7 +478,11 @@ def _rewrite(raw_tokens, known_names=None):
     if has(READ):
         return "read this"
 
-    # 4. How many
+    # 4. The time: "kitne baje hain" is not "how many"
+    if has(TIME_WORDS) and (has(WHAT) or has(HOW_MANY) or has(TELL)) and not obj:
+        return "what time is it"
+
+    # 4b. How many
     if has(HOW_MANY):
         if obj:
             return f"how many {PLURAL.get(obj.split()[-1], obj)}"

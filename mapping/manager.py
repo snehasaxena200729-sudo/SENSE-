@@ -107,7 +107,7 @@ class HomeMap:
         try:                            # the floor plan (home_plan.json) is optional
             if plan is not False:       # plan=False: no floor plan (tests of the Phase 0 replies)
                 self.plan = plan if plan is not None else FloorPlan.load()
-                self.nav = Navigator(self.plan)
+                self.nav = Navigator(self.plan, self._hazards(self.plan))
         except Exception as e:          # noqa: BLE001  no plan: room commands work as before
             print(f"🏠 Floor plan off ({e})")
 
@@ -411,6 +411,36 @@ class HomeMap:
                                                  f" (current room: {cur})"))
         return self.nav.go(goal, start, heading, now, current_room=cur)
 
+    def _hazards(self, plan):
+        """Hazards marked on the dashboard map, by walk ({} when there is no saved map)."""
+        if not self._plan_from_file:
+            return {}
+        try:
+            return HomeModel.load(plan).hazard_walks()
+        except Exception as e:         # noqa: BLE001  directions work without them
+            print(f"🏠 Hazard markers not loaded ({e})")
+            return {}
+
+    def live_route(self):
+        """For the dashboard's live map: the directions being given, or None."""
+        if self.nav is None or not self.nav.busy:
+            return None
+        try:
+            return self.nav.progress()
+        except Exception:              # noqa: BLE001
+            return None
+
+    def report_room_size(self, room, width_m, depth_m, source="depth sensor"):
+        """Hook for a depth sensor: the real size of a room in metres (home_model.record_room_size).
+        The dashboard offers it to the guardian; the map changes only when they apply it."""
+        from .home_model import record_room_size
+        try:
+            record_room_size(room, width_m, depth_m, source)
+            return True
+        except Exception as e:         # noqa: BLE001
+            print(f"🏠 Room size not recorded ({e})")
+            return False
+
     @staticmethod
     def _layout_mtime():
         path = layout_path()
@@ -430,7 +460,7 @@ class HomeMap:
             print(f"🏠 New home map not loaded ({e})")
             self._plan_mtime = mtime
             return
-        self.plan, self.nav = plan, Navigator(plan)
+        self.plan, self.nav = plan, Navigator(plan, self._hazards(plan))
         self._home = None
         self._plan_mtime = mtime
         print("🏠 Home map updated from the dashboard")
