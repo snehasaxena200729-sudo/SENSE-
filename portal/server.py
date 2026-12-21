@@ -132,6 +132,10 @@ ROUTES = [
     Route("GET", r"/api/upi/phone", lambda c, m: api.upi_phone(c)),
     Route("POST", r"/api/upi/phone/new", lambda c, m: api.upi_phone_new(c)),
     Route("POST", r"/api/upi/phone/remove", lambda c, m: api.upi_phone_remove(c)),
+    # UPI scam guard: trusted payees (upi/guard.py)
+    Route("GET", r"/api/upi/trusted", lambda c, m: api.upi_trusted(c)),
+    Route("POST", r"/api/upi/trusted", lambda c, m: api.upi_trusted_add(c)),
+    Route("POST", r"/api/upi/trusted/remove", lambda c, m: api.upi_trusted_remove(c)),
 ]
 
 # The user's phone page (upi/): no guardian sign-in. The secret in the link is the key,
