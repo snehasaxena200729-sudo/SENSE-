@@ -248,6 +248,46 @@ class WorkflowTests(PortalBase):
         self.assertEqual(anon.req("GET", "/api/homemap")[0], 401)
         self.assertEqual(anon.req("POST", "/api/homemap/save", {"layout": {}})[0], 401)
 
+    def test_home_map_route_versions_and_picture(self):
+        import base64
+        from unittest import mock
+        os.makedirs(os.path.join(self.tmp, "routes"), exist_ok=True)
+        layout_file = os.path.join(self.tmp, "routes", "home_layout.json")
+        with mock.patch.dict(os.environ, {"SENSE_HOME_LAYOUT": layout_file}):
+            d = self.c.req("GET", "/api/homemap")[1]
+            kitchen_w = d["layout"]["rooms"]["kitchen"]["w"]
+            self.assertIn("main gate", d["places"])
+            self.assertEqual(d["versions"], [])
+            st, r, _ = self.c.req("POST", "/api/homemap/route", {"from": "main gate", "to": "stove"})
+            self.assertEqual(st, 200)
+            self.assertEqual(r["route"][0], "gate")
+            self.assertTrue(r["lines"][0].startswith("Okay, the stove"))
+            self.assertEqual(self.c.req("POST", "/api/homemap/route", {"from": "garage", "to": "stove"})[0], 400)
+            # a hazard by the gate-pillar walk is spoken in the test route
+            lay = d["layout"]
+            lay["hazards"] = [{"kind": "stairs", "x": 0.3, "y": 2.0, "note": "two steps down"}]
+            self.assertEqual(self.c.req("POST", "/api/homemap/save", {"layout": lay})[0], 200)
+            r = self.c.req("POST", "/api/homemap/route", {"from": "main gate", "to": "stove"})[1]
+            self.assertIn("Careful: stairs (two steps down) on the way.", r["lines"][1])
+            lay["rooms"]["kitchen"]["w"] = 11
+            d2 = self.c.req("POST", "/api/homemap/save", {"layout": lay})[1]
+            self.assertEqual(len(d2["versions"]), 1)              # the map before the second save
+            st, v, _ = self.c.req("GET", "/api/homemap/versions?id=" + d2["versions"][0]["id"])
+            self.assertEqual((st, v["layout"]["rooms"]["kitchen"]["w"]), (200, kitchen_w))
+            self.assertEqual(self.c.req("GET", "/api/homemap/versions?id=../x")[0], 404)
+            # the floor plan picture
+            jpeg = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0" + b"0" * 100).decode()
+            self.assertEqual(self.c.req("POST", "/api/homemap/background", {"image": jpeg})[0], 200)
+            self.assertTrue(self.c.req("GET", "/api/homemap")[1]["has_background"])
+            self.assertEqual(self.c.req("POST", "/api/homemap/background", {"image": "data:image/png;base64,AAAA"})[0], 400)
+            self.assertEqual(self.c.req("POST", "/api/homemap/background", {"image": None})[0], 200)
+            self.assertFalse(self.c.req("GET", "/api/homemap")[1]["has_background"])
+            live = self.c.req("GET", "/api/homemap/live")[1]
+            self.assertIsNone(live["nav"])
+        anon = self.client()
+        self.assertEqual(anon.req("GET", "/api/homemap/live")[0], 401)
+        self.assertEqual(anon.req("POST", "/api/homemap/route", {"from": "main gate", "to": "stove"})[0], 401)
+
     def test_voice_language_setting(self):
         self.assertEqual(self.c.req("GET", "/api/settings")[1]["voice_language"], "english")
         st, d, _ = self.c.req("POST", "/api/settings/language", {"language": "Hindi"})
