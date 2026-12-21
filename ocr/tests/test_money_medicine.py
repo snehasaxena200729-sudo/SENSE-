@@ -44,7 +44,10 @@ class FindDates(unittest.TestCase):
         for text, ym in [("EXP. 03/2027", (2027, 3)), ("Exp.Date: MAR.2027", (2027, 3)), ("EXPIRY 12-26", (2026, 12)),
                          ("USE BEFORE 01 2027", (2027, 1)), ("EXP03/2027", (2027, 3)), ("Exp: Sept 2027", (2027, 9)),
                          ("EXP.\n02/2027", (2027, 2)), ("EXP O3/2O27", (2027, 3)), ("Expiry Date 15/01/2027", (2027, 1)),
-                         ("EXP 03/27", (2027, 3)), ("B.B. 06/2027", (2027, 6)), ("Exp Dt. 11.2027", (2027, 11))]:
+                         ("EXP 03/27", (2027, 3)), ("B.B. 06/2027", (2027, 6)), ("Exp Dt. 11.2027", (2027, 11)),
+                         # month glued to the year: the month's letters must not become digits
+                         ("Exp: OCT.2026", (2026, 10)), ("EXP DEC.2024", (2024, 12)), ("Exp FEB.2027", (2027, 2)),
+                         ("EXP SEP.2028", (2028, 9)), ("Exp.Date: NOV.2O26", (2026, 11)), ("EXP03/2O27", (2027, 3))]:
             found = [d for d in dates(text) if d.kind == "expiry"]
             self.assertTrue(found, text)
             self.assertEqual((found[0].year, found[0].month), ym, text)

@@ -54,9 +54,18 @@ _DIGIT_FIX = str.maketrans({"O": "0", "o": "0", "Q": "0", "D": "0", "I": "1", "l
                             "i": "1", "S": "5", "s": "5", "B": "8", "Z": "2", "z": "2"})
 
 
+# A month or label glued to its number ("OCT.2026", "EXP03/2027"): the word part
+# must stay letters, or "OCT" becomes "0CT" and "FEB" becomes "FE8".
+_WORD_PREFIX = re.compile(r"^([A-Za-z]{3,9}\.?)(?=[\s.\-/:]*[0-9OoQIl|])")
+
+
 def _fix_token(tok):
     """'O3/2O27' -> '03/2027'. Only for tokens that are mostly digits already,
     so words like 'DEC' or 'SOS' are never turned into numbers."""
+    pre = _WORD_PREFIX.match(tok)
+    word = pre.group(1).rstrip(".").lower() if pre else ""
+    if pre and (re.fullmatch(_MONTH_RE, word) or re.fullmatch(_EXP_LABEL + "|" + _MFG_LABEL, word)):
+        return pre.group(1) + _fix_token(tok[pre.end():])
     digits = sum(c.isdigit() for c in tok)
     letters = sum(c.isalpha() for c in tok)
     if digits >= 2 and digits >= letters:
