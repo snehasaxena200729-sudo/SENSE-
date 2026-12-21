@@ -9,6 +9,7 @@ import time
 import unittest
 from datetime import date
 
+import cv2
 import numpy as np
 
 from ocr import medicine, money
@@ -347,6 +348,33 @@ class RealMoney(unittest.TestCase):
         for v in money.DENOMINATIONS:
             self.assertEqual(ask_real("how much is this note", F.note_frame(v, "front", seed=v)),
                              f"This is a {v} rupee note.", v)
+
+    def test_tilted_note_in_one_press(self):
+        """21 Dec: a ₹100 held at a slant needed several presses of M. Straight reads got
+        nothing; the note check now also reads the picture turned both ways."""
+        for v in (100, 500, 2000):
+            frame = cv2.resize(money.rotate(F.note_frame(v, "front", seed=v), 20), (1280, 720))
+            self.assertEqual(ask_real("how much is this note", frame), f"This is a {v} rupee note.", v)
+
+    def test_held_box_reads_the_note_bigger(self):
+        """A small note in a big picture: the detector's held box (round the note) is where it reads."""
+        note = cv2.resize(money.rotate(F.note_frame(100, "front", seed=100), -15), (520, 300))
+        frame = np.full((720, 1280, 3), 175, np.uint8)
+        frame[300:600, 700:1220] = note
+        ctrl = OCRController(config=OCRConfig(use_east=False), log=lambda *_: None, today=lambda now: TODAY)
+        try:
+            start = time.time()
+            ctrl.handle_command("how much is this note", start)
+            msg = None
+            while msg is None and time.time() - start < 20:
+                now = time.time()
+                ctrl.set_held_box((812, 374, 1108, 524), now)   # the note in that picture
+                ctrl.feed(frame, now)
+                msg = ctrl.poll(now)
+                time.sleep(0.02)
+        finally:
+            ctrl.close()
+        self.assertEqual(msg.text, "This is a 100 rupee note.")
 
     def test_back_of_a_500(self):
         self.assertEqual(ask_real("which note is this", F.note_frame(500, "back", seed=501)),

@@ -79,6 +79,61 @@ class CommandTests(Base):
         self.assertIn("haven't had a payment message", self.h.handle("did my payment go through", self.clock.t))
 
 
+class PayAmountTests(Base):
+    """Field test 21 Dec: "Pay 100 rupees" (heard as "rubles") went to the LLM, not the scanner."""
+
+    def test_pay_with_amount_starts_a_scan(self):
+        from upi.helper import wanted_amount
+        for t, want in (("Pay 100 rubles.", "100.00"), ("pay 100 rupees", "100.00"), ("Pay Rs. 250", "250.00"),
+                        ("pay ₹500", "500.00"), ("pay two hundred and fifty rupees", "250.00"),
+                        ("pay hundred", "100.00"), ("100 rupaye bhejo", "100.00"),
+                        ("paanch sau rupaye de do", "500.00"), ("pay the shop 1,200 rupees", "1200.00"),
+                        ("I want to pay 50 rupees", "50.00"), ("100 रुपये भेजो", "100.00"), ("pay 100", "100.00")):
+            self.assertEqual(self.h.match_command(t), "SCAN", t)
+            self.assertEqual(wanted_amount(t), want, t)
+        self.assertEqual(self.h.match_command("pay"), "SCAN")
+        for t in ("pay attention", "pay my respects", "pay the electricity bill", "give me 10 rupees",
+                  "is this a 100 rupee note", "how much is this note"):
+            self.assertIsNone(self.h.match_command(t), t)
+
+    def test_amount_filled_in_when_the_code_has_none(self):
+        store.new_phone_token(self.conn)
+        r = self.h.handle("Pay 100 rubles.", self.clock.t)
+        self.assertTrue(r.startswith("Okay, 100 rupees. Hold the QR code"), r)
+        self.scan.next = Sighting(text="upi://pay?pa=sharma@okaxis&pn=Sharma%20Stores&cu=INR", found=True)
+        m = self.run_until_message()
+        self.assertIn("I've filled in 100 rupees for you.", m.text)
+        h = store.ready_handoff(self.conn, self.clock.t)
+        self.assertEqual(h["amount"], "100.00")
+        self.assertIn("am=100.00", h["uri"])
+
+    def test_amount_matches_the_code(self):
+        self.h.handle("pay 250 rupees", self.clock.t)
+        self.scan.next = Sighting(text=URI, found=True)
+        self.assertIn("That matches the 250 rupees you said.", self.run_until_message().text)
+
+    def test_amount_differs_from_the_code(self):
+        self.h.handle("pay 100 rupees", self.clock.t)
+        self.scan.next = Sighting(text=URI, found=True)
+        t = self.run_until_message().text
+        self.assertIn("Careful: you said 100 rupees, but this code asks for 250 rupees.", t)
+
+    def test_signed_code_is_not_changed(self):
+        store.new_phone_token(self.conn)
+        self.h.handle("pay 100 rupees", self.clock.t)
+        self.scan.next = Sighting(text="upi://pay?pa=shop@okaxis&pn=Shop&cu=INR&sign=abc123&orgid=000000",
+                                  found=True)
+        self.assertIn("Type 100 rupees in your UPI app.", self.run_until_message().text)
+        self.assertNotIn("am=", store.ready_handoff(self.conn, self.clock.t)["uri"])
+
+    def test_plain_scan_says_nothing_about_an_amount(self):
+        self.h.handle("pay 100 rupees", self.clock.t)
+        self.h.handle("stop scanning", self.clock.t)
+        self.h.handle("scan the qr code", self.clock.t)
+        self.scan.next = Sighting(text=URI, found=True)
+        self.assertNotIn("you said", self.run_until_message().text)
+
+
 class FlowTests(Base):
     def test_read_without_phone(self):
         r = self.h.handle("scan the qr code", self.clock.t)
