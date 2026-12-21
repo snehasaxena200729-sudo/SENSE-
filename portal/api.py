@@ -576,17 +576,117 @@ def _home_model():
         raise ApiError(f"The floor plan could not be read: {e}", 500)
 
 
-def _home_payload(ctx, model):
+def _home_live(ctx):
+    """Where SENSE is now, the directions it is giving, and where it last saw things."""
     status = _status(ctx.conn, ctx.now)
     _, declared = _room_rows(ctx.conn)
+    nav = status.get("nav") if status.get("running") and isinstance(status.get("nav"), dict) else None
+    return {"current_room": (status.get("room") if status.get("running") else None) or declared,
+            "running": bool(status.get("running")), "nav": nav,
+            "objects": _home_objects(ctx.conn), "server_time": ctx.now}
+
+
+def _home_objects(conn, limit=60):
+    """SENSE's object memory for the map: name, room, when, and the last few sightings."""
+    out = []
+    for o in _inventory(conn, limit):
+        hist = []
+        if table_exists(conn, "events"):
+            hist = [{"ts": ts, "event": e, "zone": z} for ts, e, z in conn.execute(
+                "SELECT ts, event, zone FROM events WHERE lower(name) = ? ORDER BY ts DESC LIMIT 5",
+                (o["name"].lower(),))]
+        out.append({"name": o["name"], "room": o["room"], "last_seen": o["last_seen"], "zone": o["zone"],
+                    "status": o["status"], "dist_feet": o["dist_feet"], "history": hist})
+    return out
+
+
+def _home_payload(ctx, model):
+    from mapping.home_model import versions
     out = model.to_json()
-    out["current_room"] = (status.get("room") if status.get("running") else None) or declared
-    out["server_time"] = ctx.now
+    out.update(_home_live(ctx))
+    out["places"] = sorted({r["name"] for r in model.plan.rooms.values()}
+                           | {p["name"] for p in model.plan.places.values()})
+    out["versions"] = versions()[:20]
+    out["has_background"] = bool(_background_path(ctx, must_exist=True))
     return out
 
 
 def homemap(ctx):
     return _home_payload(ctx, _home_model())
+
+
+def homemap_live(ctx):
+    return _home_live(ctx)
+
+
+def homemap_route(ctx):
+    """'Test a route': the exact words SENSE would speak from one place to another."""
+    from mapping.navigate import Navigator
+    model = _home_model()
+    plan = model.plan
+    src, dst = str(ctx.body.get("from") or "")[:80], str(ctx.body.get("to") or "")[:80]
+    a, b = plan.find(src), plan.find(dst)
+    if a is None or b is None:
+        raise ApiError(f"SENSE doesn't know '{src if a is None else dst}'. Pick a place from the list.")
+    if a.kind == "ambiguous" or b.kind == "ambiguous":
+        raise ApiError("That name fits more than one place. Pick a place from the list.")
+    nav = Navigator(plan, model.hazard_walks())
+    first = nav.go(b, start=a)
+    if nav.state != "guiding":
+        hint = first if nav.state is None else (f"From {a.name}, SENSE needs a place to start, like a door or a thing "
+                                                 f"in it. Pick one of those instead.")
+        return {"lines": [hint], "route": [], "steps": 0}
+    lines = [first] + [st.text for st in nav.steps[1:]]
+    return {"lines": lines, "route": nav.spots(), "steps": round(sum(l.steps for l in nav.route.legs), 1),
+            "hazards": sorted({w for lst in model.hazard_walks().values() for w in lst if any(w in ln for ln in lines)})}
+
+
+def homemap_versions(ctx):
+    from mapping.home_model import load_version, versions
+    vid = ctx.query.get("id")
+    if vid:
+        layout = load_version(vid)
+        if layout is None:
+            raise ApiError("That earlier map was not found.", 404)
+        return {"id": vid, "layout": layout}
+    return {"versions": versions()}
+
+
+BACKGROUND_FILE = "background.jpg"
+
+
+def _background_path(ctx, must_exist=False):
+    p = paths.resolve(paths.HOMEMAP, BACKGROUND_FILE, ctx.base)
+    if must_exist and not (p and os.path.isfile(p)):
+        return None
+    return p
+
+
+def homemap_background(ctx):
+    return _background_path(ctx, must_exist=True)
+
+
+def homemap_background_set(ctx):
+    """A photo or scan of the floor plan to trace over (JPEG, made small in the browser)."""
+    import base64
+    raw = ctx.body.get("image")
+    if raw is None:                                     # remove it
+        p = _background_path(ctx, must_exist=True)
+        if p:
+            os.remove(p)
+        return {"ok": True}
+    prefix = "data:image/jpeg;base64,"
+    if not isinstance(raw, str) or not raw.startswith(prefix):
+        raise ApiError("Send the floor plan picture as a JPEG.")
+    try:
+        data = base64.b64decode(raw[len(prefix):], validate=True)
+    except ValueError:
+        raise ApiError("The picture could not be read.")
+    if not data.startswith(b"\xff\xd8") or len(data) > 2_500_000:
+        raise ApiError("The picture must be a JPEG under 2.5 MB.")
+    paths.ensure_private_dir(ctx.base)
+    paths.write_private_bytes(_background_path(ctx), data)
+    return {"ok": True, "version": int(ctx.now)}
 
 
 def homemap_save(ctx):
