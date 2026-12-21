@@ -13,7 +13,7 @@ tools/smoke_run.py with a shared memory database between the two runs.
 Scenarios (each: run 1, quit, run 2 with the same memory):
   1. the phone was on the table, now it is on the bed     -> "... was moved ..."
   2. the phone was next to the plant, now at the far end of the table
-     (the move in docs/DEMO.md)                            -> "... it was next to the green plant ..."
+     (the move in docs/DEMO.md)                            -> "... it was next to the plant ..."
   3. the chair was next to the bed, now it is far from it -> "Careful, the chair ..."
   4. "my phone" (taught) moved: after a restart SENSE only says it "looks
      like yours", so it says where YOUR phone was and where the look-alike is
@@ -74,7 +74,7 @@ SCENARIOS = {
     "demo: phone moved away from the plant, same table": (
         scene((TABLE, (100, 380, 1200, 700)), (PLANT, (520, 330, 620, 480)), (PHONE, (450, 440, 510, 480))),
         scene((TABLE, (100, 380, 1200, 700)), (PLANT, (520, 330, 620, 480)), (PHONE, (1000, 440, 1060, 480))),
-        lambda said: any("moved" in s and "next to the green plant" in s for s in said)),
+        lambda said: any("moved" in s and "next to the plant" in s for s in said)),
     "chair: next to the bed -> far from it": (
         scene((BED, (500, 300, 1150, 700)), (CHAIR, (330, 380, 480, 700))),
         scene((BED, (500, 300, 1150, 700)), (CHAIR, (40, 380, 180, 700))),
@@ -83,7 +83,7 @@ SCENARIOS = {
     "taught 'my phone' moved: after a restart it only 'looks like yours'": (
         scene((TABLE, (100, 380, 1200, 700)), (PLANT, (520, 330, 620, 480)), (PHONE, (450, 440, 510, 480))),
         scene((TABLE, (100, 380, 1200, 700)), (PLANT, (520, 330, 620, 480)), (PHONE, (1000, 440, 1060, 480))),
-        lambda said: any("your phone was next to the green plant" in s and "looks like yours" in s for s in said),
+        lambda said: any("your phone was next to the plant" in s and "looks like yours" in s for s in said),
         [("this is my phone", 60)]),
     "nothing moved": (
         scene((TABLE, (200, 380, 1000, 700)), (PLANT, (520, 330, 620, 480)), (PHONE, (430, 440, 490, 480))),

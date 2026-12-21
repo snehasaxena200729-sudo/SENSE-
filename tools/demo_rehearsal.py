@@ -107,7 +107,7 @@ def main():
     checks = [
         ("no crash", r1["error"] is None and r2["error"] is None),
         ("0:30 the phone move is announced before the turn",
-         any(f < 6 * FPS and "phone was moved" in t and "next to the green plant" in t for f, t in said)),
+         any(f < 6 * FPS and "phone was moved" in t and "next to the plant" in t for f, t in said)),
         ("0:50 'where is the bottle?' says 'on the table'", "on the table" in where),
         ("0:50 ... and how to turn to face it", "turn about" in where and "to your left" in where),
         ("'what changed today?' names the phone", "phone was moved" in answer.get("what changed today", "")),
