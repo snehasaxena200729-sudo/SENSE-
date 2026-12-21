@@ -3,7 +3,7 @@
 // answer "what is in the kitchen?" and "how big is this room?". The walking routes
 // (home_plan.json) never change here, so directions keep working whatever is drawn.
 import * as api from '../api.js';
-import { h, icon, mount, loading, errorState, card, badge, toast, modal } from '../ui.js';
+import { h, icon, mount, loading, errorState, card, badge, toast, modal, ago, dateTime } from '../ui.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const SNAP = 0.5;
@@ -195,6 +195,16 @@ export default function homemap(el) {
   let showPaths = false;         // 3D view: walking paths on the floor
   let dragState = null;          // what a 3D drag started from
   let dead = false;
+  let live = { nav: null, objects: [], running: false };   // polled: directions now, things SENSE saw
+  let lastLiveKey = '';
+  let testRoute = null;          // "Test a route": { lines, route, steps }
+  let showObjects = true;        // 3D: where SENSE last saw things
+  let moveBg = false;            // 2D: dragging the floor plan picture
+  let undoStack = [];            // earlier drafts (JSON), newest last
+  let redoStack = [];
+  let lastSnap = null;
+  let poll = 0;
+  let testCardEl = null, liveCardEl = null;
   const roomKeyOf = (name) => {
     if (!name || !data) return null;
     const n = String(name).toLowerCase();
@@ -208,8 +218,119 @@ export default function homemap(el) {
     try { data = await api.get('/api/homemap'); } catch (e) { mount(el, errorState(e.message, load)); return; }
     draft = clone(data.layout);
     const back = restoreDraft();
+    lastSnap = JSON.stringify(draft);
+    live = { nav: data.nav || null, objects: data.objects || [], running: !!data.running };
     render();
     if (back) toast('Your unsaved map changes are back. Press Save map to keep them.', '');
+    if (!poll) poll = setInterval(pollLive, 3000);
+  }
+
+  // ---------------------------------------------------------------- live: directions and things seen
+  async function pollLive() {
+    if (dead || !data || document.hidden) return;
+    let l;
+    try { l = await api.get('/api/homemap/live'); } catch (e) { return; }
+    if (dead) return;
+    const key = JSON.stringify([l.current_room, l.running, l.nav, (l.objects || []).map((o) => [o.name, o.room, o.last_seen])]);
+    if (key === lastLiveKey) return;
+    lastLiveKey = key;
+    data.current_room = l.current_room;
+    live = { nav: l.nav || null, objects: l.objects || [], running: !!l.running };
+    if (mode === 'view') drawOverlay();
+    renderStatus();
+    renderLiveCard();
+  }
+
+  const spotXY = () => Object.fromEntries(spotsFor(data, draft).map((sp) => [sp.id, { x: sp.x, y: sp.y }]));
+  const routePoints = (ids, at) => (ids || []).map((id) => at[id]).filter(Boolean);
+
+  function personNow(at) {
+    const nav = live.nav;
+    if (nav && nav.at && at[nav.at]) {
+      return { ...at[nav.at], label: nav.started ? `Walking to the ${nav.goal}`.replace('the my ', 'my ') : `Getting ready to go to the ${nav.goal}`.replace('the my ', 'my ') };
+    }
+    const cur = roomKeyOf(data.current_room);
+    const room = cur && data.rooms.find((r) => r.key === cur);
+    if (room && draft.rooms[cur]) return { x: room.stand[0], y: room.stand[1], label: 'Here, as SENSE last knew' };
+    return null;
+  }
+
+  // Things SENSE remembers seeing: next to a matching thing on the map, otherwise spread
+  // around the middle of their room.
+  function objectSpots() {
+    const out = [];
+    const perRoom = {};
+    for (const o of live.objects || []) {
+      const rk = roomKeyOf(o.room);
+      const r = rk && draft.rooms[rk];
+      if (!r) continue;
+      const n = o.name.toLowerCase();
+      const item = data.items.find((i) => i.room_key === rk && draft.items[i.key]
+        && (n.includes(i.name.toLowerCase()) || i.name.toLowerCase().includes(n)));
+      const k = perRoom[rk] = (perRoom[rk] || 0) + 1;
+      let x, y;
+      if (item) { x = draft.items[item.key].x + 0.45; y = draft.items[item.key].y + 0.45; } else {
+        const a = k * 2.4, rad = Math.min(r.w, r.h) * 0.22 * (1 + (k % 3) * 0.35);
+        x = r.x + r.w / 2 + Math.cos(a) * rad; y = r.y + r.h / 2 + Math.sin(a) * rad;
+      }
+      out.push({ x, y, key: o.name, label: `${cap(o.name)} · ${ago(o.last_seen)}` });
+    }
+    return out;
+  }
+
+  function drawOverlay() {
+    if (!viewer || !viewer.setOverlay) return;
+    const at = spotXY();
+    const nav = live.nav;
+    viewer.setOverlay({
+      person: personNow(at),
+      route: nav && nav.route ? { points: routePoints(nav.route, at), done: Math.max(0, nav.route.indexOf(nav.at)) } : null,
+      test: testRoute ? { points: routePoints(testRoute.route, at) } : null,
+      objects: showObjects ? objectSpots() : [],
+      hazards: (draft.hazards || []).map((hz, i) => ({ x: hz.x, y: hz.y, key: i, label: hazardLabel(hz) })),
+    });
+  }
+
+  // ---------------------------------------------------------------- undo / redo
+  function record() {
+    if (!draft) return;
+    const now = JSON.stringify(draft);
+    if (lastSnap === null) { lastSnap = now; return; }
+    if (now === lastSnap) return;
+    undoStack.push(lastSnap);
+    if (undoStack.length > 100) undoStack.shift();
+    redoStack = [];
+    lastSnap = now;
+  }
+  function undoRedo(back) {
+    record();
+    const from = back ? undoStack : redoStack, to = back ? redoStack : undoStack;
+    if (!from.length) return;
+    to.push(lastSnap);
+    lastSnap = from.pop();
+    draft = JSON.parse(lastSnap);
+    ensureMeta();
+    if (selected && ((selected.kind === 'item' && !draft.items[selected.key])
+      || (selected.kind === 'hazard' && !(draft.hazards || [])[selected.key]))) selected = null;
+    changed(true);
+  }
+  function onUndoKey(e) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (e.target && e.target.closest && e.target.closest('input, select, textarea, .modal')) return;
+    const k = e.key.toLowerCase();
+    if (k === 'z' && !e.shiftKey) { e.preventDefault(); undoRedo(true); } else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); undoRedo(false); }
+  }
+  document.addEventListener('keydown', onUndoKey);
+
+  // things added in a draft (restored, undone, or from an earlier map) need their names for the drawing
+  function ensureMeta() {
+    for (const [key, a] of Object.entries(draft.added || {})) {
+      const it = draft.items[key];
+      if (!it || data.items.some((i) => i.key === key)) continue;
+      const rk = roomAt(draft, it.x, it.y) || (data.spots.find((sp) => sp.id === a.from) || {}).room_key;
+      const room = data.rooms.find((r) => r.key === rk);
+      if (room) data.items.push({ key, name: key, added: true, room: room.name, room_key: rk, stand: [it.x, it.y] });
+    }
   }
 
   // Changes not saved yet are kept in this browser, so leaving the page (or a reload,
@@ -218,6 +339,7 @@ export default function homemap(el) {
   const DRAFT_KEY = 'sense.homemap.unsaved';
   function keepDraft() {
     if (!data || !draft) return;
+    record();
     try {
       if (dirty()) localStorage.setItem(DRAFT_KEY, JSON.stringify({ base: JSON.stringify(data.layout), draft }));
       else localStorage.removeItem(DRAFT_KEY);
@@ -229,14 +351,7 @@ export default function homemap(el) {
     if (!kept || !kept.draft || !kept.draft.rooms || !kept.draft.items) return false;
     if (kept.base !== JSON.stringify(data.layout)) { localStorage.removeItem(DRAFT_KEY); return false; }
     draft = kept.draft;
-    // things added before leaving need their names back for the drawing
-    for (const [key, a] of Object.entries(draft.added || {})) {
-      const it = draft.items[key];
-      if (!it || data.items.some((i) => i.key === key)) continue;
-      const rk = roomAt(draft, it.x, it.y) || (data.spots.find((sp) => sp.id === a.from) || {}).room_key;
-      const room = data.rooms.find((r) => r.key === rk);
-      if (room) data.items.push({ key, name: key, added: true, room: room.name, room_key: rk, stand: [it.x, it.y] });
-    }
+    ensureMeta();
     return dirty();
   }
 
@@ -245,6 +360,8 @@ export default function homemap(el) {
     try {
       data = await api.post('/api/homemap/save', { layout: draft });
       draft = clone(data.layout);
+      live = { nav: data.nav || null, objects: data.objects || [], running: !!data.running };
+      record();
       try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
       toast('Home map saved. SENSE uses it from now on.', 'ok');
       changed(true);
@@ -269,7 +386,7 @@ export default function homemap(el) {
       if (viewer) viewer.setLabels(showNames); if (mode === 'edit') drawEditor();
     } }, 'Show names');
     const tools = h('div', { class: 'segmented', role: 'group', 'aria-label': 'What dragging does' },
-      [['', 'Look around'], ['items', 'Move things'], ['rooms', 'Move rooms'], ['walls', 'Move walls'], ['doors', 'Move doors']].map(([m, t]) =>
+      [['', 'Look around'], ['items', 'Move things'], ['rooms', 'Move rooms'], ['walls', 'Move walls'], ['doors', 'Move doors'], ['hazards', 'Mark hazards']].map(([m, t]) =>
         h('button', { type: 'button', 'aria-pressed': String(editMode === m), onclick: (ev) => {
           editMode = m;
           for (const b of tools.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === ev.currentTarget));
@@ -281,6 +398,9 @@ export default function homemap(el) {
         h('button', { type: 'button', 'aria-pressed': String(pathMode === m), onclick: () => {
           pathMode = m; pathStart = null; if (selected && selected.kind === 'walk' && !m) selected = null; render();
         } }, t)));
+    const objChip = h('button', { class: 'chip', type: 'button', 'aria-pressed': String(showObjects), onclick: () => {
+      showObjects = !showObjects; objChip.setAttribute('aria-pressed', String(showObjects)); drawOverlay();
+    } }, 'Show objects');
     const pathsChip = h('button', { class: 'chip', type: 'button', 'aria-pressed': String(showPaths), onclick: () => {
       showPaths = !showPaths; pathsChip.setAttribute('aria-pressed', String(showPaths)); draw3d();
     } }, 'Show paths');
@@ -290,7 +410,7 @@ export default function homemap(el) {
       if (viewer) { viewer.resetView(); draw3d(); }
     } }, icon('refresh', 'sm'), 'Reset view');
     mount(el, h('div', { class: 'stack' },
-      h('div', { class: 'row between' }, h('div', { class: 'row' }, seg, mode === 'view' ? tools : editTools, addBtn, names, mode === 'view' ? pathsChip : null,
+      h('div', { class: 'row between' }, h('div', { class: 'row' }, seg, mode === 'view' ? tools : editTools, addBtn, names, mode === 'view' ? pathsChip : null, mode === 'view' ? objChip : null,
         mode === 'view' ? recentre : null), status),
       h('div', { class: 'grid wide-left' },
         h('section', { class: 'card homemap-card', 'aria-label': 'Home map' }, stage, hint),
@@ -312,6 +432,7 @@ export default function homemap(el) {
     }
     if (editMode === 'items') return 'Drag a thing across the floor to move it. SENSE then asks a few questions so its directions stay right.';
     if (editMode === 'rooms') return 'Drag a room’s floor to move the whole room with its things. It snaps to the walls of the rooms next to it.';
+    if (editMode === 'hazards') return 'Tap the floor where something is dangerous (stairs, a wet floor, a low shelf). Drag a marker to move it. SENSE warns about it on any route that passes close by.';
     if (editMode === 'doors') return 'Drag a door along its wall, or onto another wall of the same room. SENSE then asks how to walk through it.';
     if (editMode === 'walls') return 'Drag a wall to make its room bigger or smaller. It snaps to the next room’s wall; then choose one shared wall or two side by side.';
     return 'Drag to turn the house, scroll or pinch to zoom, right-drag to move. Tap a room or a thing to see it. '
@@ -330,7 +451,12 @@ export default function homemap(el) {
     const cur = roomKeyOf(data.current_room);
     const save = dirty() ? h('button', { class: 'btn primary sm', type: 'button', id: 'hm-save-top' }, icon('check', 'sm'), 'Save map') : null;
     if (save) save.addEventListener('click', () => saveMap(save));
-    status.replaceChildren(
+    const ur = h('div', { class: 'row homemap-undo' },
+      h('button', { class: 'btn ghost sm', type: 'button', disabled: !undoStack.length && lastSnap === JSON.stringify(draft),
+        title: 'Undo (Ctrl+Z)', onclick: () => undoRedo(true) }, 'Undo'),
+      h('button', { class: 'btn ghost sm', type: 'button', disabled: !redoStack.length, title: 'Redo (Ctrl+Y)',
+        onclick: () => undoRedo(false) }, 'Redo'));
+    status.replaceChildren(ur,
       cur ? badge(`SENSE: in ${data.rooms.find((r) => r.key === cur).name}`, 'ok', true) : badge('Room not known right now', ''),
       dirty() ? badge('Unsaved changes', 'amber') : badge(data.saved ? 'Saved' : 'Worked out from the floor plan', ''),
       save || '');
@@ -352,6 +478,7 @@ export default function homemap(el) {
         viewer = mod.createViewer(stage, {
           onPick: (u) => { selected = { kind: u.kind, key: u.key }; renderSide(); },
           onDrag: on3dDrag,
+          onFloor: (p) => askHazard(null, p),
         });
         viewer.setEditMode(editMode);
       } catch (e) {
@@ -366,8 +493,9 @@ export default function homemap(el) {
       lines = walksFor(data, draft).filter((w) => at[w.a] && at[w.b])
         .map((w) => ({ x1: at[w.a].x, y1: at[w.a].y, x2: at[w.b].x, y2: at[w.b].y, steps: w.steps, drawn: w.source === 'drawn' }));
     }
-    viewer.update(data, draft, doorsFor(data, draft), roomKeyOf(data.current_room), sharedSpans(draft), lines);
+    viewer.update(data, draft, doorsFor(data, draft), null, sharedSpans(draft), lines);
     viewer.setLabels(showNames);
+    drawOverlay();
   }
 
   // ---------------------------------------------------------------- moving rooms and walls
@@ -415,6 +543,19 @@ export default function homemap(el) {
   }
 
   function on3dDrag(ev) {
+    if (ev.kind === 'hazard') {
+      const hz = (draft.hazards || [])[ev.key];
+      if (!hz) return;
+      if (ev.phase === 'start') { dragState = { hz: clone(hz) }; selected = { kind: 'hazard', key: ev.key }; return; }
+      if (!dragState) return;
+      if (ev.phase === 'cancel') { dragState = null; renderSide(); return; }
+      hz.x = snap(dragState.hz.x + ev.dx, 0.25); hz.y = snap(dragState.hz.y + ev.dy, 0.25);
+      if (ev.phase === 'move') { drawOverlay(); return; }
+      if (!roomAt(draft, hz.x, hz.y)) { hz.x = dragState.hz.x; hz.y = dragState.hz.y; toast('Hazards go inside a room.', 'error'); }
+      dragState = null;
+      changed();
+      return;
+    }
     if (ev.kind === 'door') {
       if (ev.phase === 'start') {
         const d = doorsFor(data, draft).find((x) => x.name === ev.key);
@@ -507,9 +648,12 @@ export default function homemap(el) {
       }
       const pad = 3;
       // sketch y goes up; SVG y goes down: draw at -y
+      const b = lay.background && data.has_background ? lay.background : null;
+      if (b) { minX = Math.min(minX, b.x); maxX = Math.max(maxX, b.x + b.w); minY = Math.min(minY, b.y); maxY = Math.max(maxY, b.y + b.h); }
       vbFixed = [minX - pad, -(maxY + pad), maxX - minX + 2 * pad, maxY - minY + 2 * pad];
     }
     const vb = vbFixed;
+    const bg = lay.background && data.has_background ? lay.background : null;
     svgEl = svg('svg', { class: 'homemap-svg', viewBox: vb.join(' '), role: 'application',
       'aria-label': 'Floor plan editor. Select a room or thing, then use the arrow keys to move it; shift and arrows resize.',
       tabindex: '0' });
@@ -521,6 +665,9 @@ export default function homemap(el) {
     for (let y = Math.floor(vb[1]); y <= vb[1] + vb[3]; y++) {
       grid.append(svg('line', { y1: y, y2: y, x1: vb[0], x2: vb[0] + vb[2], class: y % 5 ? '' : 'major' }));
     }
+    const bgImage = bg ? svg('image', { href: `/api/homemap/background?v=${bg.version}`, x: bg.x, y: -(bg.y + bg.h), width: bg.w, height: bg.h,
+      opacity: bg.opacity, preserveAspectRatio: 'none', class: `hm-bg${moveBg ? ' moving' : ''}` }) : null;
+    if (bgImage && !moveBg) svgEl.append(bgImage);
     svgEl.append(grid);
 
     const cur = roomKeyOf(data.current_room);
@@ -633,9 +780,29 @@ export default function homemap(el) {
       svgEl.append(g);
     }
     if (pathMode) svgEl.append(paths);
-    if (cur) {
-      const st = data.rooms.find((r) => r.key === cur).stand;
-      svgEl.append(svg('circle', { cx: st[0], cy: -st[1], r: 0.45, class: 'hm-here' }, svg('title', {}, 'Here, as SENSE last knew')));
+    // a route being tested, and the directions SENSE is giving now
+    const line2d = (pts, cls) => {
+      if (pts.length < 2) return;
+      svgEl.append(svg('polyline', { points: pts.map((p) => `${p.x},${-p.y}`).join(' '), class: cls }));
+    };
+    const xy = Object.fromEntries(spotsNow.map((sp) => [sp.id, { x: sp.x, y: sp.y }]));
+    if (testRoute) line2d(routePoints(testRoute.route, xy), 'hm-test-route');
+    if (live.nav && live.nav.route) line2d(routePoints(live.nav.route, xy), 'hm-live-route');
+    // hazards: a warning triangle, dragged like a thing
+    (lay.hazards || []).forEach((hz, i) => {
+      const sel = selected && selected.kind === 'hazard' && selected.key === i;
+      const g = svg('g', { class: `hm-hazard${sel ? ' selected' : ''}`, transform: `translate(${hz.x} ${-hz.y})` },
+        svg('polygon', { points: '0,-0.5 0.48,0.35 -0.48,0.35' }), svg('text', { x: 0, y: 0.25 }, '!'),
+        svg('title', {}, hazardLabel(hz)));
+      if (!pathMode) g.addEventListener('pointerdown', (e) => startHazardDrag(e, i));
+      svgEl.append(g);
+      if (showNames) svgEl.append(svg('text', { x: hz.x, y: -hz.y + 0.95, class: 'hm-hazard-name' }, hazardLabel(hz)));
+    });
+    const me = personNow(xy);
+    if (me) svgEl.append(svg('circle', { cx: me.x, cy: -me.y, r: 0.45, class: 'hm-here' }, svg('title', {}, me.label)));
+    if (bgImage && moveBg) {
+      bgImage.addEventListener('pointerdown', (e) => startBgDrag(e));
+      svgEl.append(bgImage);
     }
     if (pathMode) svgEl.classList.add('paths-mode');
     svgEl.addEventListener('pointerdown', (e) => {
@@ -700,6 +867,8 @@ export default function homemap(el) {
       window.removeEventListener('pointerup', onUp);
       if (!moved || !wasSelected) drawEditor();
       renderSide();
+      keepDraft();
+      renderStatus();
       svgEl.focus({ preventScroll: true });
       if (moved && kind === 'item') askMove(key, { x: before.x, y: before.y });
       else if (moved && kind === 'room') askJoins(pairsBefore);
@@ -731,6 +900,286 @@ export default function homemap(el) {
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+  }
+
+  function startHazardDrag(e, i) {
+    e.preventDefault();
+    e.stopPropagation();
+    const hz = draft.hazards[i];
+    const [sx, sy] = toSketch(e);
+    const start = { x: hz.x, y: hz.y };
+    let moved = false;
+    selected = { kind: 'hazard', key: i };
+    const onMove = (ev) => {
+      const [x, y] = toSketch(ev);
+      const dx = snap(x - sx, 0.25), dy = snap(y - sy, 0.25);
+      if (!dx && !dy && !moved) return;
+      moved = true;
+      hz.x = start.x + dx; hz.y = start.y + dy;
+      drawEditor();
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (moved && !roomAt(draft, hz.x, hz.y)) { hz.x = start.x; hz.y = start.y; toast('Hazards go inside a room.', 'error'); }
+      changed();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
+
+  function startBgDrag(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    const b = draft.background;
+    const [sx, sy] = toSketch(e);
+    const start = { x: b.x, y: b.y };
+    const onMove = (ev) => {
+      const [x, y] = toSketch(ev);
+      b.x = start.x + snap(x - sx, 0.25); b.y = start.y + snap(y - sy, 0.25);
+      drawEditor();
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      changed();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
+
+  // ---------------------------------------------------------------- hazards
+  const HAZARD_KINDS = [['stairs', 'Stairs', 'stairs'], ['step', 'A step up or down', 'a step'],
+    ['wet', 'Wet or slippery floor', 'a wet floor'], ['low', 'Low shelf or beam', 'a low shelf'],
+    ['edge', 'Sharp edge or corner', 'a sharp edge'], ['other', 'Something else', 'something in the way']];
+  function hazardLabel(hz) {
+    const k = HAZARD_KINDS.find((x) => x[0] === hz.kind) || HAZARD_KINDS[5];
+    return hz.note ? `${k[0] === 'other' ? cap(hz.note) : `${k[1]}: ${hz.note}`}` : k[1];
+  }
+  function hazardWords(hz) {
+    const k = HAZARD_KINDS.find((x) => x[0] === hz.kind) || HAZARD_KINDS[5];
+    if (k[0] === 'other' && hz.note) return /^(a|an|the|my) /i.test(hz.note) ? hz.note : `the ${hz.note}`;
+    return hz.note ? `${k[2]} (${hz.note})` : k[2];
+  }
+
+  function askHazard(index, at) {
+    const old = index === null ? null : draft.hazards[index];
+    const hz = old ? clone(old) : { kind: 'stairs', x: snap(at.x, 0.25), y: snap(at.y, 0.25), note: '' };
+    const rk = roomAt(draft, hz.x, hz.y);
+    if (!rk) { toast('Put hazards inside a room.', 'error'); return; }
+    const kind = h('select', { class: 'input', id: 'hm-hz-kind' }, HAZARD_KINDS.map(([k, t]) => h('option', { value: k }, t)));
+    kind.value = hz.kind;
+    const note = h('input', { class: 'input', id: 'hm-hz-note', maxlength: '60', value: hz.note || '', autocomplete: 'off',
+      placeholder: 'e.g. two steps down, shoe rack' });
+    const preview = h('p', { class: 'homemap-preview small' });
+    const err = h('p', { class: 'small homemap-note', role: 'alert' });
+    const say = () => { preview.textContent = `On a route that passes close by, SENSE will say: “Careful: ${hazardWords({ kind: kind.value, note: note.value.trim() })} on the way.”`; };
+    kind.addEventListener('change', say);
+    note.addEventListener('input', say);
+    say();
+    const room = data.rooms.find((r) => r.key === rk);
+    const m = modal({
+      heading: old ? 'Change this hazard' : `Mark a hazard in the ${room.name}`.replace('the my', 'my'), headIcon: 'shield',
+      body: [
+        h('div', { class: 'field' }, h('label', { for: 'hm-hz-kind' }, 'What is it?'), kind),
+        h('div', { class: 'field' }, h('label', { for: 'hm-hz-note' }, 'A few words (optional)'), note,
+          h('span', { class: 'help' }, 'Said with the warning, so keep it short.')),
+        preview, err],
+      actions: [
+        old ? h('button', { class: 'btn danger', type: 'button', onclick: () => { removeHazard(index); m.close(); } }, icon('trash', 'sm'), 'Remove') : null,
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => m.close() }, 'Cancel'),
+        h('button', { class: 'btn primary', type: 'button', onclick: () => {
+          const n = note.value.trim();
+          if (!/^[\w '’,.-]*$/.test(n)) { err.textContent = 'Use letters, numbers and spaces only.'; return; }
+          draft.hazards = draft.hazards || [];
+          const next = { kind: kind.value, x: hz.x, y: hz.y, note: n };
+          if (old) draft.hazards[index] = next; else { draft.hazards.push(next); selected = { kind: 'hazard', key: draft.hazards.length - 1 }; }
+          m.close();
+          changed();
+          if (!old) toast('Hazard marked. Save the map and SENSE will warn about it.', 'ok');
+        } }, old ? 'Save' : 'Mark it')],
+    });
+  }
+
+  function removeHazard(i) {
+    draft.hazards.splice(i, 1);
+    if (selected && selected.kind === 'hazard') selected = null;
+    changed();
+  }
+
+  function addHazardInRoom() {
+    const rk = (selected && selected.kind === 'room' && selected.key) || roomKeyOf(data.current_room) || data.rooms[0].key;
+    const r = draft.rooms[rk];
+    askHazard(null, { x: r.x + r.w / 2 + 0.75, y: r.y + r.h / 2 + 0.75 });
+  }
+
+  function hazardsCard() {
+    const list = draft.hazards || [];
+    return card('shield', 'Hazards', list.length ? `${list.length} marked · SENSE warns on the way` : 'Stairs, wet floors, low shelves',
+      h('div', { class: 'stack' },
+        list.length ? h('div', { class: 'list' }, list.map((hz, i) => h('div', { class: 'list-item' },
+          h('div', { class: 'main-text' }, h('div', { class: 'title' }, hazardLabel(hz)),
+            h('div', { class: 'meta' }, `In ${(data.rooms.find((r) => r.key === roomAt(draft, hz.x, hz.y)) || { name: 'no room' }).name}`)),
+          h('button', { class: 'btn ghost sm', type: 'button', onclick: () => askHazard(i) }, icon('edit', 'sm'), 'Change'))))
+          : h('p', { class: 'muted small' }, mode === 'view' ? 'Pick Mark hazards, then tap the floor where it is.'
+            : 'Add one, then drag the triangle to where it is.'),
+        mode === 'edit' ? h('button', { class: 'btn sm', type: 'button', onclick: addHazardInRoom }, icon('shield', 'sm'), 'Add a hazard') : null));
+  }
+
+  // ---------------------------------------------------------------- test a route
+  function buildTestCard() {
+    const places = data.places || [];
+    const opts = () => places.map((p) => h('option', { value: p }, cap(p)));
+    const from = h('select', { class: 'input', id: 'hm-test-from' }, opts());
+    const to = h('select', { class: 'input', id: 'hm-test-to' }, opts());
+    from.value = places.includes('main gate') ? 'main gate' : places[0];
+    to.value = places.find((p) => p !== from.value && /stove/.test(p)) || places.find((p) => p !== from.value) || places[0];
+    const out = h('div', { class: 'stack' });
+    const go = h('button', { class: 'btn primary sm', type: 'button' }, icon('volume', 'sm'), 'Show the directions');
+    go.addEventListener('click', async () => {
+      go.disabled = true;
+      let r;
+      try { r = await api.post('/api/homemap/route', { from: from.value, to: to.value }); } catch (e) { toast(e.message, 'error'); go.disabled = false; return; }
+      go.disabled = false;
+      testRoute = r.route && r.route.length ? r : null;
+      const play = h('button', { class: 'btn ghost sm', type: 'button', onclick: () => {
+        if (!window.speechSynthesis) { toast('This browser can’t read aloud.', 'error'); return; }
+        window.speechSynthesis.cancel();
+        for (const ln of r.lines) window.speechSynthesis.speak(new SpeechSynthesisUtterance(ln));
+      } }, icon('volume', 'sm'), 'Read aloud');
+      const clear = h('button', { class: 'btn ghost sm', type: 'button', onclick: () => {
+        testRoute = null; out.replaceChildren(); if (mode === 'view') drawOverlay(); else drawEditor();
+      } }, icon('x', 'sm'), 'Clear');
+      out.replaceChildren(...[
+        r.steps ? h('p', { class: 'small' }, `About ${r.steps} steps.`, r.hazards && r.hazards.length ? ` Warns about ${r.hazards.join(', ')}.` : '') : null,
+        h('ol', { class: 'homemap-lines small' }, r.lines.map((ln) => h('li', {}, ln))),
+        dirty() ? h('p', { class: 'muted small' }, 'This uses the saved map. Save to test your latest changes.') : null,
+        h('div', { class: 'row' }, play, clear)].filter(Boolean));
+      if (mode === 'view') drawOverlay(); else drawEditor();
+    });
+    return card('map', 'Test a route', 'The exact words SENSE would say, without walking it',
+      h('div', { class: 'stack' },
+        h('div', { class: 'grid cols-2 homemap-fields' },
+          h('div', { class: 'field' }, h('label', { for: 'hm-test-from' }, 'From'), from),
+          h('div', { class: 'field' }, h('label', { for: 'hm-test-to' }, 'To'), to)),
+        h('div', { class: 'row' }, go), out));
+  }
+
+  // ---------------------------------------------------------------- live card and things seen
+  function renderLiveCard() {
+    if (!liveCardEl) return;
+    const nav = live.nav;
+    const body = [];
+    if (!live.running) body.push(h('p', { class: 'muted small' }, 'SENSE is not running now. The map shows where it last knew.'));
+    else if (nav && nav.state === 'guiding') {
+      body.push(h('p', { class: 'small' }, h('strong', {}, `Guiding to the ${nav.goal}`.replace('the my ', 'my ')),
+        nav.started ? `: about ${nav.steps_left} steps left. The green line is the way still to go.` : ': waiting for the user to say ready.'));
+    } else if (nav) body.push(h('p', { class: 'small' }, `Asking where the user is, on the way to the ${nav.goal || 'place they asked for'}.`));
+    else body.push(h('p', { class: 'small' }, data.current_room ? `In the ${data.current_room}. No directions right now.`.replace('the my', 'my').replace('the My', 'my') : 'Room not known right now.'));
+    const objs = (live.objects || []).slice(0, 6);
+    body.push(objs.length ? h('div', { class: 'list' }, objs.map((o) => h('button', { class: 'list-item homemap-room', type: 'button',
+      onclick: () => { selected = { kind: 'object', key: o.name }; renderSide(); } },
+      h('div', { class: 'main-text' }, h('div', { class: 'title' }, cap(o.name)),
+        h('div', { class: 'meta' }, `${o.room === 'Unassigned' ? 'Room not known' : o.room} · ${ago(o.last_seen)}`)))))
+      : h('p', { class: 'muted small' }, 'No things seen yet.'));
+    liveCardEl.replaceChildren(card('activity', 'Live', live.running ? 'Updates every few seconds' : 'SENSE is off', h('div', { class: 'stack' }, body)));
+  }
+
+  function objectCard() {
+    const o = (live.objects || []).find((x) => x.name === selected.key);
+    if (!o) { selected = null; return selectedCard(); }
+    return card('eye', cap(o.name), `Last seen ${ago(o.last_seen)}${o.room !== 'Unassigned' ? ` in the ${o.room}` : ''}`,
+      h('div', { class: 'stack' },
+        o.history && o.history.length ? h('ul', { class: 'homemap-history small' }, o.history.map((e) => h('li', {},
+          `${dateTime(e.ts)}: ${String(e.event || 'seen').toLowerCase().replace(/_/g, ' ')}${e.zone ? `, ${e.zone}` : ''}`)))
+          : h('p', { class: 'muted small' }, 'No earlier sightings saved.'),
+        h('p', { class: 'muted small' }, 'Pink dots on the 3D map show where SENSE last saw things. Turn them off with Show objects.')));
+  }
+
+  // ---------------------------------------------------------------- earlier maps
+  function versionsCard() {
+    const vs = data.versions || [];
+    return card('history', 'Earlier maps', 'Each save keeps the map before it',
+      vs.length ? h('div', { class: 'list' }, vs.slice(0, 8).map((v) => h('div', { class: 'list-item' },
+        h('div', { class: 'main-text' }, h('div', { class: 'title' }, dateTime(v.at)), h('div', { class: 'meta' }, ago(v.at))),
+        h('button', { class: 'btn ghost sm', type: 'button', onclick: () => openVersion(v) }, icon('history', 'sm'), 'Open'))))
+        : h('p', { class: 'muted small' }, 'Nothing yet. After you save, the map before it is kept here so you can go back.'));
+  }
+
+  async function openVersion(v) {
+    let r;
+    try { r = await api.get(`/api/homemap/versions?id=${encodeURIComponent(v.id)}`); } catch (e) { toast(e.message, 'error'); return; }
+    record();
+    draft = { ...clone(data.layout), hazards: [], background: null, measured: {}, ...r.layout };
+    ensureMeta();
+    selected = null;
+    changed(true);
+    toast(`Opened the map saved ${dateTime(v.at)}. Press Save map to go back to it, or Undo.`, '');
+  }
+
+  // ---------------------------------------------------------------- floor plan picture
+  function backgroundCard() {
+    const bg = draft.background && data.has_background ? draft.background : null;
+    const file = h('input', { type: 'file', accept: 'image/*', id: 'hm-bg-file', class: 'hidden' });
+    file.addEventListener('change', () => { if (file.files[0]) uploadBg(file.files[0]); });
+    const pick = h('button', { class: 'btn sm', type: 'button', onclick: () => file.click() }, icon('image', 'sm'),
+      bg ? 'Change picture' : 'Upload a floor plan picture');
+    if (!bg) {
+      return card('image', 'Floor plan picture', 'Trace over a photo or scan', h('div', { class: 'stack' },
+        h('p', { class: 'muted small' }, 'Upload a photo of a drawn floor plan. It goes under the map so you can line the rooms up on it.'),
+        file, h('div', { class: 'row' }, pick)));
+    }
+    const aspect = bg.h / bg.w;
+    const opacity = h('input', { type: 'range', min: '5', max: '100', value: String(Math.round(bg.opacity * 100)), id: 'hm-bg-op', class: 'homemap-range' });
+    opacity.addEventListener('input', () => { bg.opacity = Number(opacity.value) / 100; drawEditor(); });
+    opacity.addEventListener('change', () => changed());
+    const size = h('input', { type: 'number', class: 'input', id: 'hm-bg-w', min: '1', max: '400', step: '0.5', value: String(Math.round(bg.w * 2) / 2) });
+    size.addEventListener('change', () => { const w = Math.min(400, Math.max(1, parseFloat(size.value) || bg.w)); bg.w = w; bg.h = Math.round(w * aspect * 100) / 100; vbFixed = null; changed(); });
+    const move = h('button', { class: 'chip', type: 'button', 'aria-pressed': String(moveBg), onclick: () => { moveBg = !moveBg; drawEditor(); renderSide(); } },
+      moveBg ? 'Done moving' : 'Move picture');
+    const remove = h('button', { class: 'btn ghost sm', type: 'button', onclick: removeBg }, icon('trash', 'sm'), 'Remove');
+    return card('image', 'Floor plan picture', 'Under the 2D map', h('div', { class: 'stack' },
+      h('div', { class: 'grid cols-2 homemap-fields' },
+        h('div', { class: 'field' }, h('label', { for: 'hm-bg-op' }, 'How see-through'), opacity),
+        h('div', { class: 'field' }, h('label', { for: 'hm-bg-w' }, 'Width (steps)'), size)),
+      h('p', { class: 'muted small' }, 'Make the picture’s rooms the same size as the map’s, then drag rooms and walls onto the lines.'),
+      file, h('div', { class: 'row' }, move, pick, remove)));
+  }
+
+  async function uploadBg(f) {
+    if (!/^image\//.test(f.type)) { toast('Pick a picture (JPEG or PNG).', 'error'); return; }
+    const url = URL.createObjectURL(f);
+    let img;
+    try {
+      img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = url; });
+    } catch (e) { URL.revokeObjectURL(url); toast('That picture could not be opened.', 'error'); return; }
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url);
+    let res;
+    try { res = await api.post('/api/homemap/background', { image: c.toDataURL('image/jpeg', 0.82) }); } catch (e) { toast(e.message, 'error'); return; }
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const r of Object.values(draft.rooms)) {
+      minX = Math.min(minX, r.x); maxX = Math.max(maxX, r.x + r.w); minY = Math.min(minY, r.y); maxY = Math.max(maxY, r.y + r.h);
+    }
+    const w = Math.round((maxX - minX + 2) * 2) / 2, hh = Math.round(w * (c.height / c.width) * 100) / 100;
+    draft.background = { x: minX - 1, y: Math.round(((minY + maxY) / 2 - hh / 2) * 4) / 4, w, h: hh, opacity: 0.35, version: res.version };
+    data.has_background = true;
+    vbFixed = null;
+    changed(true);
+    toast('Picture added under the map. Line it up, then press Save map.', 'ok');
+  }
+
+  async function removeBg() {
+    try { await api.post('/api/homemap/background', { image: null }); } catch (e) { toast(e.message, 'error'); return; }
+    draft.background = null;
+    data.has_background = false;
+    moveBg = false;
+    changed(true);
   }
 
   function onKey(e) {
@@ -1304,6 +1753,16 @@ export default function homemap(el) {
 
   function selectedCard() {
     if (selected && selected.kind === 'walk') return walkCard();
+    if (selected && selected.kind === 'object') return objectCard();
+    if (selected && selected.kind === 'hazard') {
+      const hz = (draft.hazards || [])[selected.key];
+      if (!hz) { selected = null; return selectedCard(); }
+      return card('shield', hazardLabel(hz), 'Hazard', h('div', { class: 'stack' },
+        h('p', { class: 'small' }, `SENSE says “Careful: ${hazardWords(hz)} on the way.” on routes that pass close by.`),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn sm', type: 'button', onclick: () => askHazard(selected.key) }, icon('edit', 'sm'), 'Change'),
+          h('button', { class: 'btn danger sm', type: 'button', onclick: () => removeHazard(selected.key) }, icon('trash', 'sm'), 'Remove'))));
+    }
     if (!selected) {
       return card('pin', 'Nothing selected', null,
         h('p', { class: 'muted small' }, mode === 'view' ? 'Tap a room or a thing in the 3D view.' : 'Click a room or a thing on the plan.'));
@@ -1320,7 +1779,8 @@ export default function homemap(el) {
             numberField('hm-h', 'Depth (steps)', r.h, (v) => { r.h = Math.max(1, v); changed(); }, 0.5, 1),
             numberField('hm-x', 'Left edge', r.x, (v) => { r.x = v; changed(); }),
             numberField('hm-y', 'Bottom edge', r.y, (v) => { r.y = v; changed(); })) : null,
-          h('p', { class: 'small' }, things.length ? `In it: ${things.join(', ')}.` : 'Nothing placed in this room yet.')));
+          h('p', { class: 'small' }, things.length ? `In it: ${things.join(', ')}.` : 'Nothing placed in this room yet.'),
+          measuredNote(selected.key, r)));
     }
     const meta = data.items.find((i) => i.key === selected.key);
     const it = draft.items[selected.key];
@@ -1341,6 +1801,23 @@ export default function homemap(el) {
         actions));
   }
 
+  // A real size from a depth sensor (home_model.record_room_size): shown, applied only on a tap.
+  function measuredNote(key, r) {
+    const ms = (draft.measured || {})[key];
+    if (!ms) return h('p', { class: 'muted small' }, 'Real size: not measured yet. When a depth sensor is connected, SENSE fills it in here.');
+    const s = draft.step_m;
+    const w = Math.round((ms.w_m / s) * 2) / 2, d = Math.round((ms.h_m / s) * 2) / 2;
+    const same = Math.abs(w - r.w) < 0.5 && Math.abs(d - r.h) < 0.5;
+    return h('div', { class: 'homemap-measured small' },
+      h('p', {}, `Measured by the ${ms.source}${ms.at ? ` ${ago(ms.at)}` : ''}: ${ms.w_m.toFixed(1)} × ${ms.h_m.toFixed(1)} m.`),
+      same ? h('p', { class: 'muted' }, 'The map already matches.') : h('button', { class: 'btn sm', type: 'button', onclick: () => {
+        const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+        r.w = Math.max(1, w); r.h = Math.max(1, d); r.x = snap(cx - r.w / 2); r.y = snap(cy - r.h / 2);
+        changed(true);
+        toast('Room set to its measured size. Check the walls around it, then save.', 'ok');
+      } }, icon('check', 'sm'), 'Use the measured size'));
+  }
+
   function renderSide() {
     if (!side) return;
     const warns = warningsFor(data, draft);
@@ -1348,20 +1825,28 @@ export default function homemap(el) {
     saveBtn.addEventListener('click', () => saveMap(saveBtn));
     const undo = h('button', { class: 'btn', type: 'button', disabled: !dirty(), onclick: () => {
       draft = clone(data.layout); changed(true);
-    } }, 'Undo changes');
+    } }, 'Discard changes');
     const rebuild = h('button', { class: 'btn ghost sm', type: 'button', onclick: () => {
       const keep = { moved: clone(draft.moved || {}), added: clone(draft.added || {}) };
       const items = { ...clone(data.auto.items) };
       for (const k of Object.keys(keep.added)) if (!items[k] && draft.items[k]) items[k] = clone(draft.items[k]);
-      draft = { ...clone(data.auto), items, ...keep, joins: {} }; selected = null; changed(true);
+      draft = { ...clone(data.auto), items, ...keep, joins: {}, hazards: clone(draft.hazards || []),
+        background: clone(draft.background || null), measured: clone(draft.measured || {}) }; selected = null; changed(true);
       toast('Rebuilt from the floor plan. Save to keep it.', '');
     } }, icon('refresh', 'sm'), 'Rebuild from the floor plan');
+    if (!testCardEl) testCardEl = buildTestCard();
+    if (!liveCardEl) { liveCardEl = h('div', {}); renderLiveCard(); }
     side.replaceChildren(
       selectedCard(),
+      liveCardEl,
+      testCardEl,
+      hazardsCard(),
+      mode === 'edit' ? backgroundCard() : '',
       addedCard() || '',
       movedCard() || '',
       doorsCard() || '',
       wallsCard() || '',
+      versionsCard(),
       card('home', 'Rooms', 'Tap a room to select it', h('div', { class: 'list' }, data.rooms.map((meta) => {
         const r = draft.rooms[meta.key];
         const n = data.items.filter((i) => i.room_key === meta.key).length;
@@ -1382,7 +1867,8 @@ export default function homemap(el) {
           h('div', { class: 'row' }, saveBtn, undo),
           rebuild,
           h('p', { class: 'muted small' }, 'Moved things, new objects, walking paths, steps and doors change SENSE’s directions once saved. ',
-            'Ask SENSE “what is in the kitchen?” or “how big is this room?” to hear it use the map.'))));
+            'Ask SENSE “what is in the kitchen?” or “how big is this room?” to hear it use the map.'))),
+      h('p', { class: 'muted small' }, 'Tip: Ctrl+Z undoes and Ctrl+Y redoes a change.'));
   }
 
   load();
@@ -1391,6 +1877,9 @@ export default function homemap(el) {
   return () => {
     keepDraft();
     dead = true;
+    if (poll) clearInterval(poll);
+    document.removeEventListener('keydown', onUndoKey);
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
     window.removeEventListener('beforeunload', onLeave);
     if (viewer) viewer.dispose();
     viewer = null;
