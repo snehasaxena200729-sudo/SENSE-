@@ -243,7 +243,8 @@ class ControllerTests(unittest.TestCase):
         ctrl, eng, _, clock = make(LABEL, words(("qx", 20)))
         ctrl.handle_command("read this", clock.t)
         msg = run(ctrl, clock, FRAME)
-        self.assertEqual(eng.starts, ctrl.config.max_attempts)
+        # max_attempts recipes, then one "plain" try because all of them read nothing
+        self.assertEqual(eng.starts, ctrl.config.max_attempts + 1)
         self.assertFalse(msg.text.startswith("It says"))
         self.assertIn("can't read it", msg.text)
 
