@@ -229,10 +229,33 @@ def rotate(image, angle):
     return cv2.warpAffine(image, m, (nw, nh), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 
 
-def view_image(frame, i):
-    """(gray image for Tesseract, scale, the turned colour picture the words sit on)
-    for read number i of a note check: VIEWS[i] turned, then READ_PLAN."""
+# Upside down or sideways (21 Dec: "what if the note is upside down?"): until something
+# of a note has been read, the reads also try the picture turned half and quarter way
+# round. Once a value or bank words are read, the check keeps to that way up (VIEWS).
+SEARCH_VIEWS = ((0, 0), (0, 1), (180, 1), (90, 1), (-90, 1), (15, 1), (180, 0), (-15, 1),
+                (195, 1), (165, 1), (90, 0), (-90, 0), (25, 1), (-25, 1), (205, 1), (155, 1),
+                (0, 2), (180, 2), (105, 1), (75, 1), (-75, 1), (-105, 1))
+
+
+def way_up(angle):
+    """The quarter turn an angle is nearest to: 15 -> 0, 165 -> 180, -75 -> -90."""
+    q = int(round(angle / 90.0)) % 4
+    return (0, 90, 180, -90)[q]
+
+
+def view_angle(i, base=None):
+    """(angle, READ_PLAN step) of read number i: searching all ways up while base is
+    None, else the small turns of VIEWS around `base`."""
+    if base is None:
+        return SEARCH_VIEWS[i % len(SEARCH_VIEWS)]
     angle, step = VIEWS[i % len(VIEWS)]
+    return base + angle, step
+
+
+def view_image(frame, i, base=None):
+    """(gray image for Tesseract, scale, the turned colour picture the words sit on)
+    for read number i of a note check (see view_angle)."""
+    angle, step = view_angle(i, base)
     turned = rotate(frame, angle)
     gray, s = read_image(turned, step)
     return gray, s, turned
