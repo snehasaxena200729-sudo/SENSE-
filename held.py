@@ -65,11 +65,28 @@ def ratio(box):
     return max(w, h) / float(min(w, h))
 
 
-def held_name(name, box):
+FLAT_IOU = 0.5              # a "toothbrush" box this much on a "book" box is flat and printed
+
+
+def _iou(a, b):
+    ix1, iy1, ix2, iy2 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def held_name(name, box, book_boxes=()):
     """The name to use for a held box: 'cell phone' on a squat box -> 'bottle',
-    a thin 'toothbrush' -> 'pen'; anything else unchanged."""
+    a thin 'toothbrush' -> 'pen'; anything else unchanged.
+
+    Field test 21 Dec: a Pantoprazole blister strip held up was "White Pen". COCO
+    gave the same box "toothbrush" 0.23 AND "book" 0.20: a long, flat, printed
+    thing. A pen never gets a book box on it, so that one is a "medicine strip".
+    book_boxes: this frame's COCO "book" boxes (any score)."""
     if name in ("cell phone", "phone") and ratio(box) < PHONE_MIN_RATIO:
         return "bottle"
     if name == "toothbrush" and ratio(box) >= PEN_MIN_RATIO:
+        if any(_iou(box, b) >= FLAT_IOU for b in book_boxes):
+            return "medicine strip"
         return "pen"
     return name

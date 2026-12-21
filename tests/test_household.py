@@ -133,6 +133,18 @@ class Merge(unittest.TestCase):
         # long after, COCO's own name comes back
         self.assertEqual([d.name for d in m.merge(coco, [], now=20)], ["bottle"])
 
+    def test_phone_is_not_renamed_bp_monitor(self):
+        """Field test 21 Dec: a phone showing a QR code was called 'Bp Monitor'."""
+        m = H.Merger(self.COCO_TO_SENSE)
+        coco = [D("cell phone", 7, (100, 100, 200, 300), conf=0.6)]
+        bp = D("bp monitor", H.ID_OFFSET + 3, (104, 102, 198, 296), conf=0.7, source="household")
+        out = m.merge(coco, [bp], now=0)
+        self.assertEqual([(d.name, d.track_id) for d in out], [("cell phone", 7)])
+        # only when her model is far surer does its name win
+        bp_sure = D("bp monitor", H.ID_OFFSET + 3, (104, 102, 198, 296), conf=0.9, source="household")
+        weak = [D("cell phone", 7, (100, 100, 200, 300), conf=0.3)]
+        self.assertEqual([d.name for d in H.Merger(self.COCO_TO_SENSE).merge(weak, [bp_sure])], ["bp monitor"])
+
     def test_person_is_never_renamed(self):
         coco = [D("person", 1, (100, 100, 200, 300))]
         house = [D("phone", H.ID_OFFSET + 1, (100, 100, 200, 300), source="household")]

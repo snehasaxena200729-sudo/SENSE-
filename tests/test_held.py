@@ -24,6 +24,14 @@ class HeldTest(unittest.TestCase):
         self.assertEqual(H.held_name("cell phone", VICKS), "bottle")
         self.assertEqual(H.held_name("cup", VICKS), "cup")
 
+    def test_medicine_strip_is_not_a_pen(self):
+        """21 Dec, 2560x1600 screenshot: Pantoprazole strip, "toothbrush" 0.23 and "book" 0.20."""
+        strip, book = (519, 556, 1413, 790), (529, 473, 1410, 797)
+        self.assertTrue(H.is_held("toothbrush", strip, [(55, 264, 2047, 1577)], 2560, 1600))
+        self.assertEqual(H.held_name("toothbrush", strip, [book]), "medicine strip")
+        self.assertEqual(H.held_name("toothbrush", strip), "pen")
+        self.assertEqual(H.held_name("toothbrush", PENCIL, [(900, 100, 1200, 500)]), "pen")   # book elsewhere
+
     def test_phone_back_passes_the_held_bar(self):
         self.assertGreaterEqual(0.31, H.HELD_MIN_CONF)
 

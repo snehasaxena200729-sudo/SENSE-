@@ -31,7 +31,13 @@ CANDIDATES = ("models/household.pt", "household.pt", "models/best.pt", "best.pt"
 ID_OFFSET = 1_000_000          # household track ids start here (COCO's are small numbers)
 LINK_IOU = 0.3                 # two boxes of the same SENSE name overlapping this much are one thing
 RENAME_IOU = 0.5               # different names need more overlap to be the same thing
-MIN_ULTRALYTICS = (8, 4, 0)    # first version with YOLO26
+MIN_ULTRALYTICS = (8, 4, 0)
+# Things the COCO model knows well. When the household model gives the same box a
+# DIFFERENT name, the COCO name stays unless the household model is much surer.
+# Field test 21 Dec: a phone showing a QR code was "BP monitor" (both are small
+# screens in a hand); her model's "pill bottle" over COCO's "bottle" still wins.
+COCO_TRUSTED = {"phone", "laptop", "tv", "keyboard"}
+TRUSTED_MARGIN = 0.25    # first version with YOLO26
 
 # Roboflow class names -> the SENSE word (what is said, remembered and asked for).
 # Anything not listed keeps its own name, cleaned up ("water_bottle" -> "water bottle").
@@ -203,6 +209,9 @@ class Merger:
                 self.renames[c.track_id] = (h.name, now)
                 self.links[h.track_id] = (c.track_id, h.name, c.cls_id, now)
                 continue
+            if any(s in COCO_TRUSTED and _iou(out[i].xyxy, h.xyxy) >= RENAME_IOU
+                   for i, s in enumerate(senses)):
+                continue                 # COCO's phone kept: no second "bp monitor" box on it
             link = self.links.get(h.track_id)
             if link and now - link[3] <= self.LINK_KEEP_S and link[0] not in {c.track_id for c in coco}:
                 out.append(Det(link[1], link[0], h.conf, h.xyxy, -1, "household"))
@@ -221,6 +230,8 @@ class Merger:
         best, best_iou = None, LINK_IOU if same else RENAME_IOU
         for i, s in enumerate(senses):
             if i in taken or s == "person" or (s == h.name) != same:
+                continue
+            if not same and s in COCO_TRUSTED and h.conf < out[i].conf + TRUSTED_MARGIN:
                 continue
             ov = _iou(out[i].xyxy, h.xyxy)
             if ov >= best_iou:
