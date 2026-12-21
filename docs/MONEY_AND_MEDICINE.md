@@ -55,6 +55,14 @@ SENSE never guesses an amount or a date. What it says depends on how sure it is:
       like a second note, or after 6 seconds with whatever was seen
 ```
 
+**One press (21 Dec).** A note held in the hand is tilted, and straight reads of Sneha's ₹100 found
+nothing, so M needed several presses. Now each read takes the next view of `money.VIEWS`: straight, and
+turned 8, 15 and 25 degrees both ways (on a canvas that keeps the corners, where the big number is).
+When the detector sees a flat thing held up ("book", "medicine strip", "wallet"), SENSE reads only that
+part of the picture, larger, and judges its colour on the whole frame. The check reads for up to 8
+seconds, and up to 13 when it has seen part of a note (a value once, or bank words). On tilted test
+notes the right value now comes in 12 of 12 cases (5 before), "This is a ... note" in 7 of 12 (1 before).
+
 "Background flattening" divides the picture by a blurred copy of itself. The smooth colour and wave pattern
 of the note turns white and the printed digits stay dark. Dark notes (₹10 brown, ₹2000 magenta) were
 unreadable without it in testing. CLAHE (the contrast step "read this" uses) is **not** used: on notes it

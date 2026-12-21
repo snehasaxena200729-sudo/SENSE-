@@ -75,7 +75,8 @@ def is_money_question(text):
     return bool(MONEY_RE.search(t)) and not _NOT_MONEY_RE.search(t)
 
 
-_PREFIX = re.compile(r"^(?:rs\.?|inr|₹|[%z?f&$¥~*])", re.I)
+# "₹" is read as F, Z, C, %... ("F100", "C100" on a tilted ₹100, 21 Dec)
+_PREFIX = re.compile(r"^(?:rs\.?|inr|₹|[%z?fc&$¥~*])", re.I)
 _SUFFIX = re.compile(r"(?:/-|/=|-|=|\.|,|/)+$")
 
 
@@ -186,7 +187,7 @@ def colour_fits(value, colour):
 # Pairs a misread can turn into each other ("2000" read as "200" when the last
 # 0 is lost at the edge). The one seen more often wins; they are never
 # announced as "two notes".
-_LOOKALIKE = {frozenset(p) for p in ((2000, 200), (200, 20), (100, 10), (500, 50))}
+_LOOKALIKE = {frozenset(p) for p in ((2000, 200), (2000, 20), (200, 20), (100, 10), (500, 50))}
 
 TIP = "Hold the note flat, about 30 centimetres from the camera, in good light, with the big number facing it."
 
@@ -204,6 +205,37 @@ def flatten(gray, sigma):
     become even white, while the printed digits (small, sharp) stay dark."""
     bg = cv2.GaussianBlur(gray, (0, 0), sigma).astype(np.float32) + 1.0
     return np.clip(gray.astype(np.float32) / bg * 200.0, 0, 255).astype(np.uint8)
+
+
+# A note held in the hand is tilted, and Tesseract reads tilted print badly. Sneha's
+# ₹100 held up (21 Dec, about 15 degrees): nothing read straight; "100" and "BANK"
+# read once turned 15 or 25 degrees. Each read takes the next (angle, READ_PLAN
+# step) of this list, so one press tries straight, then both ways round.
+VIEWS = ((0, 0), (0, 1), (15, 1), (0, 2), (-15, 1), (25, 1), (0, 3), (-25, 1), (8, 0), (-8, 0),
+         (15, 2), (-15, 2), (0, 4), (25, 0), (-25, 0))
+
+
+def rotate(image, angle):
+    """Turn the picture by `angle` degrees (counter-clockwise) on a canvas big enough to
+    keep the corners (a note's big number is often in a corner), edges repeated."""
+    if not angle:
+        return image
+    h, w = image.shape[:2]
+    m = cv2.getRotationMatrix2D((w / 2.0, h / 2.0), angle, 1.0)
+    c, s = abs(m[0, 0]), abs(m[0, 1])
+    nw, nh = int(h * s + w * c), int(h * c + w * s)
+    m[0, 2] += nw / 2.0 - w / 2.0
+    m[1, 2] += nh / 2.0 - h / 2.0
+    return cv2.warpAffine(image, m, (nw, nh), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+
+def view_image(frame, i):
+    """(gray image for Tesseract, scale, the turned colour picture the words sit on)
+    for read number i of a note check: VIEWS[i] turned, then READ_PLAN."""
+    angle, step = VIEWS[i % len(VIEWS)]
+    turned = rotate(frame, angle)
+    gray, s = read_image(turned, step)
+    return gray, s, turned
 
 
 def read_image(frame, i):
@@ -229,8 +261,10 @@ class MoneyVotes:
         self.height = defaultdict(float)    # value -> tallest token, in frame pixels
         self.note_words = set()
 
-    def add(self, words, frame, min_conf, scale=1.0):
-        """One finished OCR read. `scale` = image size / frame size (for the colour box)."""
+    def add(self, words, frame, min_conf, scale=1.0, colour=False):
+        """One finished OCR read. `scale` = image size / frame size (for the colour box).
+        colour: the note's colour when already known (the detector's box on the whole
+        frame, see OCRController); False = judge it from `frame` around the words."""
         self.reads += 1
         self.note_words |= note_words_in(words, min_conf)
         vals = read_values(words, min_conf)
@@ -239,8 +273,9 @@ class MoneyVotes:
         for v, w in vals:
             self.count[v] += 1
             self.height[v] = max(self.height[v], w.height / scale)
-        if vals and frame is not None:
-            colour = note_colour(frame, self._note_box(words, frame, min_conf, scale))
+        if vals and (frame is not None or colour is not False):
+            if colour is False:
+                colour = note_colour(frame, self._note_box(words, frame, min_conf, scale))
             for v in {v for v, _ in vals}:
                 self.colour[v].append(colour_fits(v, colour))
         return [v for v, _ in vals]

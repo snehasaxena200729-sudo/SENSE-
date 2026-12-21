@@ -98,6 +98,7 @@ class OCRController:
         self.money_frame = None
         self.money_scale = 1.0
         self.money_i = 0
+        self.held_box = None             # (box, time): a flat thing held up (sense_master), for notes
         self.engine = engine if engine is not None else TesseractEngine(self.config, clock=clock)
         # Text detection ("where is the text?"). Never downloads here: create()
         # fetches the model once at SENSE start-up; without it the classic
@@ -579,21 +580,52 @@ class OCRController:
     # two sizes because the big numeral and the small print want different
     # scales), count the note values found (money.MoneyVotes), answer once one
     # value was read in two frames, or when money_wait_s runs out.
+    def set_held_box(self, box, now):
+        """sense_master: the box of a flat thing held up to the camera this frame (a note is
+        "book" to the detector). A note check reads that part of the picture, bigger."""
+        self.held_box = (tuple(int(v) for v in box), now)
+
+    def _money_source(self, frame, now):
+        """The held note's part of the frame (with a margin) when the detector saw one
+        just now, else the whole frame. Sets self.money_colour: the note's colour judged
+        on the whole frame (the room around it sets the white balance), or False."""
+        self.money_colour = False
+        if self.held_box is None or now - self.held_box[1] > self.config.money_box_fresh_s \
+                or frame.ndim != 3:
+            return frame
+        h, w = frame.shape[:2]
+        x1, y1, x2, y2 = self.held_box[0]
+        mx, my = int(0.12 * (x2 - x1)) + 8, int(0.12 * (y2 - y1)) + 8
+        x1, y1, x2, y2 = max(0, x1 - mx), max(0, y1 - my), min(w, x2 + mx), min(h, y2 + my)
+        if x2 - x1 < 60 or y2 - y1 < 40:
+            return frame
+        self.money_colour = money.note_colour(frame, self.held_box[0])
+        return frame[y1:y2, x1:x2]
+
+    def _money_time_up(self, now):
+        """Time to answer: money_wait_s, or a little longer when part of a note was seen
+        (a value once, or bank words) and more reads can still settle it."""
+        cfg, votes = self.config, self.money_votes
+        waited = now - self.wait_started
+        partly = votes is not None and (votes.seen_in or votes.note_words)
+        return waited >= cfg.money_wait_s + (cfg.money_extra_s if partly else 0.0)
+
     def _feed_money(self, frame, now, camera_moving):
         cfg = self.config
         waited = now - self.wait_started
         if self.engine.busy:
             return
-        if waited >= cfg.money_wait_s:
+        if self._money_time_up(now):
             self._answer_money(now)
             return
         if camera_moving and waited < cfg.money_moving_grace_s:
             return
-        image, self.money_scale = money.read_image(frame, self.money_i)   # a different picture each time
+        # a different picture each time: straight and turned both ways (a note in the hand is tilted)
+        image, self.money_scale, turned = money.view_image(self._money_source(frame, now), self.money_i)
         self.money_i += 1
         try:
             self.engine.start(image, 11)
-            self.money_frame = frame.copy() if frame.ndim == 3 else None
+            self.money_frame = turned.copy() if turned.ndim == 3 else None
             self.state = READING
         except Exception as e:
             self.log(f"📖 Money: OCR could not start: {e}")
@@ -605,15 +637,15 @@ class OCRController:
             return
         votes, cfg = self.money_votes, self.config
         if result.ok:
-            found = votes.add(result.words, self.money_frame, cfg.money_min_conf, self.money_scale)
+            found = votes.add(result.words, self.money_frame, cfg.money_min_conf, self.money_scale,
+                              colour=getattr(self, "money_colour", False))
             self.log(f"📖 Money read {votes.reads} ({result.seconds:.2f}s, scale {self.money_scale:.2f}): "
                      f"values {found}, note words {sorted(votes.note_words)}")
         else:
             self.log(f"📖 Money read failed: {result.error}")
         self.money_frame = None
         self.state = WAITING
-        if (votes.reads >= cfg.money_min_reads and votes.confident()) \
-                or now - self.wait_started >= cfg.money_wait_s:
+        if (votes.reads >= cfg.money_min_reads and votes.confident()) or self._money_time_up(now):
             self._answer_money(now)
 
     def _answer_money(self, now):
