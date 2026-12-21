@@ -1942,6 +1942,8 @@ while True:
             is_held = held_items.is_held(raw_name, det.xyxy, person_boxes_now, frame_width, frame_height)
             if is_held:
                 raw_name = held_items.held_name(raw_name, det.xyxy, book_boxes_now)
+                if ocr is not None and raw_name in ("book", "medicine strip", "wallet"):
+                    ocr.set_held_box(det.xyxy, current_time)   # key M reads the note there (ocr/)
 
             # Persistent identity + proximity for things you can walk into
             sense_name = "person" if raw_name == "person" else HAZARD_ITEMS.get(raw_name)
