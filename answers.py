@@ -340,7 +340,7 @@ _SOS_RE = re.compile(
     # "I need help finding my keys" / "I need help reading this" is a request, not an SOS
     r"|\bi need help\b(?!\s+(?:with\s+(?:finding|reading|getting)|(?:to\s+)?(?:find|finding|get|getting|go|"
     r"going|look|looking|search|searching|locate|locating|read|reading))\b)"
-    r"|\bhelp me\b(?!\s+(?:to\s+)?(?:get|go|find|look|search|locate|read|pay|scan)\b)"
+    r"|\bhelp me\b(?!\s+(?:to\s+)?(?:get|go|find|look|search|locate|read|check|identify|count|recogni[sz]e|pay|scan)\b)"
 )
 _SOS_FALSE_CONTEXT_RE = re.compile(r"\b(?:what does|read(?: this| that)?|does that say)\b")
 SPEECH_MODE_RATES = {"slow": "150", "normal": "190", "fast": "235"}

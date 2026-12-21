@@ -2353,6 +2353,10 @@ while True:
         trigger_voice()
     elif key == ord('r') and ocr is not None:   # read the text in front of the camera
         speak(ocr.handle_command("read this", current_time))
+    elif key == ord('m') and ocr is not None:   # which rupee note is in front of the camera
+        speak(ocr.handle_command("how much is this note", current_time))
+    elif key == ord('e') and ocr is not None:   # the expiry date on a medicine strip or box
+        speak(ocr.handle_command("when does this expire", current_time))
 
 # Save the learned appearance of every named object identity, then close the DB
 for eid, ent in resolver.entities.items():
