@@ -42,12 +42,14 @@ CHECK_DB_EVERY_S = 1.0
 EXPECT_FOR_S = 15 * 60       # a payment message within 15 min is compared with the scan
 SAFETY = "Check the name your UPI app shows before you enter your PIN."
 
-_QR = r"(?:q\.? ?r\.?|cure|queue ?are|q are|kyu ?aar|qr|क्यूआर|क्यू आर|क्यूआर कोड)"
+# Whole words only: "secure", "manicure" and "procurement" contain "cure" (Whisper's
+# mishearing of "QR"), and "check if the door is secure" started a QR scan.
+_QR = r"(?:\b(?:q\.? ?r\b\.?|cure|queue ?are|q are|kyu ?aar)\b|क्यूआर|क्यू आर|क्यूआर कोड)"
 _SCAN = re.compile(
     r"\b(?:scan|read|check|find|look at|what(?:'s| is) (?:on|in)|padho|padhna|dekho|scan karo)\b.{0,25}"
     + _QR + r"|" + _QR + r".{0,15}\b(?:scan|padho|dekho|check|read|karo)\b|"
     r"\b(?:payment|upi|pay(?:ment)?) (?:code|qr|scanner)\b|"
-    r"\bwho am i paying\b|\bi (?:want|need) to (?:pay|make a payment)\b|\bhelp me pay\b|"
+    r"\bwho am i paying\b|\bi (?:want|need) to (?:pay|make a payment)\b(?!\s+(?:attention|respects?|a visit|heed|tribute)\b)|\bhelp me pay\b|"
     r"\b(?:payment|paise?|pay(?:ment)?) (?:karna|karni|dena|dene) (?:hai|he|h)\b|"
     r"भुगतान करना|पेमेंट करना|पैसे देने|स्कैन करो|स्कैन", re.I)
 _STOP = re.compile(r"\b(?:stop scanning|cancel (?:the )?(?:payment|scan|qr)|don'?t pay|do not pay|"
