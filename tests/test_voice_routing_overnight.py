@@ -12,6 +12,7 @@
 """
 
 import unittest
+import unittest.mock
 
 import answers
 import multilingual_commands as mc
@@ -84,3 +85,37 @@ class HindiGaps(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FoundByTheWideStressRun(unittest.TestCase):
+    """tools/stress_wide.py (21 Dec 2026): about 5,000 generated cases across SENSE."""
+
+    def setUp(self):
+        import sqlite3
+        from upi.helper import UPIHelper
+        self.upi = UPIHelper(conn=sqlite3.connect(":memory:"))
+
+    def test_words_containing_cure_are_not_a_qr_code(self):
+        for t in ("check if the door is secure", "check that the lock is secure", "check my manicure",
+                  "read me the procurement letter", "i need to pay attention"):
+            self.assertIsNone(self.upi.match_command(t), t)
+
+    def test_qr_scans_still_start(self):
+        for t in ("scan the qr code", "scan the QR", "read this q r code", "check this payment code",
+                  "who am i paying", "i want to pay", "help me pay", "qr code padho", "scan the cure code"):
+            self.assertEqual(self.upi.match_command(t), "SCAN", t)
+
+    def test_help_me_pay_is_not_an_sos(self):
+        for t in ("help me pay", "help me pay the shop", "help me scan the qr code"):
+            self.assertFalse(answers.is_sos_command(t), t)
+
+    def test_the_whole_wide_run_passes(self):
+        import io
+        import sys
+        from contextlib import redirect_stdout
+        sys.path.insert(0, "tools")
+        import stress_wide
+        out = io.StringIO()
+        with redirect_stdout(out), unittest.mock.patch("sys.argv", ["stress_wide.py"]):
+            code = stress_wide.main()
+        self.assertEqual(code, 0, out.getvalue())
