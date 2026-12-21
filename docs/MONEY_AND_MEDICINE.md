@@ -59,7 +59,10 @@ SENSE never guesses an amount or a date. What it says depends on how sure it is:
 nothing, so M needed several presses. Now each read takes the next view of `money.VIEWS`: straight, and
 turned 8, 15 and 25 degrees both ways (on a canvas that keeps the corners, where the big number is).
 When the detector sees a flat thing held up ("book", "medicine strip", "wallet"), SENSE reads only that
-part of the picture, larger, and judges its colour on the whole frame. The check reads for up to 8
+part of the picture, larger, and judges its colour on the whole frame. Upside down or sideways works too: until a value or bank words are read, the reads also try the
+picture turned 180 and 90 degrees both ways (`money.SEARCH_VIEWS`); once something is read, the check
+keeps to that way up. Test notes at 180, 170, 90 and -90 degrees: 16 of 16 "This is a ... note" (0 before);
+Sneha's ₹100 screenshot turned upside down: "This is a 100 rupee note." in about 5 seconds. The check reads for up to 8
 seconds, and up to 13 when it has seen part of a note (a value once, or bank words). On tilted test
 notes the right value now comes in 12 of 12 cases (5 before), "This is a ... note" in 7 of 12 (1 before).
 

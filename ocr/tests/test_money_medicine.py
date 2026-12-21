@@ -356,6 +356,19 @@ class RealMoney(unittest.TestCase):
             frame = cv2.resize(money.rotate(F.note_frame(v, "front", seed=v), 20), (1280, 720))
             self.assertEqual(ask_real("how much is this note", frame), f"This is a {v} rupee note.", v)
 
+    def test_upside_down_and_sideways(self):
+        """21 Dec: "what if the note is upside down?" Half and quarter turns are tried too."""
+        for v, angle in ((100, 180), (500, 90), (2000, -90), (10, 170)):
+            frame = money.rotate(F.note_frame(v, "front", seed=v), angle)
+            frame = cv2.resize(frame, (1280, 720) if abs(angle) > 135 else (720, 1280))
+            self.assertEqual(ask_real("how much is this note", frame), f"This is a {v} rupee note.", (v, angle))
+
+    def test_way_up(self):
+        self.assertEqual([money.way_up(a) for a in (0, 15, -25, 165, 195, 90, 105, -75, -90)],
+                         [0, 0, 0, 180, 180, 90, 90, -90, -90])
+        self.assertEqual(money.view_angle(2), (180, 1))          # searching: upside down early
+        self.assertEqual(money.view_angle(2, base=180), (195, 1))  # found upside down: small turns round it
+
     def test_held_box_reads_the_note_bigger(self):
         """A small note in a big picture: the detector's held box (round the note) is where it reads."""
         note = cv2.resize(money.rotate(F.note_frame(100, "front", seed=100), -15), (520, 300))
