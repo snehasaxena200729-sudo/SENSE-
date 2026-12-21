@@ -317,3 +317,23 @@ leaves a room unreachable, or joins it to another room without its door, is refu
   `HomeMap.report_room_size`) is the hook for a depth sensor. It stores `measured` in the
   layout; the dashboard shows it and resizes the room only when the guardian taps
   "Use the measured size".
+
+### A new map from a floor plan picture
+
+Home Map → Floor plans → **New map from a picture** (`mapping/plan_from_image.py`):
+
+1. `detect(jpeg)`: dark lines long enough to be walls are kept (letters and small marks
+   dropped); wall ends that line up across a gap are joined so every room is a closed space;
+   each closed space not touching the picture's edge is a room. A gap in the wall between two
+   rooms, or in an outside wall, is a door. Room names are read when Tesseract is installed.
+2. The guardian checks it: names the rooms, draws a missed room, adds a missed door (click on
+   the wall), removes extras, picks the main gate and says how many steps wide one room is.
+3. `build(spec)`: the room with the main gate is the hall (no door); every other room is
+   reached through the door on the way from the hall. Inside a room every spot (its middle,
+   its doors, outside doors) is joined to every other, straight when that is one of the 8
+   directions, otherwise along one wall direction and then the other. The 2D/3D map gets the
+   rooms' rectangles in steps with the picture underneath.
+4. `install(...)` writes `home_plan.local.json` (next to the layout, gitignored; used instead
+   of `home_plan.json` while it exists) and the new layout, after keeping the plan and map in
+   use in `home_plan_history/`. "Go back to it" (`restore`) brings any of them back, including
+   the original `home_plan.json`. SENSE picks the new plan up between directions.

@@ -288,6 +288,44 @@ class WorkflowTests(PortalBase):
         self.assertEqual(anon.req("GET", "/api/homemap/live")[0], 401)
         self.assertEqual(anon.req("POST", "/api/homemap/route", {"from": "main gate", "to": "stove"})[0], 401)
 
+    def test_home_map_from_a_picture(self):
+        import base64
+        from unittest import mock
+        try:
+            from mapping.tests.test_plan_from_image import floor_plan_jpeg
+            jpeg = floor_plan_jpeg()
+        except Exception:                                  # noqa: BLE001  no OpenCV here
+            self.skipTest("needs OpenCV")
+        os.makedirs(os.path.join(self.tmp, "picture"), exist_ok=True)
+        layout_file = os.path.join(self.tmp, "picture", "home_layout.json")
+        with mock.patch.dict(os.environ, {"SENSE_HOME_LAYOUT": layout_file}):
+            st, found, _ = self.c.req("POST", "/api/homemap/detect",
+                                      {"image": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()})
+            self.assertEqual(st, 200)
+            self.assertEqual(len(found["rooms"]), 4)
+            names = []
+            for r in found["rooms"]:
+                cx, cy = r["x"] + r["w"] / 2, r["y"] + r["h"] / 2
+                names.append("bathroom" if r["w"] < 200 else "hall" if cx < 500 else "kitchen" if cy < 350 else "bedroom")
+            spec = {"width": found["width"], "height": found["height"], "steps_per_px": 0.025,
+                    "rooms": [dict(r, name=n) for r, n in zip(found["rooms"], names)], "doors": found["doors"],
+                    "gate": next(i for i, d in enumerate(found["doors"]) if d["b"] is None), "version": found["version"]}
+            st, d, _ = self.c.req("POST", "/api/homemap/from_image", {"spec": spec})
+            self.assertEqual(st, 200)
+            self.assertTrue(d["plan_from_picture"])
+            self.assertEqual({r["name"] for r in d["rooms"]}, {"hall", "kitchen", "bedroom", "bathroom"})
+            self.assertTrue(d["has_background"])
+            r = self.c.req("POST", "/api/homemap/route", {"from": "main gate", "to": "bathroom"})[1]
+            self.assertIn("through the bathroom door", " ".join(r["lines"]))
+            self.assertEqual(self.c.req("POST", "/api/homemap/from_image", {"spec": dict(spec, gate=99)})[0], 400)
+            st, d, _ = self.c.req("POST", "/api/homemap/plan_restore", {"id": d["plans"][0]["id"]})
+            self.assertEqual(st, 200)
+            self.assertFalse(d["plan_from_picture"])
+            self.assertIn("my room", {r["name"] for r in d["rooms"]})
+            self.assertEqual(self.c.req("POST", "/api/homemap/plan_restore", {"id": "nope"})[0], 404)
+        anon = self.client()
+        self.assertEqual(anon.req("POST", "/api/homemap/detect", {"image": ""})[0], 401)
+
     def test_voice_language_setting(self):
         self.assertEqual(self.c.req("GET", "/api/settings")[1]["voice_language"], "english")
         st, d, _ = self.c.req("POST", "/api/settings/language", {"language": "Hindi"})
