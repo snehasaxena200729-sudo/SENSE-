@@ -180,6 +180,9 @@ class Navigator:
         # (home_model.HomeModel.hazard_walks). Spoken as "Careful: ..." on that stretch.
         self.hazards = hazards or {}
         self.route = None
+        # Name of the goal the last directions reached ("You have arrived" or "You are
+        # already at"), None after a stop. lostfound/ reads it to hand over to the camera.
+        self.arrived = None
         self.reset()
 
     def reset(self):
@@ -212,6 +215,7 @@ class Navigator:
         """goal: floorplan Match. start: Match for 'from ...' (or None). current_room:
         name of the room SENSE thinks you are in (or None)."""
         self.reset()
+        self.arrived = None
         self.last_activity = now
         if goal.kind == "ambiguous":
             self.state, self.options, self.goal = "which", goal.options, None
@@ -225,6 +229,7 @@ class Navigator:
             if cur is not None and cur.kind == "room":
                 if goal.kind == "room" and cur.name == goal.name:
                     self.reset()
+                    self.arrived = goal.name
                     return f"You are already in {the(goal.name)}."
                 spots = [p["name"] for p in self.plan.places.values()
                          if self.plan.room_of(p["stand"]) == cur.name and p["stand"] != self._door(cur)]
@@ -240,6 +245,7 @@ class Navigator:
         if start is None or start.kind == "ambiguous" or (start.kind == "room" and not self._door(start)):
             if goal.kind == "room" and start is not None and start.kind == "room" and start.name == goal.name:
                 self.reset()
+                self.arrived = goal.name
                 return f"You are already in {the(goal.name)}."
             self.state = "where"
             return (f"Okay, {the(goal.name)}. Where are you now? Say a place, "
@@ -260,6 +266,7 @@ class Navigator:
         if start.kind == "room":
             if goal.kind == "room" and start.name == goal.name:
                 self.reset()
+                self.arrived = goal.name
                 return f"You are already in {the(goal.name)}."
             door = self._door(start)
             inward = goal.room == start.name
@@ -280,6 +287,7 @@ class Navigator:
                 anchor = f"Stand facing {the(start.name)}."
         if spot == goal.stand:
             self.reset()
+            self.arrived = goal.name
             if goal.kind == "place" and goal.side is not None:
                 return f"You are already at {the(goal.name)}. It is {side_words(goal.side - facing)}."
             return f"You are already at {the(goal.name)}."
@@ -617,6 +625,7 @@ class Navigator:
     def _arrive(self, seen=False):
         g = self.goal
         self.reset()
+        self.arrived = g.name
         if seen:
             return f"Yes, this looks like {the(g.name)}. You have arrived."
         if g.kind == "place" and g.side is not None:
