@@ -103,6 +103,35 @@ class PhonePageTests(PortalBase):
         self.assertEqual(self.raw("POST", base + "/cancel", b"{}", "application/json")[0], 200)
         self.assertIsNone(self.raw("GET", base + "/pending")[1]["payment"])
 
+    def test_pending_shows_guard_warning(self):
+        base = self.new_link()
+        conn = sqlite3.connect(self.db)
+        p = link.parse_payload("upi://pay?pa=x99@ybl&pn=KYC%20Update&am=10")
+        store.add_handoff(conn, p, link.to_upi_uri(p), time.time(), "Possible scam. The code says kyc.")
+        conn.close()
+        self.assertEqual(self.raw("GET", base + "/pending")[1]["payment"]["warning"], "Possible scam. The code says kyc.")
+        self.assertEqual(self.put_payment() > 0, True)
+        self.assertEqual(self.raw("GET", base + "/pending")[1]["payment"]["warning"], "")
+
+    def test_trusted_payees(self):
+        self.assertEqual(self.client().req("GET", "/api/upi/trusted")[0], 401)
+        self.assertEqual(self.client().req("POST", "/api/upi/trusted", {"label": "X", "vpa": "x1@ybl"})[0], 401)
+        g = self.guardian()
+        st, d, _ = g.req("GET", "/api/upi/trusted")
+        self.assertEqual((st, d["trusted"]), (200, []))
+        st, d, _ = g.req("POST", "/api/upi/trusted", {"label": "Mom", "vpa": "Sunita.S@okaxis", "payee_name": "Sunita Saxena"})
+        self.assertEqual(st, 200, d)
+        st, d, _ = g.req("POST", "/api/upi/trusted", {"label": "Milkman", "phone": "+91 91234 56780"})
+        self.assertEqual(st, 200, d)
+        rows = {r["label"]: r for r in d["trusted"]}
+        self.assertEqual(rows["Mom"]["vpa"], "sunita.s@okaxis")
+        self.assertEqual(rows["Milkman"]["phone"], "•••••6780")          # the number is never sent back whole
+        for bad in ({"label": "", "vpa": "a1@ybl"}, {"label": "X"}, {"label": "X", "vpa": "<script>"}):
+            st, d, _ = g.req("POST", "/api/upi/trusted", bad)
+            self.assertEqual(st, 400, bad)
+        st, d, _ = g.req("POST", "/api/upi/trusted/remove", {"id": rows["Mom"]["id"]})
+        self.assertEqual([r["label"] for r in d["trusted"]], ["Milkman"])
+
     def test_cross_site_post_blocked(self):
         base = self.new_link()
         st, _ = self.raw("POST", base + "/cancel", b"{}", "application/json",

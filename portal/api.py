@@ -848,6 +848,7 @@ def pay_pending(ctx):
     return {"payment": {"id": h["id"], "name": h["name"] or "", "vpa": h["vpa"], "amount": h["amount"] or "",
                         "amount_words": L.rupees(h["amount"]) if h["amount"] else "",
                         "uri": uri, "opened": h["opened"], "apps": [{"name": n, "uri": u} for n, u in L.app_links(uri)],
+                        "warning": h.get("warning") or "",
                         "expires_in": max(0, int(h["created"] + U.HANDOFF_TTL_S - ctx.now))}}
 
 
@@ -861,6 +862,40 @@ def pay_cancel(ctx):
     from upi import store as U
     U.cancel_handoffs(ctx.conn)
     return {"ok": True}
+
+
+def upi_trusted(ctx):
+    """The scam guard's trusted payees (upi/guard.py), for the dashboard."""
+    from upi import store as U
+    U.migrate(ctx.conn)
+    rows = U.list_trusted(ctx.conn)
+    paid = {}
+    for h in U.paid_history(ctx.conn, ctx.now - U.PAID_KEEP_S):
+        paid[h["vpa"]] = paid.get(h["vpa"], 0) + 1
+    return {"trusted": [{"id": r["id"], "label": r["label"], "vpa": r["vpa"] or "",
+                         "phone": ("•••••" + r["phone"][-4:]) if r["phone"] else "",
+                         "payee_name": r["payee_name"] or "", "source": r["source"],
+                         "times_paid": paid.get((r["vpa"] or "").lower(), 0)} for r in rows]}
+
+
+def upi_trusted_add(ctx):
+    from upi import store as U
+    U.migrate(ctx.conn)
+    b = ctx.body
+    try:
+        U.add_trusted(ctx.conn, str(b.get("label") or ""), vpa=str(b.get("vpa") or ""),
+                      phone=str(b.get("phone") or ""), payee_name=str(b.get("payee_name") or ""),
+                      source="dashboard", now=ctx.now)
+    except ValueError as e:
+        _bad(str(e))
+    return upi_trusted(ctx)
+
+
+def upi_trusted_remove(ctx):
+    from upi import store as U
+    U.migrate(ctx.conn)
+    U.remove_trusted(ctx.conn, tid=_int(ctx.body.get("id")))
+    return upi_trusted(ctx)
 
 
 MESSAGE_KEYS = ("text", "message", "msg", "body", "sms", "content", "notification")
