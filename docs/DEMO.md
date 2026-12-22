@@ -29,6 +29,13 @@ Rehearsed through the real SENSE loop, with the restart, by
 1:10 (one chair warning) and "what changed today?" lines come out as written.
 The camera, microphone and voice still need your real test.
 
+### Using a phone as the camera
+
+- Pass the phone's Wi-Fi video stream URL via `--source`, e.g. `python sense_master.py --source http://192.168.1.20:8080/video` (adjust `SENSE_STREAM_DROP` between `0` and `3`, default `2`, if you see stream lag).
+- Connect the laptop to the **phone's hotspot** and stream at **720p** to keep latency low.
+- Re-run `tools/validate_distance.py` with the phone (`python tools/validate_distance.py --images calib --person-height 1.70 --save`) because SENSE assumes a 65° field of view by default.
+- Note: heading and turn directions still come from **optical flow** because the video stream has no gyroscope.
+
 ## The 2 minutes
 
 | Time | You do | You say / SENSE says |
