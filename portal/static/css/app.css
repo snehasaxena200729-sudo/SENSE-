@@ -390,3 +390,6 @@ a.btn { text-decoration: none; }
 .homemap-import-room .input { flex: 1; }
 .homemap-import-h { font-size: 14px; margin: 4px 0 0; }
 .input.sm { padding: 4px 8px; font-size: 13px; }
+
+/* Daily diary */
+.input.diary-day { max-width: 190px; }

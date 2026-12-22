@@ -54,6 +54,16 @@ _SCHEMA = """CREATE TABLE IF NOT EXISTS reminders (
     source TEXT NOT NULL DEFAULT 'voice',      -- voice | guardian (dashboard)
     announced INTEGER NOT NULL DEFAULT 1       -- 0: a guardian's new reminder SENSE has not mentioned yet
 )"""
+# One row per outcome, so the daily diary can say "at 9 AM you took your medicine" even for an
+# every-day reminder (its own row moves on to tomorrow and keeps no record of today).
+_LOG_SCHEMA = """CREATE TABLE IF NOT EXISTS reminder_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    reminder_id INTEGER,
+    task TEXT NOT NULL,
+    due REAL NOT NULL,             -- when it was due (the time the diary says)
+    at REAL NOT NULL,              -- when this happened
+    outcome TEXT NOT NULL          -- done | no_answer (rung 3 times) | missed (SENSE was off) | snoozed
+)"""
 _COLUMNS = {"source": "TEXT NOT NULL DEFAULT 'voice'", "announced": "INTEGER NOT NULL DEFAULT 1"}
 ASK_TASK_S = 60.0            # "What should I remind you about?" waits this long for the answer
 NEVER_MIND = re.compile(r"^(?:no|nothing|never ?mind|cancel|stop|forget it|leave it|kuch nahi|kuchh nahi|rehne do|"
@@ -72,6 +82,8 @@ def _clean(text):
 def migrate(conn):
     """Create the table, and add columns a copy from an earlier version lacks (additive)."""
     conn.execute(_SCHEMA)
+    conn.execute(_LOG_SCHEMA)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_reminder_log_at ON reminder_log(at)")
     have = {r[1] for r in conn.execute("PRAGMA table_info(reminders)")}
     for col, decl in _COLUMNS.items():
         if col not in have:
@@ -119,6 +131,15 @@ class Reminders:
         self.conn.commit()
         self._next_due = None
 
+    def _log(self, row, now, outcome):
+        """Write what happened to a reminder (for the diary). Never stops a reminder working."""
+        try:
+            self.conn.execute("INSERT INTO reminder_log (reminder_id, task, due, at, outcome) VALUES (?, ?, ?, ?, ?)",
+                              (row["id"], row["task"], float(row["due"]), float(now), outcome))
+            self.conn.commit()
+        except Exception as e:  # noqa: BLE001
+            print(f"⏰ Reminder log: {e!r}")
+
     def _finish(self, row, now, state="done"):
         """One-time: done/missed. Every day: the same time tomorrow (or the next one after now)."""
         if row["repeat"] == "daily" and state != "cancelled":
@@ -152,6 +173,7 @@ class Reminders:
             row = self._by_id(self.last_rung[0])
             self.last_rung = None
             if row is not None and row["rings"] > 0:
+                self._log(row, now, "done")
                 self._finish(row, now)
                 return "Okay." + (f" I'll remind you again tomorrow {P.clock_words(row['due'], self.localtime)}."
                                   if row["repeat"] == "daily" else "")
@@ -167,6 +189,7 @@ class Reminders:
                 due, _, _ = P.parse_when("in " + m.group(1), now, self.localtime, self.mktime)
                 if due:
                     delay = max(60.0, due - now)
+            self._log(row, now, "snoozed")
             if row["repeat"] == "daily":       # a snoozed daily one: a one-time copy, the daily stays
                 self._finish(row, now)
                 self._add(row["task"], now + delay, "none", now)
@@ -276,6 +299,7 @@ class Reminders:
         for r in self.active():
             if r["due"] > now:
                 continue
+            self._log(r, now, "missed")
             if r["repeat"] == "daily":
                 if now - r["due"] <= MISSED_SAY_S:
                     said.append(r)
@@ -345,6 +369,7 @@ class Reminders:
             if r["last_ring"] is not None and now - r["last_ring"] < RING_AGAIN_S:
                 continue
             if r["rings"] >= MAX_RINGS:
+                self._log(r, now, "no_answer")
                 self._finish(r, now)
                 continue
             self._set(r["id"], rings=r["rings"] + 1, last_ring=now)

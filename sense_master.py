@@ -432,6 +432,12 @@ except Exception as e:  # noqa: BLE001
 import reminders as reminders_pkg
 routine = reminders_pkg.create()
 
+# Daily memory diary (diary/ package): "tell me about my day", "did I take my medicine?",
+# "how much did I spend today?", "note that I paid the milkman 60 rupees", and, when turned
+# on, the day said once at night. It only reads what SENSE already keeps; runs as before without it.
+import diary as diary_pkg
+day_diary = diary_pkg.create()
+
 # Change awareness (changes/ package): "Careful, the chair has been moved since
 # this morning." Compares where things are now with where they were before you
 # looked away or restarted SENSE. SENSE runs exactly as before if it can't start.
@@ -806,6 +812,13 @@ def answer_voice_query(user_text):
         rem_reply = routine.handle(user_text, current_time, requests_only=True)
         if rem_reply:
             speak(rem_reply)
+            return
+    # "tell me about my day" / "aaj kya kya hua" / "did I take my medicine?" / "note that ...":
+    # the daily diary (diary/), read as said (it knows Hindi and Hinglish). Never before an SOS.
+    if not answers.is_sos_command(user_text) and not answers.is_sos_command(ml.text or ""):
+        diary_reply = day_diary.handle(user_text, current_time)
+        if diary_reply:
+            speak(diary_reply)
             return
     # "scan the QR code" / "who am I paying?" / "QR code padho" / "spell it" / "did my payment go
     # through?": UPI help (upi/), read as said, before the rewrite. Never before an SOS.
@@ -2406,6 +2419,10 @@ while True:
     # before ordinary news (P2/P3); safety warnings (P1) still come first.
     reminder_now = routine.tick(current_time, can_speak=not is_speaking() and not is_listening
                                 and notifier.safety_clear())
+    if not reminder_now:   # the nightly diary: same rules (silence, nothing unsafe), never in quiet mode
+        reminder_now = day_diary.tick(current_time, can_speak=not is_speaking() and not is_listening
+                                      and notifier.safety_clear() and not guide.active,
+                                      quiet=notifier.level == "quiet")
     if reminder_now:
         speak(reminder_now)
         spoken_now = reminder_now
