@@ -117,7 +117,18 @@ try:
 except Exception as e:
     scene_hazards = None
     print(f"🚪 Door/stairs detection off ({e}). Connect to the internet once to download {args.scene_model}.")
+from camera_guard import (
+    CameraGuard,
+    configure_capture,
+    is_live_source,
+    is_network_source,
+    stream_drop_count,
+)
+is_live = is_live_source(video_source)
+is_network = is_network_source(video_source)
+stream_drop = stream_drop_count() if is_network else 0
 camera = cv2.VideoCapture(video_source)
+configure_capture(camera, is_network)
 
 recognizer = sr.Recognizer()
 recognizer.pause_threshold = 1.0   # silence that ends a question (was 1.3 s)
@@ -131,8 +142,14 @@ lk_params = dict(winSize=(31, 31), maxLevel=3,
 ret, old_frame = camera.read()
 if not ret:
     raise SystemExit(f"Could not read from video source: {args.source}")
-from camera_guard import CameraGuard
-camera_guard = CameraGuard(camera, lambda: cv2.VideoCapture(video_source), live=isinstance(video_source, int))
+camera_guard = CameraGuard(
+    camera,
+    lambda: cv2.VideoCapture(video_source),
+    live=is_live,
+    stream_drop=stream_drop,
+    network=is_network,
+)
+print(f"📷 Source {args.source!r}: live={is_live}, drop_stale_frames={stream_drop}")
 old_gray = cv2.cvtColor(old_frame, cv2.COLOR_BGR2GRAY)
 p0 = cv2.goodFeaturesToTrack(old_gray, mask=None, **feature_params)
 
