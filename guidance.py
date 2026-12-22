@@ -235,6 +235,25 @@ class FindGuide:
         if first_sighting:
             self.said_should_be_here = False
 
+    def ping_target(self, now, heading):
+        """Where the spatial ping should come from now (spatial_audio.py), or None.
+
+        Uses the WORLD angle and the heading now, so the ping stays on the item
+        between detections while you turn. Seen recently -> 'guide' pings (pace
+        from the distance); only remembered in this session -> slow 'memory'
+        pings; no direction known -> None (a ping from nowhere would mislead)."""
+        if not self.active or self.world_angle is None:
+            return None
+        rel = spatial.relative_angle(self.world_angle, heading)
+        if self.state == GUIDING and self.last_seen is not None and now - self.last_seen <= LOST_S:
+            dists = sorted(d for d, _ in self.recent_dist if d is not None)
+            dist = dists[len(dists) // 2] if dists else None
+            return {"rel_angle": rel, "band": "reach" if self.filled else self.band,
+                    "dist_m": None if self.filled else dist, "mode": "guide"}
+        if self.said_should_be_here and spatial.is_in_view(self.world_angle, heading, margin=VIEW_MARGIN_DEG):
+            return None      # it should be in view but isn't: it was probably moved
+        return {"rel_angle": rel, "band": None, "dist_m": None, "mode": "memory"}
+
     def _median_band(self):
         if not self.recent_dist:
             return None
