@@ -25,6 +25,7 @@ from people import PersonIdentityGate, count_phrase
 from continuity import ObjectContinuity
 from face_id import FaceID, Enrolment, decide as face_decide
 from guidance import FindGuide
+import spatial_audio
 import whereabouts
 import personal
 from heading_fusion import TurnEstimator
@@ -194,6 +195,9 @@ track_conf = {}                                          # tid -> smoothed detec
 guide = FindGuide()                                      # "find my bottle" guidance (guidance.py)
 item_whereabouts = whereabouts.create(SESSION_ID)        # "on the table, left of the laptop" (whereabouts/)
 turn_estimator = TurnEstimator()                         # keeps the heading right in quick turns (heading_fusion.py)
+ping_pacer = spatial_audio.PingPacer(                   # "find my ..." pings from the item's direction
+    enabled=memory_db.get_setting("spatial_sound", "on") != "off")
+ping_player = spatial_audio.PingPlayer()                 # opens audio only on the first ping
 guide_target = None                                      # {"kind": item|person|door|stairs, "name": ...}
 last_guide_seen = (0.0, [])                              # (time, observations) of the last YOLO frame
 
@@ -402,6 +406,16 @@ try:  # optional home map (mapping/ package): rooms you name by voice. SENSE run
 except Exception as e:
     home_map = None
     print(f"🏠 Home map off ({e})")
+
+# "Take me to my phone" / "where did I leave my keys? ... take me there" (lostfound/):
+# walks you over the floor plan to the room where SENSE last saw it, then the camera's
+# find guidance takes over. Needs the home map; SENSE runs exactly as before without it.
+try:
+    import lostfound
+    lost_found = lostfound.LostFound(home_map) if getattr(home_map, "enabled", False) else None
+except Exception as e:
+    lost_found = None
+    print(f"🧭 Lost-item guide off ({e})")
 
 # UPI payment help (upi/ package): "scan the QR code" reads a shop's UPI QR aloud and
 # hands it to the user's phone; payment messages from the phone are read aloud.
@@ -821,6 +835,10 @@ def answer_voice_query(user_text):
         if guide_reply:
             speak(guide_reply)
             return
+        lost_reply = lost_item_command(user_text, current_time)   # "mere phone tak le chalo"
+        if lost_reply:
+            speak(lost_reply)
+            return
     if ml.status == multilingual_commands.AMBIGUOUS:
         print(f"🌐 Not sure what this means, asking again: '{user_text}'")
         speak(language_config.not_understood_reply(language_config.current(memory_db.get_setting)))
@@ -866,6 +884,16 @@ def answer_voice_query(user_text):
         return
     if qa_reply is not None and qa_reply.kind == "rewrite":  # "where is it?" -> "where is the bottle"
         user_text = qa_reply.text
+    # Spatial sound (spatial_audio.py): "pings off" / "turn on spatial sound"
+    sound_cmd = spatial_audio.sound_command(user_text)
+    if sound_cmd:
+        ping_pacer.enabled = sound_cmd == "on"
+        memory_db.set_setting("spatial_sound", sound_cmd)
+        if sound_cmd == "off":
+            ping_player.stop()
+        speak("Direction pings on. Wear earphones: the ping comes from where the item is."
+              if sound_cmd == "on" else "Direction pings off. I will guide you with words only.")
+        return
     # Room commands (mapping/): "this room is the kitchen", "where am I?", "take me to the
     # bedroom", "which rooms do you know?". Anything else returns None and goes on below.
     map_reply = home_map.handle(user_text, current_time, known_names=set(known_objects) |
@@ -873,6 +901,12 @@ def answer_voice_query(user_text):
                                 heading=cumulative_camera_heading) if home_map is not None else None
     if map_reply:
         speak(map_reply)
+        return
+    # "take me to my phone" / "take me there": a floor-plan walk to the room where it was
+    # last seen (lostfound/). None when it is in view, in this room, or not tagged with a room.
+    lost_reply = lost_item_command(user_text, current_time)
+    if lost_reply:
+        speak(lost_reply)
         return
     intent = answers.classify_intent(user_text)   # Roadmap E6 (rule-based, offline)
     print(f"🧭 Intent: {intent}")
@@ -1095,7 +1129,10 @@ def answer_voice_query(user_text):
 
     # Room-aware spatial memory (mapping/): connects items to rooms cleanly
     item_room_info = home_map.objects.get(db_record["name"].lower()) if home_map is not None else None
-    item_room = item_room_info.get("room_name") if item_room_info else None
+    # A room tag older than the last sighting is not evidence (the item was seen later
+    # somewhere SENSE could not tell): lostfound.guide.room_for
+    item_room = lostfound.guide.room_for(db_record.get("last_seen"), item_room_info) if lost_found is not None \
+        else (item_room_info.get("room_name") if item_room_info else None)
     cur_room = home_map.current_room(current_time) if home_map is not None else None
     cur_room_name = cur_room.get("name") if cur_room else None
 
@@ -1108,7 +1145,10 @@ def answer_voice_query(user_text):
         since_sentence=turn_estimator.since_sentence(db_record["name"], name) if same_session else "",
     )
     print(f"🎯 Confidence {score:.2f} ({level})")
-    speak(sentence + personal_note)
+    offer = ""
+    if lost_found is not None and item_room:
+        offer = lost_found.offer(lost_sighting(db_record, same_session), cur_room_name, current_time)
+    speak(sentence + personal_note + offer)
 
 
 # ---------------------------------------------------------------------
@@ -1139,6 +1179,53 @@ def spoken_name(name):
 # Everyday words for things the detector calls something else ("take me to the
 # sofa" was "I can't look for that": the detector's word is "couch").
 FIND_SYNONYMS = {"sofa": "couch", "settee": "couch", "television": "tv", "telly": "tv"}
+
+
+def lost_sighting(rec, same_session=None):
+    """lostfound.Sighting for a memory record: its room (if tagged then) and place words."""
+    room_info = home_map.objects.get(rec["name"].lower()) if home_map is not None else None
+    store = getattr(item_whereabouts, "store", None)
+    anchor = store.get(rec["name"]) if store is not None else None
+    if same_session is None:
+        same_session = rec.get("session_id") == SESSION_ID and rec.get("world_angle") is not None
+    place = whereabouts.phrasing.relation_text(anchor) if anchor else None
+    return lostfound.make_sighting(rec, spoken_name(rec["name"]), room_info, anchor, place,
+                                   has_direction=bool(same_session))
+
+
+def lost_item_lookup(words):
+    """For lostfound: the remembered item these words name. VISIBLE if in view now, None if
+    SENSE has no record, or it is a person or furniture (people move; furniture is on the plan)."""
+    now = time.time()
+    personal_q = personal_items.query(words, now)
+    if personal_q and personal_q[0] == "say":
+        return None                      # "which cup is yours?": the usual answer asks
+    found = personal_q[1] if personal_q else find_target(words)
+    if not found:
+        return None
+    name = found.lower()
+    if name in {p.lower() for p in known_people} or name in HAZARD_NAMES or name in ("door", "stairs"):
+        return None
+    if any(name in n.lower() and now - d["last_seen"] <= 2.5 for n, d in live_memory.items()):
+        return lostfound.VISIBLE
+    rec = memory_db.find_latest_memory(name)
+    if rec is None:
+        return None
+    return lost_sighting(rec)
+
+
+def lost_item_command(user_text, now):
+    if lost_found is None or home_map is None:
+        return None
+    global guide_target
+    cur = home_map.current_room(now)
+    reply = lost_found.handle(user_text, now, heading=cumulative_camera_heading, lookup=lost_item_lookup,
+                              known_names=set(known_objects) | {p.lower() for p in known_people},
+                              cur_room=cur.get("name") if cur else None)
+    if reply and guide.active:            # walking to another room: the camera search waits for arrival
+        guide.stop("user")
+        guide_target = None
+    return reply
 
 
 def find_target(user_text):
@@ -1359,6 +1446,8 @@ def forget_command(user_text):
             home_map.objects.forget(target)
         except Exception:
             pass
+    if lost_found is not None:
+        lost_found.forget(target)
     refresh_people()      # face profiles were deleted in SQLite
     for store in (known_people, legacy_people):
         for k in list(store):
@@ -1378,9 +1467,10 @@ def forget_command(user_text):
     speak(f"Done. I have forgotten {target}.")
 
 
-def start_find(user_text, now):
+def start_find(user_text, now, walk=True):
     """Start "find my ..." guidance. The main loop then feeds guide.observe()
-    with every sighting of the target and speaks what guide.poll() returns."""
+    with every sighting of the target and speaks what guide.poll() returns.
+    walk=False: no floor-plan walk first (we have just walked there, lostfound/)."""
     global guide_target
     target = None
     for hz in ("door", "stairs"):
@@ -1419,7 +1509,23 @@ def start_find(user_text, now):
     if visible_now:
         speak(guide.start_visible(label, now, visible_now[0], cumulative_camera_heading))
         return
-    speak(guide.start(label, now, find_memory(target, now)))
+    offer = ""
+    if target["kind"] == "item" and lost_found is not None and home_map is not None:
+        # In another room (lostfound/): SENSE knows both rooms, so walk there over the floor
+        # plan first; the camera guidance starts on arrival. Room of the user unknown: offer it.
+        lost = lost_item_lookup(target["name"])
+        if isinstance(lost, lostfound.Sighting) and lost.room:
+            cur = home_map.current_room(now)
+            cur_name = cur.get("name") if cur else None
+            if walk and lost_found.elsewhere(lost, cur_name):
+                reply = lost_found.walk_to(lost, now, cumulative_camera_heading, cur_name)
+                if reply:
+                    guide_target = None
+                    speak(reply)
+                    return
+            if walk and not cur_name:
+                offer = lost_found.offer(lost, None, now)
+    speak(guide.start(label, now, find_memory(target, now)) + offer)
 
 
 def find_memory(target, now):
@@ -2259,6 +2365,10 @@ while True:
                                    current_time, can_speak=not is_listening and not is_speaking())
         if map_msg:
             speak(map_msg)
+    if lost_found is not None and not is_listening:   # arrived where the lost item was: camera takes over
+        lost_item = lost_found.poll(current_time)
+        if lost_item:
+            start_find(f"find {lost_item.lower()}", current_time, walk=False)
 
     # Persist newly named object identities (rare) and free old track buffers
     for old_name, new_name in resolver.pop_renamed():   # colour re-read: keep memory and history
@@ -2327,7 +2437,17 @@ while True:
         cue = guide.poll(current_time, cumulative_camera_heading, can_speak=can_guide)
         if cue:
             print(f"🧭 Guide: {cue}")
+            ping_player.stop()
             speak(cue)
+        # Spatial sound: a soft ping from the item's direction in the silence between
+        # cues (same safety rule as the words: never over speech or a hazard alert).
+        ping = ping_pacer.tick(current_time, guide.ping_target(current_time, cumulative_camera_heading),
+                               can_ping=can_guide and not cue and guide.active)
+        if ping:
+            ping_player.play(ping)
+    elif ping_pacer.pings or ping_pacer.last_mode:
+        ping_pacer.reset()
+        ping_player.stop()
     if qa is not None:   # held answers / local AI model reply; waits while a safety alert talks
         qa.poll(current_time)
     approach.prune(current_time)
@@ -2387,6 +2507,7 @@ for eid, ent in resolver.entities.items():
     if ent.get("name"):
         memory_db.save_entity(eid, ent["name"], ent["category"], ent["color"], ent["sig"], ent["last_seen"])
 personal_items.flush()
+ping_player.close()
 memory_db.close()
 if ocr is not None:
     ocr.close()

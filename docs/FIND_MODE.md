@@ -96,7 +96,7 @@ only match that item; "a bottle" matches any. People are matched only by verifie
 | Option | Why not (for now) |
 | --- | --- |
 | Beeps that speed up as you get closer (like a parking sensor) | Fast and language-free, but needs a tone generator and teaching the user what the tones mean. A good next step for noisy places (roadmap: haptic or tone cues) |
-| Stereo panning (sound comes from the left) | Needs headphones and an audio library: a new dependency |
+| Stereo panning (sound comes from the left) | **Done**: see `docs/SPATIAL_SOUND.md`. Pings from the item's direction between the spoken cues, using PyAudio (already installed), no new dependency |
 | A local language model for the wording | Seconds of latency on a laptop CPU, and it can invent things. Fixed sentences are fast and predictable |
 | Kalman filter on the target's angle | More accurate smoothing, but the hysteresis + debounce + median is enough for spoken words and easier to explain and test |
 | Speak on every frame | Floods the user; 15 sentences a second can't be followed |
