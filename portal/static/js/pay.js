@@ -33,6 +33,9 @@ function show(p, quiet) {
   $('pay-title').textContent = `Pay ${who}`;
   $('pay-vpa').textContent = p.vpa;
   $('pay-amount').textContent = amount;
+  const warn = $('pay-warning');               // SENSE's scam guard (upi/guard.py) had a doubt
+  warn.textContent = p.warning || '';
+  warn.hidden = !p.warning;
   const label = `Pay ${who}${p.amount_words ? ', ' + p.amount_words : ''}, in your UPI app`;
   const main = $('pay-link');
   const list = $('ios-list');
@@ -58,6 +61,7 @@ function show(p, quiet) {
   $('payment').hidden = false;
   if (quiet) return;      // already opened once (page reloaded): show it, don't announce it again
   say(`Payment ready. Pay ${who}${p.amount_words ? ', ' + p.amount_words : ''}. ` +
+      (p.warning ? p.warning + ' ' : '') +
       (isIOS ? 'Choose your UPI app.' : 'Double-tap Pay to open your UPI app.'));
   if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
   const target = isIOS ? list.querySelector('a') : main;
