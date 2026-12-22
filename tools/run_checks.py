@@ -328,6 +328,13 @@ def main():
     results.append(("reminders tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
                     summary + " " + (tail[-1] if tail else "")))
 
+    print("== UPI scam guard: 10,000-case stress test (tools/stress_upi_guard.py)")
+    r = subprocess.run([sys.executable, os.path.join("tools", "stress_upi_guard.py")], cwd=ROOT,
+                       capture_output=True, text=True)
+    tail = (r.stdout or r.stderr).strip().splitlines()
+    results.append(("UPI scam guard stress test", r.returncode == 0,
+                    [] if r.returncode == 0 else tail[-20:], tail[-1] if tail else "?"))
+
     print("== Reminders: 10,000-case stress test (tools/stress_reminders.py)")
     r = subprocess.run([sys.executable, os.path.join("tools", "stress_reminders.py")], cwd=ROOT,
                        capture_output=True, text=True)
