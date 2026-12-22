@@ -25,6 +25,7 @@ from people import PersonIdentityGate, count_phrase
 from continuity import ObjectContinuity
 from face_id import FaceID, Enrolment, decide as face_decide
 from guidance import FindGuide
+import spatial_audio
 import whereabouts
 import personal
 from heading_fusion import TurnEstimator
@@ -194,6 +195,9 @@ track_conf = {}                                          # tid -> smoothed detec
 guide = FindGuide()                                      # "find my bottle" guidance (guidance.py)
 item_whereabouts = whereabouts.create(SESSION_ID)        # "on the table, left of the laptop" (whereabouts/)
 turn_estimator = TurnEstimator()                         # keeps the heading right in quick turns (heading_fusion.py)
+ping_pacer = spatial_audio.PingPacer(                   # "find my ..." pings from the item's direction
+    enabled=memory_db.get_setting("spatial_sound", "on") != "off")
+ping_player = spatial_audio.PingPlayer()                 # opens audio only on the first ping
 guide_target = None                                      # {"kind": item|person|door|stairs, "name": ...}
 last_guide_seen = (0.0, [])                              # (time, observations) of the last YOLO frame
 
@@ -867,6 +871,16 @@ def answer_voice_query(user_text):
         return
     if qa_reply is not None and qa_reply.kind == "rewrite":  # "where is it?" -> "where is the bottle"
         user_text = qa_reply.text
+    # Spatial sound (spatial_audio.py): "pings off" / "turn on spatial sound"
+    sound_cmd = spatial_audio.sound_command(user_text)
+    if sound_cmd:
+        ping_pacer.enabled = sound_cmd == "on"
+        memory_db.set_setting("spatial_sound", sound_cmd)
+        if sound_cmd == "off":
+            ping_player.stop()
+        speak("Direction pings on. Wear earphones: the ping comes from where the item is."
+              if sound_cmd == "on" else "Direction pings off. I will guide you with words only.")
+        return
     # Room commands (mapping/): "this room is the kitchen", "where am I?", "take me to the
     # bedroom", "which rooms do you know?". Anything else returns None and goes on below.
     map_reply = home_map.handle(user_text, current_time, known_names=set(known_objects) |
@@ -2406,7 +2420,17 @@ while True:
         cue = guide.poll(current_time, cumulative_camera_heading, can_speak=can_guide)
         if cue:
             print(f"🧭 Guide: {cue}")
+            ping_player.stop()
             speak(cue)
+        # Spatial sound: a soft ping from the item's direction in the silence between
+        # cues (same safety rule as the words: never over speech or a hazard alert).
+        ping = ping_pacer.tick(current_time, guide.ping_target(current_time, cumulative_camera_heading),
+                               can_ping=can_guide and not cue and guide.active)
+        if ping:
+            ping_player.play(ping)
+    elif ping_pacer.pings or ping_pacer.last_mode:
+        ping_pacer.reset()
+        ping_player.stop()
     if qa is not None:   # held answers / local AI model reply; waits while a safety alert talks
         qa.poll(current_time)
     approach.prune(current_time)
@@ -2466,6 +2490,7 @@ for eid, ent in resolver.entities.items():
     if ent.get("name"):
         memory_db.save_entity(eid, ent["name"], ent["category"], ent["color"], ent["sig"], ent["last_seen"])
 personal_items.flush()
+ping_player.close()
 memory_db.close()
 if ocr is not None:
     ocr.close()

@@ -13,6 +13,7 @@ export default function settings(el) {
       h('div', { class: 'grid cols-2' }, accountCard(s), speechCard(s)),
       notificationsCard(s.sos),
       upiCard(),
+      trustedCard(),
       privacyCard(s)));
   }
 
@@ -52,6 +53,52 @@ export default function settings(el) {
     }
     refresh();
     return card('send', 'Phone for UPI payments', 'Hand scanned QR payments to the user’s phone', body);
+  }
+
+  // ---------------------------------------------------------------- UPI scam guard (upi/guard.py)
+  function trustedCard() {
+    const body = h('div', { class: 'stack' }, h('p', { class: 'muted small' }, 'Loading…'));
+    const label = h('input', { class: 'input', id: 'tp-label', autocomplete: 'off', maxlength: 40, placeholder: 'Mom, Sharma Stores, milkman…' });
+    const vpa = h('input', { class: 'input', id: 'tp-vpa', autocomplete: 'off', spellcheck: 'false', maxlength: 120, placeholder: 'name@bank' });
+    const phone = h('input', { class: 'input', id: 'tp-phone', autocomplete: 'off', inputmode: 'tel', maxlength: 20, placeholder: '98765 43210' });
+    const bank = h('input', { class: 'input', id: 'tp-name', autocomplete: 'off', maxlength: 60, placeholder: 'As the UPI app shows it (optional)' });
+    async function refresh() {
+      let r;
+      try { r = await api.get('/api/upi/trusted'); } catch (e) { mount(body, h('p', { class: 'muted small' }, e.message)); return; }
+      const rows = r.trusted.length ? h('ul', { class: 'stack', style: 'list-style:none;padding:0;margin:0' },
+        ...r.trusted.map((t) => h('li', { class: 'row between' },
+          h('span', {}, h('strong', {}, t.label), ' ',
+            h('span', { class: 'mono small' }, t.vpa || t.phone), t.payee_name ? h('span', { class: 'muted small' }, ` · ${t.payee_name}`) : null,
+            t.times_paid ? h('span', { class: 'muted small' }, ` · paid ${t.times_paid}×`) : null,
+            t.source === 'voice' ? h('span', { class: 'muted small' }, ' · saved by voice') : null),
+          h('button', { class: 'btn ghost', type: 'button', 'aria-label': `Remove ${t.label}`, onclick: () => remove(t.id) }, 'Remove'))))
+        : h('p', { class: 'muted small' }, 'No trusted payees yet.');
+      mount(body,
+        h('p', { class: 'muted small' }, 'Before every QR payment SENSE checks the code against these people and shops and the payments it has seen. It warns aloud about a UPI ID that looks like one of them but isn’t (a fake sticker), their name on a different UPI ID, “refund”, “KYC” or “prize” codes, a bank’s name on a personal UPI ID, an unusual amount and paying twice. When it looks like a scam, SENSE does not send it to the phone until the user says “send it anyway”. The user can also say “pay Mom 500” and SENSE checks the code is Mom’s, or “trust this shop” after a scan.'),
+        rows,
+        h('form', { class: 'stack', onsubmit: add },
+          h('div', { class: 'grid cols-2' },
+            h('div', { class: 'field' }, h('label', { for: 'tp-label' }, 'Name the user says'), label),
+            h('div', { class: 'field' }, h('label', { for: 'tp-vpa' }, 'UPI ID'), vpa),
+            h('div', { class: 'field' }, h('label', { for: 'tp-phone' }, 'or phone number'), phone),
+            h('div', { class: 'field' }, h('label', { for: 'tp-name' }, 'Name on their account'), bank)),
+          h('div', { class: 'row' }, h('button', { class: 'btn', type: 'submit' }, 'Add trusted payee'))));
+    }
+    async function add(ev) {
+      ev.preventDefault();
+      try {
+        await api.post('/api/upi/trusted', { label: label.value, vpa: vpa.value, phone: phone.value, payee_name: bank.value });
+        toast(`${label.value} added.`, 'ok');
+        label.value = vpa.value = phone.value = bank.value = '';
+        refresh();
+      } catch (e) { toast(e.message, 'error'); }
+    }
+    async function remove(id) {
+      try { await api.post('/api/upi/trusted/remove', { id }); toast('Removed.', 'ok'); refresh(); }
+      catch (e) { toast(e.message, 'error'); }
+    }
+    refresh();
+    return card('shield', 'Trusted payees (scam guard)', 'Family, friends and regular shops SENSE checks UPI codes against', body);
   }
 
   // ---------------------------------------------------------------- account

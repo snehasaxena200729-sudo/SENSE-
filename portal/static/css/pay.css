@@ -22,3 +22,7 @@ summary { cursor: pointer; padding: 10px 0; }
 label { display: block; margin: 10px 0 6px; }
 textarea { width: 100%; font: inherit; font-size: 1rem; border-radius: 12px; padding: 10px; background: #111a2c; color: inherit; border: 2px solid #4a5c7a; }
 [hidden] { display: none !important; }
+
+/* SENSE's scam guard had a doubt about this payment (upi/guard.py) */
+.warning { border: 2px solid #f59e0b; background: #fff7e6; color: #6b3a00; padding: 12px 14px; border-radius: 10px;
+  font-weight: 600; line-height: 1.4; }
