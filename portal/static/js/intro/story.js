@@ -12,7 +12,7 @@ export const STOPS = [
   { id: 'guides', x: 56, dogX: 53.85, kicker: 'Chapter four', heading: 'It guides',
     text: '“Take me to the kitchen.” A few steps straight ahead, then turn right.', button: 'Walk on' },
   { id: 'help', x: 70, dogX: 67.85, kicker: 'Chapter five', heading: 'It calls for help',
-    text: '“Help me.” Your family is told at once, with the room you are in.', button: 'Walk home' },
+    text: '“Help me.” Your family is told at once, with the room you are in.', button: 'Walk on' },
   { id: 'home', x: 84, dogX: 81.85, kicker: 'You are', heading: 'Home',
     text: 'See what Sense has been looking after.', button: 'Enter dashboard' },
 ];

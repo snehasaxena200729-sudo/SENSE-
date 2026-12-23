@@ -28,6 +28,8 @@ The guide dog (`dog_sit`) is done. Attach that picture as a style reference for 
 | Name | Shape | Prompt (after the style line) |
 | --- | --- | --- |
 | `dog_sit` | square | A golden retriever guide dog sitting, side view facing right, wearing a soft scarf and a guide harness with a rigid gold handle, gentle expression, whole body visible, paws near the bottom edge. |
+| `grandma` | 3:4 tall | A kind elderly blind woman relaxed in a wooden rocking chair, side view facing right, a soft shawl, a white cane against the chair. |
+| `dog_rest` | 4:3 | The same dog lying down, side view facing left, head up. |
 | `dog_walk` | 8:1 wide strip | Sprite sheet of the same golden retriever guide dog walking, side view facing right: 8 equally sized square frames in one row showing one full walk cycle, identical size and position in every frame. |
 | `hills` | 16:5 wide | A long range of distant snowy hills with a few gold ridge lines, fading to nothing at the bottom, left and right edges at the same height. |
 | `ground` | 4:1 wide | A band of snowy ground with a faint winding gold path, soft uneven top edge, left and right edges matching. |
