@@ -51,3 +51,10 @@ With a painted `dog_sit` and no `dog_walk`, the dog fades from one stop to the n
 
 Image tools often change the dog from frame to frame. If the strip flickers, send the sitting dog and one
 standing side view; the walk can then be animated by moving cut-out legs instead.
+
+## Movement
+
+Small movements live in `portal/static/js/intro/motion.js`. The rocking, tail wag, breathing and blinking are traced for the
+current `grandma`, `dog_rest` and `dog_sit` pictures, so a new picture in another pose needs its bend and eye position traced
+again. The placeholder props (person, keys, chair, kitchen, phone, house) have their own movements, which switch off when a
+painting replaces them.
