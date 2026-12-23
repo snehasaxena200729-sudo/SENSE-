@@ -174,17 +174,92 @@ const painters = {
     for (let i = 0; i < 6; i += 1) gold(ctx, r, [[86 + i * 24, 614], [98 + i * 24, 614]], 4, 1);
     return c;
   },
+  // The kitchen, seen through a wide arch.
   doorway() {
-    const [c, ctx] = canvas(640, 768);
+    const [c, ctx] = canvas(768, 768);
     const r = rng(29);
-    wash(ctx, r, [[120, 80], [520, 80], [530, 720], [110, 720]], '#dccfbd', 0.15, 10);
-    glow(ctx, 320, 440, 270);
-    wash(ctx, r, [[215, 200], [425, 200], [425, 720], [215, 720]], '#f3d49c', 0.2, 6);
-    gold(ctx, r, [[212, 720], [212, 196], [428, 196], [428, 720]], 5);
-    wash(ctx, r, [[250, 520], [390, 520], [390, 545], [250, 545]], '#a9906e', 0.2, 4);
-    wash(ctx, r, ring(318, 494, 34, 24), '#a9906e', 0.2, 4);
-    gold(ctx, r, [[318, 466], [330, 440], [316, 420], [328, 396]], 2.5);
-    for (let i = 0; i < 5; i += 1) wash(ctx, r, ring(320 + (i % 2 ? 26 : -26), 752 - i * 9, 12, 6), '#a9906e', 0.3, 2);
+    const arch = [[110, 700], ...Array.from({ length: 25 }, (_, i) => {
+      const a = Math.PI * (1 + i / 24);
+      return [384 + Math.cos(a) * 274, 340 + Math.sin(a) * 260];
+    }), [658, 700]];
+    wash(ctx, r, ring(384, 420, 340, 330, 30), '#e9dfd0', 0.07, 30);
+    wash(ctx, r, arch, '#f4e3c4', 0.22, 4);
+    glow(ctx, 384, 290, 250);
+    // window with a small evening sky
+    wash(ctx, r, [[190, 240], [330, 240], [330, 390], [190, 390]], '#fdf8ee', 0.34, 3);
+    gold(ctx, r, [[190, 240], [330, 240], [330, 390], [190, 390], [190, 240]], 4, 2);
+    gold(ctx, r, [[260, 240], [260, 390]], 2.5, 1);
+    gold(ctx, r, [[190, 315], [330, 315]], 2.5, 1);
+    star(ctx, 222, 275, 13, 2);
+    // shelf with jars
+    gold(ctx, r, [[430, 290], [610, 290]], 4, 1);
+    for (const [x, h] of [[455, 52], [500, 38], [548, 62], [588, 34]]) {
+      wash(ctx, r, [[x - 16, 288 - h], [x + 16, 288 - h], [x + 18, 288], [x - 18, 288]], '#c4ad8a', 0.2, 3);
+      gold(ctx, r, [[x - 14, 288 - h - 5], [x + 14, 288 - h - 5]], 5, 1);
+    }
+    // hanging pans
+    gold(ctx, r, [[432, 326], [608, 326]], 2.5, 1);
+    for (const [x, len, rad] of [[462, 30, 24], [520, 46, 30], [580, 26, 21]]) {
+      gold(ctx, r, [[x, 326], [x, 326 + len]], 3, 1);
+      wash(ctx, r, ring(x, 326 + len + rad, rad, rad), '#b5946a', 0.22, 3);
+      gold(ctx, r, ring(x, 326 + len + rad, rad, rad, 30).slice(2, 20), 2.5, 1);
+    }
+    // pendant lamp
+    gold(ctx, r, [[384, 92], [384, 160]], 2.5, 1);
+    wash(ctx, r, [[350, 196], [366, 162], [402, 162], [418, 196]], '#b9975f', 0.3, 3);
+    glow(ctx, 384, 205, 60);
+    // counter with drawers
+    wash(ctx, r, [[140, 500], [628, 500], [628, 684], [140, 684]], '#d9c6a6', 0.2, 6);
+    wash(ctx, r, [[130, 478], [638, 478], [638, 506], [130, 506]], '#a98f6b', 0.24, 4);
+    gold(ctx, r, [[130, 478], [638, 478]], 4, 2);
+    for (const x of [262, 384, 506]) gold(ctx, r, [[x, 514], [x, 676]], 2, 2);
+    for (const x of [201, 323, 445, 567]) gold(ctx, r, [[x - 18, 545], [x + 18, 545]], 5, 1);
+    // kettle and steam
+    wash(ctx, r, [[434, 476], [446, 414], [470, 398], [508, 398], [534, 416], [546, 476]], '#b5946a', 0.26, 4);
+    gold(ctx, r, [[450, 414], [462, 370], [516, 370], [530, 416]], 4, 1);
+    gold(ctx, r, [[540, 440], [578, 408]], 6, 1);
+    for (const dx of [0, 20]) gold(ctx, r, [[584 + dx, 398], [596 + dx, 374], [580 + dx, 352], [594 + dx, 326]], 2, 3);
+    // bowl of fruit
+    for (const [x, y] of [[214, 450], [248, 446], [232, 428]]) wash(ctx, r, ring(x, y, 19, 19), '#d9a86c', 0.24, 2);
+    wash(ctx, r, [[180, 450], [284, 450], [264, 478], [200, 478]], '#a98f6b', 0.26, 3);
+    gold(ctx, r, [[180, 450], [284, 450]], 3, 1);
+    // the arch and the floor
+    gold(ctx, r, arch, 6, 2);
+    gold(ctx, r, arch.map(([x, y]) => [384 + (x - 384) * 1.07, 390 + (y - 390) * 1.07]), 2, 2);
+    wash(ctx, r, [[110, 692], [658, 692], [700, 748], [68, 748]], '#d8c7ac', 0.16, 6);
+    for (const x of [180, 280, 384, 488, 588]) gold(ctx, r, [[x, 694], [384 + (x - 384) * 1.14, 744]], 1.5, 1);
+    return c;
+  },
+  // Someone Sense knows, framed by the four corners of a face match.
+  person() {
+    const [c, ctx] = canvas(640, 768);
+    const r = rng(43);
+    wash(ctx, r, ring(320, 430, 250, 300, 30), '#ece2d4', 0.08, 30);
+    glow(ctx, 320, 250, 190);
+    // hair behind, then dress, face, hair in front
+    wash(ctx, r, ring(320, 250, 96, 112), '#8f7656', 0.24, 5);
+    wash(ctx, r, [[262, 372], [378, 372], [430, 470], [458, 720], [182, 720], [210, 470]], '#d8c2a0', 0.24, 7);
+    wash(ctx, r, [[262, 372], [300, 380], [430, 690], [372, 718]], '#c49a78', 0.18, 8);
+    wash(ctx, r, [[298, 320], [342, 320], [346, 384], [294, 384]], '#e2bf9c', 0.3, 2);
+    wash(ctx, r, ring(320, 262, 64, 78), '#ebcbaa', 0.34, 3);
+    wash(ctx, r, [[250, 250], [262, 182], [320, 160], [386, 184], [392, 254], [356, 206], [304, 214]], '#8f7656', 0.28, 4);
+    wash(ctx, r, ring(398, 214, 34, 32), '#8f7656', 0.26, 3);
+    ctx.strokeStyle = '#6f5a45';
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
+    for (const x of [297, 343]) { ctx.beginPath(); ctx.arc(x, 264, 9, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke(); }
+    ctx.beginPath(); ctx.arc(320, 292, 18, Math.PI * 0.2, Math.PI * 0.8); ctx.stroke();
+    // an arm raised in greeting
+    wash(ctx, r, [[390, 420], [462, 462], [512, 372], [486, 356], [450, 420], [402, 390]], '#d8c2a0', 0.26, 4);
+    wash(ctx, r, ring(505, 342, 22, 28), '#ebcbaa', 0.34, 3);
+    gold(ctx, r, [[262, 372], [210, 470], [182, 720]], 3.5, 4);
+    gold(ctx, r, [[378, 372], [430, 470], [458, 720]], 3.5, 4);
+    gold(ctx, r, [[268, 380], [318, 408], [374, 380]], 4, 2);
+    gold(ctx, r, [[282, 390], [430, 690]], 2.5, 5);
+    for (const [x, y, sx, sy] of [[150, 110, 1, 1], [490, 110, -1, 1], [150, 420, 1, -1], [490, 420, -1, -1]]) {
+      gold(ctx, r, [[x, y + 46 * sy], [x, y], [x + 46 * sx, y]], 6, 1);
+    }
+    star(ctx, 545, 200, 26, 3);
     return c;
   },
   phone() {
