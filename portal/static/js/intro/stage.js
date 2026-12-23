@@ -1,0 +1,213 @@
+// The painted world: flat layers at different depths in a 3D scene, a camera
+// that travels between stops, the guide dog, drifting light and a burst of cards.
+import * as THREE from '../../vendor/three/three.module.min.js';
+import { WALK_FRAMES } from './art.js';
+
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - ((-2 * t + 2) ** 3) / 2);
+
+export function createStage(el, art, stops, { still = false } = {}) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.domElement.setAttribute('aria-hidden', 'true');
+  el.append(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 200);
+  const textures = [];
+  const texture = (image) => {
+    const t = new THREE.Texture(image);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    t.needsUpdate = true;
+    textures.push(t);
+    return t;
+  };
+  const cache = new Map();
+  const material = (image) => {
+    if (!cache.has(image)) {
+      cache.set(image, new THREE.MeshBasicMaterial({ map: texture(image), transparent: true, depthWrite: false }));
+    }
+    return cache.get(image);
+  };
+  const unit = new THREE.PlaneGeometry(1, 1);
+  // One painted layer. Height follows the picture's own shape, so real art of
+  // another size still looks right.
+  function layer(name, x, y, z, width, order, seed) {
+    const image = art(name, seed);
+    const mesh = new THREE.Mesh(unit, material(image));
+    mesh.scale.set(width, (width * image.height) / image.width, 1);
+    mesh.position.set(x, y, z);
+    mesh.renderOrder = order;
+    scene.add(mesh);
+    return mesh;
+  }
+
+  const last = stops[stops.length - 1].x;
+  const moon = layer('moon', -5.2, 4.3, -14, 5, 0);
+  for (let x = -14; x < last + 20; x += 22) layer('hills', x, -0.2, -10, 24, 1);
+  const clouds = [];
+  for (let i = 0, x = -10; x < last + 14; i += 1, x += 7.5) {
+    clouds.push(layer('cloud', x, 3.6 + (i % 3) * 0.9, -8 + (i % 2) * 2, 7 + (i % 3), 2));
+  }
+  layer('village', 6.5, 0.2, -6, 6.5, 3);
+  layer('village', 49, 0.1, -6, 5.5, 3);
+  for (let x = -12; x < last + 16; x += 15.6) layer('ground', x, -3.3, -1.5, 16, 4);
+  // A second band below, so tall screens never show where the snow ends.
+  for (let x = -12; x < last + 16; x += 15.6) layer('ground', x + 7, -5.9, -1.2, 16, 4);
+  for (let i = 0, x = -9; x < last + 10; i += 1, x += 3.4) {
+    // Keep the middle of each stop clear for its painting.
+    if (stops.some((s) => Math.abs(x - s.x) < 3.4)) continue;
+    layer('tree', x, -0.6 + (i % 2) * 0.35, -3 - (i % 3), 2.4 + (i % 3) * 0.35, 5, 3 + (i % 4));
+  }
+  const props = { remembers: ['keys', 4.2, -0.9], notices: ['chair', 4.2, -0.6], guides: ['doorway', 4.4, -0.2],
+    help: ['phone', 4.4, -0.5], home: ['home', 6.4, -0.3] };
+  for (const s of stops) {
+    const p = props[s.id];
+    if (p) layer(p[0], s.x + 1.1, p[2], -1, p[1], 6);
+  }
+  // Tall trees close to the camera, only between stops, so they frame the paintings.
+  stops.forEach((stop, i) => {
+    layer('tree', stop.x - 6.6, -2.7, 2.4, 2.2, 9, 3 + (i % 4));
+    layer('tree', stop.x + 6.9, -2.9, 3, 2, 9, 3 + ((i + 2) % 4));
+  });
+
+  // Guide dog: its own textures, because the walk cycle moves the texture window.
+  const walkImage = art('dog_walk');
+  const walkTex = texture(walkImage);
+  walkTex.repeat.set(1 / WALK_FRAMES, 1);
+  const sitTex = texture(art('dog_sit'));
+  const dogMat = new THREE.MeshBasicMaterial({ map: sitTex, transparent: true, depthWrite: false });
+  const dog = new THREE.Mesh(unit, dogMat);
+  dog.scale.set(3.3, 3.3, 1);
+  dog.renderOrder = 8;
+  dog.position.set(still ? stops[0].dogX : stops[0].dogX - 8, -1.35, 0.4);
+  scene.add(dog);
+
+  // Slow gold motes.
+  const count = 220;
+  const pos = new Float32Array(count * 3);
+  for (let i = 0; i < count; i += 1) {
+    pos[i * 3] = -10 + Math.random() * (last + 20);
+    pos[i * 3 + 1] = -3 + Math.random() * 9;
+    pos[i * 3 + 2] = -7 + Math.random() * 9;
+  }
+  const moteGeo = new THREE.BufferGeometry();
+  moteGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const moteMat = new THREE.PointsMaterial({ color: 0xc9a24a, size: 0.07, transparent: true, opacity: 0.75, depthWrite: false });
+  const motes = new THREE.Points(moteGeo, moteMat);
+  motes.renderOrder = 10;
+  scene.add(motes);
+
+  // The burst of cards, hidden until asked for.
+  const cards = Array.from({ length: 26 }, () => {
+    const m = layer('tag', 0, -30, 6, 1.5, 11);
+    m.visible = false;
+    return m;
+  });
+  let burstStart = -1;
+
+  let distance = 17;
+  let from = stops[0].x;
+  let target = stops[0].x;
+  let moveStart = 0;
+  let moveFor = 0;
+  let dogTarget = stops[0].dogX;
+  let previous = 0;
+  let frame = 0;
+  let alive = true;
+
+  function resize() {
+    const w = el.clientWidth || 1;
+    const h = el.clientHeight || 1;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    // Stand far enough back that each stop fits: 9.5 units tall, 7.5 wide.
+    const t = Math.tan((camera.fov * Math.PI) / 360);
+    distance = Math.max(9.5 / (2 * t), 7.5 / (2 * t * camera.aspect));
+    camera.updateProjectionMatrix();
+    if (still) draw(0);
+  }
+
+  function draw(now) {
+    const dt = Math.min(0.05, previous ? (now - previous) / 1000 : 0.016);
+    previous = now;
+    const k = moveFor ? Math.min(1, (now - moveStart) / moveFor) : 1;
+    const x = from + (target - from) * ease(k);
+    camera.position.set(x, 0.3, distance + Math.sin(k * Math.PI) * 2.5);
+    camera.lookAt(x, 0, 0);
+    moon.position.x = -5.2 + x;       // the moon travels with the walker
+
+    if (!still) {
+      const gap = dogTarget - dog.position.x;
+      const walking = Math.abs(gap) > 0.04;
+      if (walking) {
+        const speed = Math.max(2.2, Math.min(6.5, Math.abs(gap) * 1.4));
+        dog.position.x += Math.sign(gap) * Math.min(Math.abs(gap), speed * dt);
+        walkTex.offset.x = (Math.floor((now / 95) % WALK_FRAMES)) / WALK_FRAMES;
+      }
+      const want = walking ? walkTex : sitTex;
+      if (dogMat.map !== want) { dogMat.map = want; dogMat.needsUpdate = true; }
+      dog.scale.x = gap < -0.04 ? -3.3 : 3.3;
+      for (const c of clouds) c.position.x += dt * 0.12;
+      motes.position.y = Math.sin(now / 2600) * 0.25;
+      motes.position.x = Math.sin(now / 4100) * 0.35;
+      moteMat.opacity = 0.55 + Math.sin(now / 900) * 0.2;
+      if (burstStart >= 0) {
+        const t = (now - burstStart) / 1600;
+        cards.forEach((c, i) => {
+          const side = i % 2 ? 1 : -1;
+          const lag = Math.min(1, Math.max(0, t * 1.35 - (i % 7) * 0.05));
+          c.visible = lag > 0 && lag < 1;
+          c.position.set(x + side * (7 - lag * 14) + Math.sin(i * 7.1) * 2.5,
+            -7 + lag * 14 + Math.cos(i * 3.7) * 2.5, 3 + (i % 5) * 1.1);
+          c.rotation.set(lag * 3 + i, Math.sin(lag * 5 + i) * 0.9, side * (lag * 2.4 + i * 0.3));
+        });
+        if (t >= 1.2) { burstStart = -1; cards.forEach((c) => { c.visible = false; }); }
+      }
+    }
+    renderer.render(scene, camera);
+  }
+
+  function loop(now) {
+    if (!alive) return;
+    draw(now);
+    frame = requestAnimationFrame(loop);
+  }
+
+  const observer = new ResizeObserver(resize);
+  observer.observe(el);
+  resize();
+  if (!still) frame = requestAnimationFrame(loop);
+
+  return {
+    // Travel to a stop; resolves when the camera has arrived.
+    go(index, { burst = false } = {}) {
+      const s = stops[index];
+      if (still) {
+        from = s.x; target = s.x; moveFor = 0;
+        dog.position.x = s.dogX;
+        draw(0);
+        return Promise.resolve();
+      }
+      from = camera.position.x;
+      target = s.x;
+      dogTarget = s.dogX;
+      moveStart = performance.now();
+      moveFor = 2600;
+      if (burst) burstStart = moveStart;
+      return new Promise((resolve) => setTimeout(resolve, moveFor * 0.72));
+    },
+    dispose() {
+      alive = false;
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      textures.forEach((t) => t.dispose());
+      cache.forEach((m) => m.dispose());
+      dogMat.dispose(); moteMat.dispose(); moteGeo.dispose(); unit.dispose();
+      renderer.dispose();
+      renderer.forceContextLoss();
+      renderer.domElement.remove();
+    },
+  };
+}

@@ -4,6 +4,7 @@
 import * as api from './api.js';
 import { h, icon, mount, toast, ago, clock } from './ui.js';
 import { renderLogin } from './views/login.js';
+import { introSeen, playIntro } from './intro/intro.js';
 import overview from './views/overview.js';
 import live from './views/live.js';
 import people from './views/people.js';
@@ -26,7 +27,7 @@ const VIEWS = [
   { id: 'settings', label: 'Settings', icon: 'settings', view: settings },
 ];
 
-const state = { user: null, current: null, stopView: null, bannerTimer: null };
+const state = { user: null, current: null, stopView: null, bannerTimer: null, introChecked: false };
 const root = document.getElementById('root');
 
 api.onUnauthorized(() => { if (state.user) { state.user = null; toast('You were signed out.', 'error'); start(); } });
@@ -42,6 +43,7 @@ async function start() {
       h('button', { class: 'btn primary', onclick: start }, 'Try again'))));
     return;
   }
+  await maybeIntro(s.authenticated);
   if (!s.authenticated) {
     renderLogin(root, s, (session) => { api.setCsrf(session.csrf); state.user = session.username; shell(); });
     return;
@@ -49,6 +51,24 @@ async function start() {
   api.setCsrf(s.csrf);
   state.user = s.username;
   shell();
+}
+
+// The story plays once per browser, before the dashboard. A link to a page
+// (#/sos) goes straight there, and so does an active emergency.
+async function maybeIntro(signedIn) {
+  if (state.introChecked) return;
+  state.introChecked = true;
+  if (location.hash || introSeen()) return;
+  await story(signedIn);
+}
+
+async function story(signedIn) {
+  const emergency = async () => {
+    if (!signedIn) return false;
+    try { return Boolean((await api.get('/api/overview')).sos.active); } catch (e) { return false; }
+  };
+  if (await emergency()) return;
+  await playIntro({ shouldStop: emergency });
 }
 
 function stopAll() {
@@ -74,6 +94,7 @@ function shell() {
     h('div', { class: 'sidebar-foot' },
       h('div', { class: 'row' }, icon('lock', 'sm'), h('span', {}, 'Signed in as ', h('strong', {}, state.user))),
       h('div', { class: 'small' }, 'Photos and household data stay on the SENSE computer.'),
+      h('button', { class: 'btn ghost sm', onclick: () => { toggleNav(false); story(true); } }, icon('eye', 'sm'), 'Watch the story'),
       logout));
   const heading = h('h1', {}, '');
   const statusPill = h('span', { class: 'badge', id: 'top-status' }, '…');
