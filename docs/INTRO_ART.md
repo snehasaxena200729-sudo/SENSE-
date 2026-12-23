@@ -16,17 +16,18 @@ pure-white background and cut it out afterwards.
 Start every prompt with this, so the paintings match:
 
 ```
-Soft watercolor illustration on a pure white background, warm cream and beige washes, thin antique-gold
-ink linework, delicate paper grain, muted and airy storybook style, no text, no frame, no drop shadow.
+Loose wet-on-wet watercolor, almost monochrome in ivory, cream, warm taupe and pale beige, soft hazy edges
+that dissolve into plain off-white paper, visible washes and paper grain, very little detail, sparse
+antique-gold leaf strokes, airy luxury holiday illustration, no dark outlines, no bright colors, no shadow.
 ```
 
-Make the guide dog first. Then attach that picture as a style reference for every other prompt.
+The guide dog (`dog_sit`) is done. Attach that picture as a style reference for every other prompt.
 
 ## Prompts
 
 | Name | Shape | Prompt (after the style line) |
 | --- | --- | --- |
-| `dog_sit` | square | A golden retriever guide dog sitting, side view facing right, wearing a guide harness with a rigid handle, gentle expression, whole body visible, paws near the bottom edge. |
+| `dog_sit` | square | A golden retriever guide dog sitting, side view facing right, wearing a soft scarf and a guide harness with a rigid gold handle, gentle expression, whole body visible, paws near the bottom edge. |
 | `dog_walk` | 8:1 wide strip | Sprite sheet of the same golden retriever guide dog walking, side view facing right: 8 equally sized square frames in one row showing one full walk cycle, identical size and position in every frame. |
 | `hills` | 16:5 wide | A long range of distant snowy hills with a few gold ridge lines, fading to nothing at the bottom, left and right edges at the same height. |
 | `ground` | 4:1 wide | A band of snowy ground with a faint winding gold path, soft uneven top edge, left and right edges matching. |
@@ -42,6 +43,8 @@ Make the guide dog first. Then attach that picture as a style reference for ever
 | `tag` | 2:3 tall | A cream ticket-shaped card with a gold border and a paw print in the middle. |
 
 ## The walk strip
+
+With a painted `dog_sit` and no `dog_walk`, the dog fades from one stop to the next instead of walking.
 
 Image tools often change the dog from frame to frame. If the strip flickers, send the sitting dog and one
 standing side view; the walk can then be animated by moving cut-out legs instead.
