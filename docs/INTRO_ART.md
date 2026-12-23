@@ -1,0 +1,47 @@
+# Story intro: paintings
+
+The intro (`portal/static/js/intro/`) draws rough placeholder art in code. To use a real painting, put the
+file in `portal/static/intro/art/` and name it in `manifest.json` in the same folder:
+
+```json
+{ "dog_sit": "dog_sit.png", "tree": "tree.png" }
+```
+
+Anything not listed keeps its placeholder, so paintings can be added one at a time.
+Files are PNG or WebP with a transparent background. If your image tool cannot make one, ask for a plain
+pure-white background and cut it out afterwards.
+
+## Style line
+
+Start every prompt with this, so the paintings match:
+
+```
+Soft watercolor illustration on a pure white background, warm cream and beige washes, thin antique-gold
+ink linework, delicate paper grain, muted and airy storybook style, no text, no frame, no drop shadow.
+```
+
+Make the guide dog first. Then attach that picture as a style reference for every other prompt.
+
+## Prompts
+
+| Name | Shape | Prompt (after the style line) |
+| --- | --- | --- |
+| `dog_sit` | square | A golden retriever guide dog sitting, side view facing right, wearing a guide harness with a rigid handle, gentle expression, whole body visible, paws near the bottom edge. |
+| `dog_walk` | 8:1 wide strip | Sprite sheet of the same golden retriever guide dog walking, side view facing right: 8 equally sized square frames in one row showing one full walk cycle, identical size and position in every frame. |
+| `hills` | 16:5 wide | A long range of distant snowy hills with a few gold ridge lines, fading to nothing at the bottom, left and right edges at the same height. |
+| `ground` | 4:1 wide | A band of snowy ground with a faint winding gold path, soft uneven top edge, left and right edges matching. |
+| `cloud` | 8:3 wide | One soft, wispy beige cloud. |
+| `moon` | square | A large pale apricot moon with a partial gold rim and a soft glow. |
+| `tree` | 3:5 tall | One tall fir tree with gold-traced branches and tiny warm lights, whole tree visible. |
+| `village` | 3:2 | A small hillside village with a bell tower, cypress trees, warm lit windows and gold roof lines. |
+| `keys` | 5:4 | A small wooden side table with an old brass key on top, a warm glow around the key. |
+| `chair` | square | A wooden chair, with a very faint copy of the same chair a little to its left to show it has moved, short gold dashes on the floor between them. |
+| `doorway` | 5:6 tall | An open doorway spilling warm light, a kitchen table and a steaming pot inside, a few footprints leading in. |
+| `phone` | square | A phone showing a simple rose-colored heart, with curved gold signal lines on both sides. |
+| `home` | 6:5 | A cozy house at evening with two lit windows, an open door and one gold star above the roof. |
+| `tag` | 2:3 tall | A cream ticket-shaped card with a gold border and a paw print in the middle. |
+
+## The walk strip
+
+Image tools often change the dog from frame to frame. If the strip flickers, send the sitting dog and one
+standing side view; the walk can then be animated by moving cut-out legs instead.
