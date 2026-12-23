@@ -26,9 +26,11 @@ class LatestFrame:
         self.retry_timeout_s = retry_timeout_s   # ... and once one is overdue
         self.overdue = False
         self.clock = clock
+        self.frame_time = None            # when the picture read() gave last was taken
         self.skipped = 0                  # pictures replaced by a newer one before SENSE read them
         self._cond = threading.Condition()
         self._result = None               # (ok, frame) not read yet
+        self._taken = None
         self._stop = False
         self._thread = threading.Thread(target=self._run, name="camera", daemon=True)
         self._thread.start()
@@ -48,6 +50,7 @@ class LatestFrame:
                     if ok and self._result is not None and self._result[0]:
                         self.skipped += 1
                     self._result = (ok, frame if ok else None)
+                    self._taken = time.time()
                     self._cond.notify()
                 if not ok:
                     time.sleep(0.02)       # a dead camera fails at once: do not spin
@@ -69,6 +72,8 @@ class LatestFrame:
                 self._cond.wait(left)
             result, self._result = self._result, None
             self.overdue = False
+            if result[0]:
+                self.frame_time = self._taken
         return result
 
     def grab(self):

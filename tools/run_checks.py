@@ -222,7 +222,8 @@ SUITES = ["tests", "ocr", "whereabouts", "changes", "mapping", "guardian", "upi"
           "interactive", "personal", "lostfound", "reminders", "diary"]      # <name>/tests, or tests/ itself
 STRESS = [["stress_interactive.py"], ["stress_personal.py"], ["stress_navigation.py"], ["stress_upi_guard.py"],
           ["stress_reminders.py"], ["stress_diary.py"], ["accuracy_report.py"],
-          ["stress_detection.py", "--logic-only"], ["stress_multilingual.py"]]
+          ["stress_detection.py", "--logic-only"]]
+ALONE = [["stress_multilingual.py"]]     # checks a 5 ms limit, which only means something on a quiet computer
 
 
 def run_suites(workers=None):
@@ -233,7 +234,8 @@ def run_suites(workers=None):
         if os.path.isdir(os.path.join(ROOT, folder)):
             top = [] if name == "tests" else ["-t", "."]
             jobs.append((folder, ["-m", "unittest", "discover", "-s", folder, *top]))
-    jobs += [(f"tools/{a[0]}", [os.path.join("tools", a[0]), *a[1:]]) for a in STRESS]
+    tool = lambda a: (f"tools/{a[0]}", [os.path.join("tools", a[0]), *a[1:]])   # noqa: E731
+    jobs += [tool(a) for a in STRESS]
     env = dict(os.environ, PYTHONUTF8="1")
 
     def run(job):
@@ -250,7 +252,8 @@ def run_suites(workers=None):
     workers = workers or max(2, min(6, (os.cpu_count() or 4) // 3))
     print(f"== {len(jobs)} test folders and stress runs, {workers} at a time")
     with ThreadPoolExecutor(workers) as pool:
-        return list(pool.map(run, jobs))
+        done = list(pool.map(run, jobs))
+    return done + [run(tool(a)) for a in ALONE]
 
 
 def main():
