@@ -125,4 +125,9 @@ def open_live(source, cv2_module):
         if platform_audio.is_windows():
             set_webcam_mode(cap, cv2_module)
         return cap
+    if platform_audio.is_macos() and not is_network_source(source):
+        # macOS can only ask for camera permission from the main thread: open it here,
+        # and let the camera thread just read from it
+        cap = connect()
+        return LatestFrame(lambda: cap)
     return LatestFrame(connect)

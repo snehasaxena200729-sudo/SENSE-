@@ -5,6 +5,7 @@ import threading
 import time
 import types
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -15,7 +16,7 @@ import platform_audio
 import speech_worker
 from camera_guard import BACK, LOST, CameraGuard
 from depth_cue import BackgroundCue
-from latest_frame import LatestFrame
+from latest_frame import LatestFrame, open_live
 
 
 def until(check, seconds=3.0):
@@ -111,6 +112,24 @@ class NewestPicture(unittest.TestCase):
         self.assertTrue(bad.released)
         good.go.release()
         guard.release()
+
+
+class MacCamera(unittest.TestCase):
+    def test_webcam_is_opened_on_the_calling_thread(self):
+        opened, cam = [], Camera()
+        cam.go.release()
+
+        def open_capture(source, cv2_module):
+            opened.append(threading.current_thread())
+            return cam
+        with mock.patch.object(platform_audio, "is_macos", lambda platform=None: True), \
+                mock.patch.object(platform_audio, "is_windows", lambda platform=None: False), \
+                mock.patch.object(platform_audio, "open_video_capture", open_capture):
+            lf = open_live(0, None)
+            self.assertEqual(opened, [threading.current_thread()])
+            self.assertTrue(lf.wait_first(2)[0])
+        cam.go.release()
+        lf.release()
 
 
 class FakeVoice:
