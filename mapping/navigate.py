@@ -380,7 +380,9 @@ class Navigator:
             out.update(route=self.spots(), leg=leg, started=self.i > 0,
                        at=self.route.start if leg == 0 else legs[leg - 1].to,
                        to=legs[leg].to if legs else self.route.start,
-                       steps_left=sum(l.steps for l in legs[leg:]))
+                       steps_left=sum(l.steps for l in legs[leg:]),
+                       legs=[l.steps for l in legs],            # steps in each stretch
+                       say=self.steps[self.i].text)             # the words being said now
         return out
 
     def _landmark_at(self, spot):

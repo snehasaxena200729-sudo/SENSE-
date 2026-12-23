@@ -388,7 +388,7 @@ def build(spec):
     plan = {"_about": ["Made on the guardian dashboard from a picture of the floor plan "
                        f"({time.strftime('%d %b %Y')}). Distances are in the user's steps.",
                        "Directions are as on the picture: up = the top of the picture.",
-                       "Change it on the dashboard's Home Map page, or go back to the previous plan there."],
+                       "Change it on the dashboard's Home page, or go back to the previous plan there."],
             "walks": walks, "rooms": plan_rooms, "places": places, "ambiguous": {}}
     fp = FloorPlan(plan)                               # raises PlanError if it doesn't hold together
     # the map is drawn where SENSE's walks put the spots: move the rooms (and the picture)

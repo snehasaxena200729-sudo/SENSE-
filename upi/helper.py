@@ -13,7 +13,7 @@ Flow
           with hints ("bring it closer", "the code is on your left").
     2. Read: "UPI payment code. Pay to Sharma Stores. UPI ID: sharma, at ok axis.
        Amount: 250 rupees." and the hand-off to the phone:
-         * a phone is linked (dashboard > Settings > Phone for UPI): the payment
+         * a phone is linked (dashboard > Settings > Payments on their phone): the payment
            appears on the phone's SENSE page with one big Pay button that opens
            the UPI app with everything filled in;
          * no phone: "Open your UPI app and pay to this UPI ID. Say spell it ..."

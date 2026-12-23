@@ -136,7 +136,7 @@ class AuthTests(PortalBase):
         server_limiter.fails.clear()
         c = self.client()
         st, data = c.login("nobody", "whatever-password")
-        self.assertEqual((st, data["error"]), (401, "Wrong username or password."))
+        self.assertEqual((st, data["error"]), (401, "That name or password is wrong."))
         st2, data2 = c.login("guardian", "wrong-password-1")
         self.assertEqual(data2["error"], data["error"])
         for _ in range(4):
