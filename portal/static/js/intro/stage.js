@@ -44,34 +44,68 @@ export function createStage(el, art, stops, { still = false } = {}) {
   }
 
   const last = stops[stops.length - 1].x;
-  const moon = layer('moon', -5.2, 4.3, -14, 5, 0);
-  for (let x = -14; x < last + 20; x += 22) layer('hills', x, -0.2, -10, 24, 1);
+  // Indoors up to this wall; only the last stop, coming home, is outside.
+  const door = last - 7;
+
+  // Outside.
+  layer('moon', last - 5.2, 4.3, -14, 5, 0);
+  for (let x = door + 11; x < last + 30; x += 22) layer('hills', x, -0.2, -10, 24, 1);
   const clouds = [];
-  for (let i = 0, x = -10; x < last + 14; i += 1, x += 7.5) {
+  for (let i = 0, x = door + 4; x < last + 16; i += 1, x += 7.5) {
     clouds.push(layer('cloud', x, 3.6 + (i % 3) * 0.9, -8 + (i % 2) * 2, 7 + (i % 3), 2));
   }
-  layer('village', 6.5, 0.2, -6, 6.5, 3);
-  layer('village', 63, 0.1, -6, 5.5, 3);
-  for (let x = -12; x < last + 16; x += 15.6) layer('ground', x, -3.3, -1.5, 16, 4);
-  // A second band below, so tall screens never show where the snow ends.
-  for (let x = -12; x < last + 16; x += 15.6) layer('ground', x + 7, -5.9, -1.2, 16, 4);
-  for (let i = 0, x = -9; x < last + 10; i += 1, x += 3.4) {
-    // Keep the middle of each stop clear for its painting.
-    if (stops.some((s) => Math.abs(x - s.x) < 3.4)) continue;
-    layer('tree', x, -0.6 + (i % 2) * 0.35, -3 - (i % 3), 2.4 + (i % 3) * 0.35, 5, 3 + (i % 4));
+  layer('village', last - 2, 0.1, -9, 5.5, 3);
+  // Level with the indoor boards, so the two meet cleanly at the wall.
+  for (let x = door + 9; x < last + 26; x += 17.8) {
+    layer('ground', x, -3.8, -4, 18.4, 4);
+    layer('ground', x + 8, -6.8, -3.8, 18.4, 4);
+    layer('ground', x, -9.8, -3.7, 18.4, 4);
   }
+  [door + 2.2, last + 6.9, last + 10].forEach((x, i) => layer('tree', x, -0.7, -3 - i, 2.6, 5, 3 + i));
+
+  // Inside: wallpaper, boards, then windows and furniture between the stops.
+  // Planes are narrowed to stop at the door.
+  const indoors = (name, x, y, z, width, order) => {
+    if (x - width / 2 >= door) return;
+    const mesh = layer(name, x, y, z, width, order);
+    const over = x + width / 2 - door;
+    if (over > 0) { mesh.scale.x = width - over; mesh.position.x = x - over / 2; }
+  };
+  for (let x = -20; x < door; x += 8) indoors('wallpaper', x + 4, 5, -6, 8, 1);
+  for (let x = -24; x < door; x += 24) indoors('floor', x + 12, -8, -4, 24, 2);
+  const decor = [
+    ['window', -6.8, 0.9, -5, 4.6], ['frames', 7, 1.4, -5, 4.2], ['window', 21, 0.9, -5, 4.6],
+    ['bookshelf', 35, -0.2, -4, 3.4], ['window', 49, 0.9, -5, 4.6], ['window', 63, 0.9, -5, 4.6],
+    ['lamp', -5.6, -0.7, -3, 2.2], ['plant', 6.4, -1.4, -3, 2.6], ['lamp', 20, -0.7, -3, 2.2],
+    ['plant', 34, -1.4, -2.6, 2.4], ['lamp', 48, -0.7, -3, 2.2],
+    ['plant', 73, -1.4, -3.9, 2.4],
+  ];
+  decor.forEach(([name, x, y, z, w]) => indoors(name, x, y, z, w, 3));
+  layer('wall_end', door, 0, -3.9, 2.8, 5);
+
   const props = { remembers: ['keys', 4.2, -0.9], notices: ['chair', 4.2, -0.6], knows: ['person', 3.8, -0.3],
-    guides: ['doorway', 4.5, -0.55],
-    help: ['phone', 4.4, -0.5], home: ['home', 6.4, -0.3] };
+    guides: ['doorway', 4.5, -0.55], help: ['phone', 4.4, -0.5], home: ['home', 6.4, -0.3] };
   for (const s of stops) {
     const p = props[s.id];
+    if (s.x < door) layer('rug', s.x - 0.4, -2.75, -0.8, 8, 4);
     if (p) layer(p[0], s.x + 1.1, p[2], -1, p[1], 6);
   }
-  // Tall trees close to the camera, only between stops, so they frame the paintings.
-  stops.forEach((stop, i) => {
-    layer('tree', stop.x - 6.6, -2.7, 2.4, 2.2, 9, 3 + (i % 4));
-    layer('tree', stop.x + 6.9, -2.9, 3, 2, 9, 3 + ((i + 2) % 4));
-  });
+  // Leaves close to the camera, between stops, so they frame the paintings.
+  stops.slice(0, -2).forEach((stop) => layer('plant', stop.x + 7.2, -3.4, 2.4, 2.6, 9));
+
+  // The opening: someone resting in a rocking chair, the dog lying nearby.
+  // The chair turns about the foot of its rockers.
+  const opening = stops[0].x;
+  const rocker = new THREE.Group();
+  let resting = null;
+  if (art.painted('grandma')) {
+    const chair = layer('grandma', 0, 0, 0, 3.5, 7);
+    chair.position.set(0, chair.scale.y / 2, 0);
+    rocker.add(chair);
+    rocker.position.set(opening - 3.2, -2.85, 0);
+    scene.add(rocker);
+  }
+  if (art.painted('dog_rest')) resting = layer('dog_rest', opening + 3.2, -1.95, 0.4, 3.7, 8);
 
   // Guide dog: its own textures, because the walk cycle moves the texture window.
   const walkImage = art('dog_walk');
@@ -92,6 +126,7 @@ export function createStage(el, art, stops, { still = false } = {}) {
   const sitY = painted ? -1.25 : -1.35;
   dog.position.set(still || !walks ? stops[0].dogX : stops[0].dogX - 8, sitY, 0.4);
   if (!walks && !still) dogMat.opacity = 0;
+  if (resting) dog.visible = false;
   scene.add(dog);
 
   // Slow gold motes.
@@ -124,6 +159,7 @@ export function createStage(el, art, stops, { still = false } = {}) {
   let moveFor = 0;
   let dogTarget = stops[0].dogX;
   let previous = 0;
+  let atOpening = true;
   let frame = 0;
   let alive = true;
 
@@ -135,6 +171,11 @@ export function createStage(el, art, stops, { still = false } = {}) {
     // Stand far enough back that each stop fits: 9.5 units tall, 7.5 wide.
     const t = Math.tan((camera.fov * Math.PI) / 360);
     distance = Math.max(9.5 / (2 * t), 7.5 / (2 * t * camera.aspect));
+    // On narrow screens the chair and the resting dog move closer together.
+    const half = distance * t * camera.aspect;
+    const spread = Math.min(3.7, Math.max(1.75, half - 1.9));
+    rocker.position.x = opening - spread;
+    if (resting) resting.position.x = opening + spread;
     camera.updateProjectionMatrix();
     if (still) draw(0);
   }
@@ -146,9 +187,10 @@ export function createStage(el, art, stops, { still = false } = {}) {
     const x = from + (target - from) * ease(k);
     camera.position.set(x, 0.3, distance + Math.sin(k * Math.PI) * 2.5);
     camera.lookAt(x, 0, 0);
-    moon.position.x = -5.2 + x;       // the moon travels with the walker
+    if (resting) dog.visible = !(atOpening && k >= 1) && x > opening + 3;
 
     if (!still) {
+      rocker.rotation.z = Math.sin(now / 1100) * 0.022;
       const gap = dogTarget - dog.position.x;
       const away = Math.abs(gap) > 0.04;
       if (!walks) {
@@ -201,9 +243,11 @@ export function createStage(el, art, stops, { still = false } = {}) {
     // Travel to a stop; resolves when the camera has arrived.
     go(index, { burst = false } = {}) {
       const s = stops[index];
+      atOpening = index === 0;
       if (still) {
         from = s.x; target = s.x; moveFor = 0;
         dog.position.x = s.dogX;
+        if (resting) dog.visible = !atOpening;
         draw(0);
         return Promise.resolve();
       }

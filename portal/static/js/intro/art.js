@@ -289,6 +289,151 @@ const painters = {
     star(ctx, 384, 85, 34, 3);
     return c;
   },
+  // ---------------------------------------------------------- indoors
+  wallpaper() {
+    const [c, ctx] = canvas(256, 1024);
+    const r = rng(47);
+    ctx.fillStyle = '#f9f7f4';          // solid, so nothing outside shows through
+    ctx.fillRect(0, 0, 256, 1024);
+    for (const x of [64, 192]) {
+      wash(ctx, r, [[x - 22, -40], [x + 22, -40], [x + 22, 1064], [x - 22, 1064]], '#e6d9c6', 0.035, 3);
+      ctx.globalAlpha = 0.45;
+      gold(ctx, r, [[x, 0], [x, 1024]], 0.6, 1);
+      ctx.globalAlpha = 1;
+      for (let y = 80; y < 1000; y += 190) star(ctx, x + 64, y + (x > 100 ? 95 : 0), 7, 1);
+    }
+    return c;
+  },
+  // Wainscot along the top, then wooden boards running down and outwards.
+  floor() {
+    const [c, ctx] = canvas(2048, 1024);
+    const r = rng(53);
+    ctx.fillStyle = '#efe6d8';
+    ctx.fillRect(0, 80, 2048, 944);
+    wash(ctx, r, [[0, 20], [2048, 20], [2048, 92], [0, 92]], '#d3c0a2', 0.16, 4);
+    gold(ctx, r, [[0, 22], [2048, 22]], 4, 2);
+    gold(ctx, r, [[0, 92], [2048, 92]], 3, 2);
+    for (let i = 0; i < 14; i += 1) {
+      const x = i * 160 + 40;
+      wash(ctx, r, [[x, 92], [x + 80, 92], [x + 150, 560], [x + 40, 560]], '#d9c6a8', 0.05, 8);
+      gold(ctx, r, [[x, 94], [x + (i - 6.5) * 20, 520]], 1.2, 3);
+    }
+    for (const y of [190, 330, 500]) gold(ctx, r, Array.from({ length: 30 }, (_, i) => [i * 71, y]), 0.9, 4);
+    return c;
+  },
+  // An evening window with curtains; the snow and firs stay outside.
+  window() {
+    const [c, ctx] = canvas(640, 768);
+    const r = rng(59);
+    const frame = [[170, 650], [170, 270], ...Array.from({ length: 13 }, (_, i) => {
+      const a = Math.PI * (1 + i / 12);
+      return [320 + Math.cos(a) * 150, 270 + Math.sin(a) * 150];
+    }), [470, 270], [470, 650]];
+    wash(ctx, r, frame, '#e3d3bb', 0.2, 4);
+    glow(ctx, 375, 250, 90, '245, 214, 160');
+    wash(ctx, r, ring(375, 250, 38, 38), '#eecfa0', 0.25, 2);
+    for (const [x, y, s] of [[230, 560, 1], [285, 590, 0.7], [420, 575, 0.85]]) {
+      for (let i = 0; i < 4; i += 1) {
+        const top = y - 150 * s + i * 40 * s;
+        wash(ctx, r, [[x, top - 20 * s], [x + (20 + i * 9) * s, top + 45 * s], [x - (20 + i * 9) * s, top + 45 * s]], '#b9a78b', 0.14, 4);
+      }
+    }
+    wash(ctx, r, [[174, 600], [300, 570], [466, 610], [466, 646], [174, 646]], '#fdfaf4', 0.4, 8);
+    star(ctx, 250, 260, 14, 2);
+    star(ctx, 300, 190, 9, 1.5);
+    gold(ctx, r, frame, 6, 2);
+    gold(ctx, r, [[320, 122], [320, 650]], 3, 1);
+    gold(ctx, r, [[170, 390], [470, 390]], 3, 1);
+    for (const side of [-1, 1]) {
+      const X = (dx) => 320 + side * dx;
+      wash(ctx, r, [[X(212), 100], [X(130), 108], [X(150), 330], [X(196), 450], [X(152), 700], [X(246), 706], [X(232), 420]], '#d6bf9d', 0.17, 9);
+      gold(ctx, r, [[X(132), 112], [X(152), 330], [X(198), 450], [X(154), 696]], 3, 4);
+      gold(ctx, r, [[X(188), 448], [X(238), 440]], 7, 1);
+    }
+    gold(ctx, r, [[76, 98], [564, 98]], 7, 1);
+    wash(ctx, r, [[140, 648], [500, 648], [500, 672], [140, 672]], '#b59c78', 0.2, 3);
+    return c;
+  },
+  bookshelf() {
+    const [c, ctx] = canvas(512, 768);
+    const r = rng(61);
+    wash(ctx, r, [[70, 90], [442, 90], [442, 730], [70, 730]], '#dac8aa', 0.14, 6);
+    gold(ctx, r, [[70, 730], [70, 90], [442, 90], [442, 730]], 5, 2);
+    for (const y of [250, 410, 570, 710]) {
+      gold(ctx, r, [[70, y], [442, y]], 4, 2);
+      for (let x = 92; x < 420;) {
+        const w = 18 + r() * 20;
+        const h = 70 + r() * 55;
+        if (r() > 0.18) {
+          wash(ctx, r, [[x, y - h], [x + w, y - h], [x + w, y - 4], [x, y - 4]], r() > 0.5 ? '#c2a680' : '#d5bd9c', 0.2, 2);
+          gold(ctx, r, [[x + 3, y - h + 14], [x + w - 3, y - h + 14]], 1.5, 1);
+        }
+        x += w + 6;
+      }
+    }
+    wash(ctx, r, ring(160, 62, 30, 28), '#b5946a', 0.22, 3);
+    star(ctx, 360, 55, 20, 2);
+    return c;
+  },
+  lamp() {
+    const [c, ctx] = canvas(384, 768);
+    const r = rng(67);
+    glow(ctx, 192, 210, 185);
+    wash(ctx, r, [[138, 130], [246, 130], [290, 250], [94, 250]], '#e8cfa0', 0.24, 4);
+    gold(ctx, r, [[138, 130], [246, 130], [290, 250], [94, 250], [138, 130]], 4, 2);
+    gold(ctx, r, [[192, 250], [192, 710]], 7, 1);
+    wash(ctx, r, ring(192, 718, 70, 14), '#a98f6b', 0.28, 3);
+    for (let x = 108; x < 290; x += 26) gold(ctx, r, [[x, 252], [x, 272]], 2.5, 1);
+    return c;
+  },
+  plant() {
+    const [c, ctx] = canvas(512, 640);
+    const r = rng(71);
+    for (let i = 0; i < 22; i += 1) {
+      const a = -Math.PI * (0.08 + r() * 0.84);
+      const len = 140 + r() * 210;
+      const ex = 256 + Math.cos(a) * len * 0.75;
+      const ey = 450 + Math.sin(a) * len;
+      gold(ctx, r, [[256, 450], [(256 + ex) / 2, (450 + ey) / 2 - 20], [ex, ey]], 1.6, 3);
+      wash(ctx, r, ring(ex, ey, 24 + r() * 16, 44 + r() * 14, 12), i % 3 ? '#b8ab8c' : '#c9bb9c', 0.13, 7);
+    }
+    wash(ctx, r, [[178, 448], [334, 448], [306, 600], [206, 600]], '#c9a77f', 0.26, 4);
+    gold(ctx, r, [[174, 448], [338, 448]], 6, 1);
+    gold(ctx, r, [[190, 500], [256, 516], [322, 500]], 2.5, 1);
+    return c;
+  },
+  // Two framed pictures and a clock.
+  frames() {
+    const [c, ctx] = canvas(640, 384);
+    const r = rng(73);
+    for (const [x, y, w, h] of [[60, 80, 150, 190], [260, 130, 130, 110]]) {
+      wash(ctx, r, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], '#e9ddca', 0.25, 3);
+      wash(ctx, r, [[x + 14, y + h - 14], [x + w * 0.4, y + h * 0.45], [x + w * 0.62, y + h * 0.66], [x + w * 0.8, y + h * 0.5], [x + w - 14, y + h - 14]], '#c2ae90', 0.18, 4);
+      gold(ctx, r, [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]], 6, 1);
+    }
+    wash(ctx, r, ring(510, 170, 70, 70, 24), '#fbf5ea', 0.3, 2);
+    gold(ctx, r, [...ring(510, 170, 72, 72, 48), [582, 170]], 5, 1);
+    gold(ctx, r, [[510, 118], [510, 170], [546, 188]], 4, 0);
+    return c;
+  },
+  rug() {
+    const [c, ctx] = canvas(1024, 192);
+    const r = rng(79);
+    wash(ctx, r, ring(512, 96, 470, 70, 40), '#d9bf9b', 0.13, 8);
+    gold(ctx, r, [...ring(512, 96, 440, 58, 80), [952, 96]], 2.5, 2);
+    gold(ctx, r, [...ring(512, 96, 370, 40, 70), [882, 96]], 1.5, 2);
+    return c;
+  },
+  // Where the house ends and the walk home begins.
+  wall_end() {
+    const [c, ctx] = canvas(256, 1024);
+    const r = rng(83);
+    wash(ctx, r, [[70, -40], [190, -40], [190, 1064], [70, 1064]], '#e4d5bd', 0.2, 5);
+    gold(ctx, r, [[74, 0], [74, 1024]], 5, 2);
+    gold(ctx, r, [[186, 0], [186, 1024]], 5, 2);
+    gold(ctx, r, [[130, 0], [130, 1024]], 1.5, 2);
+    return c;
+  },
   // The card that bursts across the screen between the title and chapter one.
   tag() {
     const [c, ctx] = canvas(256, 384);
