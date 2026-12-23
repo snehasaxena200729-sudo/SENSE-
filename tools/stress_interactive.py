@@ -33,6 +33,11 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
 from interactive import InteractiveQA, facts as F, guard as G, text as T  # noqa: E402
+from interactive import config as _cfg, scene as _scene  # noqa: E402
+
+
+def _scene_on():
+    return _cfg.SCENE_DESCRIBE
 from interactive_fakes import BGR, FakeMemory, crop_of, make_hooks  # noqa: E402
 
 FW, FH = 1280, 720
@@ -306,6 +311,8 @@ def part_b(rng, n, fails, lat):
         qa, h, mem, items, sc = make_scene(rng, now)
         q = noisy(rng, existing_phrases(rng), heavy=False)
         r = timed(qa, q, now, lat)
+        if r is not None and r.qtype == "SCENE" and _scene_on() and _scene.wants(q):
+            continue          # SENSE_SCENE=on: scene questions belong to interactive/scene.py
         if r is not None:
             fails.add("B", case, q, r.text, "Path B took an existing command")
         if h.spoken:

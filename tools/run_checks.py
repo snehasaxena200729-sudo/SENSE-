@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -217,6 +218,41 @@ def run_clip(path, frames, questions, tag):
     return run
 
 
+SUITES = ["tests", "ocr", "whereabouts", "changes", "mapping", "guardian", "upi", "sos", "portal",
+          "interactive", "personal", "lostfound", "reminders", "diary"]      # <name>/tests, or tests/ itself
+STRESS = [["stress_interactive.py"], ["stress_personal.py"], ["stress_navigation.py"], ["stress_upi_guard.py"],
+          ["stress_reminders.py"], ["stress_diary.py"], ["accuracy_report.py"],
+          ["stress_detection.py", "--logic-only"], ["stress_multilingual.py"]]
+
+
+def run_suites(workers=None):
+    """Every test folder and stress script, each in its own process, several at once."""
+    jobs = []
+    for name in SUITES:
+        folder = "tests" if name == "tests" else f"{name}/tests"
+        if os.path.isdir(os.path.join(ROOT, folder)):
+            top = [] if name == "tests" else ["-t", "."]
+            jobs.append((folder, ["-m", "unittest", "discover", "-s", folder, *top]))
+    jobs += [(f"tools/{a[0]}", [os.path.join("tools", a[0]), *a[1:]]) for a in STRESS]
+    env = dict(os.environ, PYTHONUTF8="1")
+
+    def run(job):
+        label, argv = job
+        r = subprocess.run([sys.executable, *argv], cwd=ROOT, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", env=env)
+        out = (r.stderr or r.stdout) if "unittest" in argv else (r.stdout or r.stderr)
+        tail = out.strip().splitlines() or ["?"]
+        ran = next((l + " " for l in reversed(tail) if l.startswith("Ran ")), "")
+        print(f"   {'ok  ' if r.returncode == 0 else 'FAIL'} {label}", flush=True)
+        failed = [l for l in tail if l.startswith(("FAIL:", "ERROR:"))]
+        return label, r.returncode == 0, [] if r.returncode == 0 else failed + tail[-20:], ran + tail[-1]
+
+    workers = workers or max(2, min(6, (os.cpu_count() or 4) // 3))
+    print(f"== {len(jobs)} test folders and stress runs, {workers} at a time")
+    with ThreadPoolExecutor(workers) as pool:
+        return list(pool.map(run, jobs))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--videos", help="folder made by tools/make_test_videos.py")
@@ -227,119 +263,7 @@ def main():
                     help="a name taught with the OLD clothing method in your sense_memory.db, e.g. Sneha")
     args = ap.parse_args()
 
-    results = []
-    print("== Unit and regression tests (tests/)")
-    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=ROOT,
-                       capture_output=True, text=True)
-    tail = (r.stderr or r.stdout).strip().splitlines()
-    summary = next((l for l in reversed(tail) if l.startswith("Ran ")), "?")
-    results.append(("unit + regression tests", r.returncode == 0,
-                    [] if r.returncode == 0 else tail[-15:], summary + " " + tail[-1]))
-
-    print("== OCR tests (ocr/tests/)")   # optional text reading module, tested on its own
-    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "ocr/tests", "-t", "."],
-                       cwd=ROOT, capture_output=True, text=True)
-    tail = (r.stderr or r.stdout).strip().splitlines()
-    summary = next((l for l in reversed(tail) if l.startswith("Ran ")), "?")
-    results.append(("OCR tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:], summary + " " + tail[-1]))
-
-    print("== Whereabouts tests (whereabouts/tests/)")   # "where did I leave it?" module
-    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "whereabouts/tests", "-t", "."],
-                       cwd=ROOT, capture_output=True, text=True)
-    tail = (r.stderr or r.stdout).strip().splitlines()
-    summary = next((l for l in reversed(tail) if l.startswith("Ran ")), "?")
-    results.append(("whereabouts tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
-                    summary + " " + tail[-1]))
-
-    print("== Change awareness tests (changes/tests/)")   # "the chair has been moved since this morning"
-    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "changes/tests", "-t", "."],
-                       cwd=ROOT, capture_output=True, text=True)
-    tail = (r.stderr or r.stdout).strip().splitlines()
-    summary = next((l for l in reversed(tail) if l.startswith("Ran ")), "?")
-    results.append(("change awareness tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
-                    summary + " " + tail[-1]))
-
-    print("== Home map tests (mapping/tests/)")   # rooms by voice and by sight; was not run here before
-    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "mapping/tests", "-t", "."],
-                       cwd=ROOT, capture_output=True, text=True)
-    tail = (r.stderr or r.stdout).strip().splitlines()
-    summary = next((l for l in reversed(tail) if l.startswith("Ran ")), "?")
-    results.append(("home map tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
-                    summary + " " + tail[-1]))
-
-    print("== Guardian identification tests (guardian/tests/)")
-    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "guardian/tests", "-t", "."],
-                       cwd=ROOT, capture_output=True, text=True)
-    tail = (r.stderr or r.stdout).strip().splitlines()
-    summary = next((l for l in reversed(tail) if l.startswith("Ran ")), "?")
-    results.append(("guardian identification tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
-                    summary + " " + tail[-1]))
-
-    print("== SOS alert tests (sos/tests/)")
-    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "sos/tests", "-t", "."],
-                       cwd=ROOT, capture_output=True, text=True)
-    tail = (r.stderr or r.stdout).strip().splitlines()
-    summary = next((l for l in reversed(tail) if l.startswith("Ran ")), "?")
-    results.append(("SOS alert tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
-                    summary + " " + tail[-1]))
-
-    print("== Dashboard server tests (portal/tests/)")
-    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "portal/tests", "-t", "."],
-                       cwd=ROOT, capture_output=True, text=True)
-    tail = (r.stderr or r.stdout).strip().splitlines()
-    summary = next((l for l in reversed(tail) if l.startswith("Ran ")), "?")
-    results.append(("dashboard server tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
-                    summary + " " + tail[-1]))
-
-    print("== Interactive questions: 10,000-case stress test (tools/stress_interactive.py)")
-    r = subprocess.run([sys.executable, os.path.join("tools", "stress_interactive.py")], cwd=ROOT,
-                       capture_output=True, text=True)
-    tail = (r.stdout or r.stderr).strip().splitlines()
-    results.append(("interactive questions stress test", r.returncode == 0,
-                    [] if r.returncode == 0 else tail[-15:], (tail[-1] if tail else "?") + " (10,000 cases)"))
-
-    print("== Personal items: 10,000-case stress test (tools/stress_personal.py)")   # "my cup" = one cup
-    r = subprocess.run([sys.executable, os.path.join("tools", "stress_personal.py")], cwd=ROOT,
-                       capture_output=True, text=True)
-    tail = (r.stdout or r.stderr).strip().splitlines()
-    results.append(("personal items stress test", r.returncode == 0,
-                    [] if r.returncode == 0 else tail[-15:], tail[-1] if tail else "?"))
-
-    print("== Home directions: 10,000-case stress test (tools/stress_navigation.py)")
-    r = subprocess.run([sys.executable, os.path.join("tools", "stress_navigation.py")], cwd=ROOT,
-                       capture_output=True, text=True)
-    tail = (r.stdout or r.stderr).strip().splitlines()
-    results.append(("Home directions stress test", r.returncode == 0,
-                    [] if r.returncode == 0 else tail[-15:], tail[-1] if tail else "?"))
-
-    print("== Reminders tests (reminders/tests/)")
-    r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "reminders/tests", "-t", "."],
-                       cwd=ROOT, capture_output=True, text=True)
-    tail = (r.stderr or r.stdout).strip().splitlines()
-    summary = next((l for l in reversed(tail) if l.startswith("Ran ")), "?")
-    results.append(("reminders tests", r.returncode == 0, [] if r.returncode == 0 else tail[-15:],
-                    summary + " " + (tail[-1] if tail else "")))
-
-    print("== Reminders: 10,000-case stress test (tools/stress_reminders.py)")
-    r = subprocess.run([sys.executable, os.path.join("tools", "stress_reminders.py")], cwd=ROOT,
-                       capture_output=True, text=True)
-    tail = (r.stdout or r.stderr).strip().splitlines()
-    results.append(("reminders stress test", r.returncode == 0,
-                    [] if r.returncode == 0 else tail[-15:], tail[-1] if tail else "?"))
-
-    print("== Accuracy report: 10,000 cases per area (tools/accuracy_report.py)")
-    r = subprocess.run([sys.executable, os.path.join("tools", "accuracy_report.py")], cwd=ROOT,
-                       capture_output=True, text=True)
-    tail = (r.stdout or r.stderr).strip().splitlines()
-    results.append(("accuracy report (simulated)", r.returncode == 0,
-                    [] if r.returncode == 0 else tail[-30:], tail[-1] if tail else "?"))
-
-    print("== Hindi / Hinglish: 10,000-case stress test (tools/stress_multilingual.py)")
-    r = subprocess.run([sys.executable, os.path.join("tools", "stress_multilingual.py")], cwd=ROOT,
-                       capture_output=True, text=True)
-    tail = (r.stdout or r.stderr).strip().splitlines()
-    results.append(("Hindi / Hinglish stress test", r.returncode == 0,
-                    [] if r.returncode == 0 else tail[-15:], tail[-1] if tail else "?"))
+    results = run_suites()
 
     if args.videos:
         n = args.name

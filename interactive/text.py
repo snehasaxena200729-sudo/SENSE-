@@ -8,7 +8,7 @@ import difflib
 import re
 
 COLOUR_WORDS = ("red", "orange", "yellow", "green", "cyan", "blue", "purple",
-                "white", "black", "gray")
+                "white", "black", "gray", "brown")
 COLOUR_ALIASES = {"grey": "gray", "pink": "red", "violet": "purple", "brown": "orange",
                   "silver": "gray", "navy": "blue", "teal": "cyan"}
 
@@ -32,7 +32,10 @@ CLASS_WORDS = {
     "plant": "plant", "plants": "plant",
     "tv": "tv", "tvs": "tv", "television": "tv",
     "dog": "dog", "dogs": "dog", "cat": "cat", "cats": "cat",
-    "suitcase": "suitcase", "suitcases": "suitcase", "bag": "suitcase",
+    "suitcase": "suitcase", "suitcases": "suitcase",
+    # sense_master names YOLO's backpack and handbag "bag" (personal/); "bag" used to
+    # mean suitcase here, so "how many bags?" never counted a backpack (stress test 18 Dec)
+    "bag": "bag", "bags": "bag", "backpack": "bag", "backpacks": "bag", "handbag": "bag", "handbags": "bag",
     "bench": "bench", "benches": "bench",
     "bicycle": "bicycle", "bicycles": "bicycle", "bike": "bicycle", "bikes": "bicycle",
     "door": "door", "doors": "door", "doorway": "door",
@@ -41,7 +44,7 @@ CLASS_WORDS = {
 # what the detectors can actually see (anything else is an honest "I can't detect")
 DETECTABLE = {"person", "phone", "remote", "cup", "bottle", "book", "laptop", "mouse",
               "chair", "couch", "bed", "table", "plant", "tv", "dog", "cat",
-              "suitcase", "bench", "bicycle", "door", "stairs"}
+              "suitcase", "bag", "bench", "bicycle", "door", "stairs"}
 SCENE_CLASSES = {"door", "stairs"}       # come from the second (Open Images) model
 GENERIC_THING = {"object", "objects", "thing", "things", "item", "items", "stuff"}
 
@@ -50,6 +53,25 @@ UNDETECTABLE_WORDS = {"key", "keys", "wallet", "wallets", "glasses", "spectacles
                       "pens", "watch", "shoe", "shoes", "medicine", "pill", "pills",
                       "umbrella", "charger", "headphones", "earphones", "spoon", "fork",
                       "knife", "plate", "plates", "window", "windows", "car", "cars"}
+
+def add_detectable(names):
+    """The household model (household.py) can see more: 'wallet', 'glasses', 'charger'.
+    Add its one-word SENSE names so 'what colour is my wallet?' is not answered with
+    'I can't detect wallet'. Multi-word names ('pill bottle') are left out: their
+    last word is another class. Returns the names added."""
+    added = []
+    for n in sorted(set(names)):
+        if " " in n or n in CLASS_WORDS:
+            continue
+        CLASS_WORDS.setdefault(n, n)
+        if not n.endswith("s"):
+            CLASS_WORDS.setdefault(n + "s", n)
+        DETECTABLE.add(n)
+        for w in (n, n + "s", n.rstrip("s")):
+            UNDETECTABLE_WORDS.discard(w)
+        added.append(n)
+    return added
+
 
 _REPLACE = [
     (r"\bcolor(s|ed)?\b", r"colour\1"), (r"\bwhat's\b", "what is"), (r"\bwhere's\b", "where is"),
@@ -114,6 +136,8 @@ def plural(cls, n):
         return cls
     irregular = {"person": "people", "mouse": "mice", "couch": "couches", "bench": "benches",
                  "stairs": "stairs", "tv": "TVs"}
+    if cls not in irregular and cls.endswith("s"):      # glasses, slippers, earbuds (household model)
+        return cls
     return irregular.get(cls, cls + "s")
 
 

@@ -65,7 +65,29 @@ class OCRConfig:
     once_phrases: tuple = ("read this", "read that", "read it", "read the text", "read text",
                            "read the sign", "read the label", "read the paper", "read the page",
                            "what does this say", "what does that say", "what does it say",
-                           "what's written", "what is written", "any text")
+                           "what's written", "what is written", "any text",
+                           # medicines: a normal read, plus the expiry date when one is printed
+                           "read the medicine", "read the strip", "read the tablet", "read the box",
+                           "read the packet", "read the letter", "read the bottle", "read the note",
+                           "what does this note say", "what does the note say", "what does this letter say",
+                           "what medicine is this", "which medicine is this", "what medicine is it",
+                           "which medicine is it", "what tablet is this", "which tablet is this",
+                           "name of this medicine", "name of the medicine", "what is this medicine")
+    # "When does this expire?": reads the WHOLE picture enlarged (the date is small
+    # print, often away from the big medicine name) and answers only about the date.
+    expiry_phrases: tuple = ("expiry", "expire", "expires", "expired", "expiration", "use before",
+                             "best before", "exp date", "out of date")
+    expiry_min_width: int = 2200     # the whole frame is enlarged to this (small print)
+    expiry_psm_modes: tuple = (11, 3)   # sparse text first: strips print dates in odd corners
+
+    # --- Money ("how much is this note?", ocr/money.py) ------------------------
+    money_wait_s: float = 8.0        # read frames for at most this long, then answer
+    money_extra_s: float = 5.0       # ...and this much longer when part of a note was seen
+    money_box_fresh_s: float = 1.0   # a held box from the detector this recent is where the note is
+    money_min_reads: int = 2         # never answer from a single frame unless time runs out
+    money_min_conf: float = 75.0     # a value token must score at least this (a cut-off "₹2000"
+                                     # read as "20)" scored 60 in testing)
+    money_moving_grace_s: float = 2.0   # skip frames while the camera moves, for this long
     # --- Text detection: WHERE is the text (ocr/text_detector.py) -------------
     # "read this" no longer sends the whole frame to Tesseract: text regions are
     # found first, one is chosen, and only that crop is read. False = the old
@@ -104,7 +126,8 @@ class OCRConfig:
     use_perspective: bool = True     # warp a clear 4-corner label outline to a rectangle
     target_letter_px: int = 34       # crops are scaled so letters are about this tall
     max_crop_side: int = 2400
-    max_attempts: int = 3            # recipes tried per read (each is one Tesseract run)
+    max_attempts: int = 3            # recipes tried per read (each is one Tesseract run),
+                                     # plus one "plain" try when all of them read nothing
     good_score: float = 0.80         # a reading this good stops further attempts
 
     # --- Result quality (ocr/quality.py) ---------------------------------------

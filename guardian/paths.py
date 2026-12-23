@@ -20,7 +20,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UNKNOWN_FACES = "unknown_faces"
 SOS_SNAPSHOTS = "sos_snapshots"
 LIVE = "live"
-SUBDIRS = (UNKNOWN_FACES, SOS_SNAPSHOTS, LIVE)
+HOMEMAP = "homemap"            # the floor plan picture the guardian traces over
+SUBDIRS = (UNKNOWN_FACES, SOS_SNAPSHOTS, LIVE, HOMEMAP)
 
 _SAFE_FILE = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
 

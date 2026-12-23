@@ -57,6 +57,16 @@ ocr_testset/
 
 # Door distance tape-measure results (tools/door_distance_test.py)
 door_distance_results.csv
+mapping/home_layout.json
+mapping/home_layout_history/
+mapping/home_plan.local.json
+mapping/home_plan_history/
 
 # Local virtual environment
 .venv/
+
+# Original story artwork (large PNGs, not served)
+art_source/
+
+# Dashboard screenshots (may show the household's own data)
+docs/screens/

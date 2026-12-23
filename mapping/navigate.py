@@ -21,6 +21,7 @@ with your back to the main gate", "stand in the kitchen doorway, facing out").
 No thread, no camera access, no storage: the main loop calls in.
 """
 
+import difflib
 import re
 
 from .floorplan import DIRS, side_words, steps_words, turn_words, wrap
@@ -34,6 +35,31 @@ NEXT_WORDS = {
     "agla", "aage", "ho gaya", "pahunch gayi", "pahunch gaya",
     "ready", "i'm ready", "im ready", "i am ready", "ready now", "i'm there now", "start", "let's go",
     "lets go", "go", "haan", "ha", "theek hai", "thik hai",
+    "yeah", "yep", "yup", "sure", "alright", "all right", "got it", "already", "ready ready",
+}
+# Short answers Whisper often misspells ("reddy", "radi", "nex"): one of these,
+# close enough, in a reply of a few words is taken as "next".
+_FUZZY_NEXT = ("ready", "next", "done", "okay")
+FUZZY_CUTOFF = 0.8          # "reddy"/"readi" match "ready"; "red"/"head" do not
+FUZZY_MAX_WORDS = 3
+# Real words one letter away from "ready" / "next" / "done": "read this" is a
+# SENSE command (read text aloud) and must never move the directions on.
+_NOT_NEXT = {"read", "red", "reed", "head", "bed", "dead", "need", "text", "nest", "none", "gone", "bone",
+             "dune", "dome", "nose", "note", "kay", "key"}
+# While guiding, a reply this long is not "ready" or "next": Whisper made up a
+# sentence from noise (Mac, 18 Dec: 'ahhhhh, he is at a easy spot like this...'
+# for "ready"). Ask again instead of answering it as a question.
+GARBLED_WORDS = 10
+# Words that make a short reply a real SENSE command or question, which must still
+# go through while directions run ("read this", "who is here", "where is my phone").
+CHATTER_MAX_WORDS = 3
+COMMAND_WORDS = {
+    "where", "what", "what's", "whats", "who", "who's", "whose", "which", "how", "when", "why",
+    "read", "find", "show", "tell", "describe", "colour", "color", "count", "remind", "reminder",
+    "reminders", "time", "date", "day", "call", "help", "look", "see", "take", "lead", "guide",
+    "navigate", "remember", "learn", "teach", "save", "forget", "mode", "hindi", "english",
+    "hinglish", "louder", "softer", "slower", "faster", "volume", "speed", "dismiss", "snooze",
+    "this", "is", "my", "sos", "emergency", "bachao", "kahan", "kya", "kaun", "kitna", "kitne",
 }
 REPEAT_WORDS = {
     "repeat", "again", "say again", "say it again", "say that again", "repeat that", "what",
@@ -46,6 +72,13 @@ STOP_WORDS = {
     "cancel directions", "forget it", "bas", "ruko",
     "stop looking",            # Hindi "ruko" / "bas" arrive rewritten as this (multilingual_commands)
 }
+# "It's on the right, idiot." (Sneha, 20 Dec): the user knows the way better than the
+# plan. Was passed on to the question code, which described a bed. Now SENSE agrees,
+# says which way to turn, and waits for "next".
+_SIDE_FIX = re.compile(r"^(?:no |nope |wrong |that's wrong |thats wrong )*(?:it's |its |it is |it should be |"
+                       r"you mean |i mean |no it's |the room is |my room is |it's on |its on )?"
+                       r"(?:on (?:the |my )?|to (?:the |my )?|turn |go )?(?P<side>right|left)"
+                       r"(?: side| hand side| not (?:right|left))?(?: \w+)?$")
 _HOW_FAR = re.compile(r"\bhow (?:much )?(?:far|many (?:more )?steps|long)\b|\bsteps left\b|\bkitna (?:door|dur)\b")
 _START_LEAD = re.compile(
     r"^\s*(?:(?:i'm|im|i am|we are|we're|right now|currently|now|standing|i'm standing|i am standing)\s+)*"
@@ -62,6 +95,13 @@ SETTLE_S = 1.2           # steady this long between turns: re-measure from here 
 SETTLE_NEAR_DEG = 25.0   # ...only when within this of where you should be facing
 SETTLE_TOWARD_DEG = 8.0   # ...or this, if it is already turned toward the next turn
 SETTLE_STEADY_DEG = 10.0  # ...and every reading stayed this close to their average
+# A turn counts at half of it, so the person is often still turning when the next
+# instruction starts. For this long, more turning the same way finishes that turn
+# (the reference follows it) instead of reading as the wrong way for the next one.
+# Sneha's test (18 Dec): "Other way. Turn left." right after "... Then turn left."
+FINISH_TURN_S = 1.5
+FINISH_MARGIN_DEG = 0.0   # ...and at most the part of it still to go, plus this
+WRONG_GRACE_S = 2.0      # never say "other way" this soon after an instruction or a turn
 IDLE_END_S = 300.0       # guidance ends quietly after 5 minutes with no progress
 
 
@@ -89,6 +129,16 @@ def _without_fillers(t):
             break
         t = new
     return t
+
+
+def _sounds_like_next(t):
+    """'reddy' / 'ready ready ready' / 'i am reddy' -> True. Only a short reply, and
+    only one of a few words, so a question is never mistaken for 'next'."""
+    words = _without_fillers(t).split()
+    if not words or len(words) > FUZZY_MAX_WORDS or {"not", "no", "wait", "don't", "dont"} & set(words):
+        return False
+    return any(difflib.get_close_matches(w, _FUZZY_NEXT, n=1, cutoff=FUZZY_CUTOFF)
+               for w in words if w not in _NOT_NEXT)
 
 
 def clean(text):
@@ -124,8 +174,15 @@ class Step:
 
 
 class Navigator:
-    def __init__(self, plan):
+    def __init__(self, plan, hazards=None):
         self.plan = plan
+        # {"a|b": ["the stairs", ...]}: hazards the guardian marked near a walk
+        # (home_model.HomeModel.hazard_walks). Spoken as "Careful: ..." on that stretch.
+        self.hazards = hazards or {}
+        self.route = None
+        # Name of the goal the last directions reached ("You have arrived" or "You are
+        # already at"), None after a stop. lostfound/ reads it to hand over to the camera.
+        self.arrived = None
         self.reset()
 
     def reset(self):
@@ -136,6 +193,9 @@ class Navigator:
         self.steps = []
         self.i = 0
         self.ref = 0.0                # heading when the current instruction was spoken
+        self.finish_dir = 0           # a turn that counted but may still be going on (+1 right, -1 left)
+        self.finish_left = 0.0        # ...and how many degrees of it may still come
+        self.turn_at = 0.0            # when the last instruction started or turn counted
         self.target_i = 0
         self.hold_since = None
         self.settle = None            # (since, heading) while you hold still between turns
@@ -155,6 +215,7 @@ class Navigator:
         """goal: floorplan Match. start: Match for 'from ...' (or None). current_room:
         name of the room SENSE thinks you are in (or None)."""
         self.reset()
+        self.arrived = None
         self.last_activity = now
         if goal.kind == "ambiguous":
             self.state, self.options, self.goal = "which", goal.options, None
@@ -168,6 +229,7 @@ class Navigator:
             if cur is not None and cur.kind == "room":
                 if goal.kind == "room" and cur.name == goal.name:
                     self.reset()
+                    self.arrived = goal.name
                     return f"You are already in {the(goal.name)}."
                 spots = [p["name"] for p in self.plan.places.values()
                          if self.plan.room_of(p["stand"]) == cur.name and p["stand"] != self._door(cur)]
@@ -183,6 +245,7 @@ class Navigator:
         if start is None or start.kind == "ambiguous" or (start.kind == "room" and not self._door(start)):
             if goal.kind == "room" and start is not None and start.kind == "room" and start.name == goal.name:
                 self.reset()
+                self.arrived = goal.name
                 return f"You are already in {the(goal.name)}."
             self.state = "where"
             return (f"Okay, {the(goal.name)}. Where are you now? Say a place, "
@@ -203,6 +266,7 @@ class Navigator:
         if start.kind == "room":
             if goal.kind == "room" and start.name == goal.name:
                 self.reset()
+                self.arrived = goal.name
                 return f"You are already in {the(goal.name)}."
             door = self._door(start)
             inward = goal.room == start.name
@@ -223,10 +287,12 @@ class Navigator:
                 anchor = f"Stand facing {the(start.name)}."
         if spot == goal.stand:
             self.reset()
+            self.arrived = goal.name
             if goal.kind == "place" and goal.side is not None:
                 return f"You are already at {the(goal.name)}. It is {side_words(goal.side - facing)}."
             return f"You are already at {the(goal.name)}."
         route = plan.route(spot, goal.stand, facing)
+        self.route = route
         self.steps = self._build(route, anchor)
         self.remaining = [0] + [l.steps for l in route.legs]
         self.state = "guiding"
@@ -245,6 +311,10 @@ class Navigator:
             targets = []
             if k == 0:
                 t0 = turn_words(leg.dir - facing)
+                aim = self._landmark_at(leg.to) if len(legs) > 1 else None
+                if t0 and aim and t0.startswith(("turn halfway", "turn sharp")):
+                    # an in-between turn is hard to judge: give something to turn towards
+                    t0 = f"turn {'right' if wrap(leg.dir - facing) > 0 else 'left'} until {the(aim)} is in front of you"
                 if t0:
                     parts.append(t0[0].upper() + t0[1:] + ".")
                     targets.append(wrap(leg.dir - facing))
@@ -260,6 +330,9 @@ class Navigator:
             walk = f"{verb} {about(leg.steps)}" + (f", through {the(door)} door" if door else "") \
                 + (f", to {the(landmark)}" if landmark and not door else "")
             parts.append(walk + ".")
+            warn = self._hazards_on(route, k)
+            if warn:
+                parts.append(f"Careful: {self._or(warn)} on the way.")
             for after, name, side in leg.passes[:2]:
                 parts.append(f"After {about(after).replace('about ', '')}, {the(name)} is {side_words(side)}.")
             last = k == len(legs) - 1
@@ -272,6 +345,45 @@ class Navigator:
                 parts.append(self._arrival_hint(leg.dir))
             steps.append(Step(" ".join(parts), targets, arrive=last))
         return steps
+
+    def _hazards_on(self, route, k):
+        """Hazards marked near any walk of leg k ('the stairs', 'a wet floor')."""
+        if not self.hazards:
+            return []
+        prev = route.start if k == 0 else route.legs[k - 1].to
+        spots = [prev] + list(route.legs[k].through) + [route.legs[k].to]
+        out = []
+        for a, b in zip(spots, spots[1:]):
+            for h in self.hazards.get("|".join(sorted((a, b))), []):
+                if h not in out:
+                    out.append(h)
+        return out[:3]
+
+    def spots(self):
+        """Every spot of the route being guided, in order (for the dashboard's live map)."""
+        r = self.route
+        if r is None:
+            return []
+        out = [r.start]
+        for leg in r.legs:
+            out += list(leg.through) + [leg.to]
+        return out
+
+    def progress(self):
+        """Where the directions are: None when idle."""
+        if self.state is None:
+            return None
+        out = {"state": self.state, "goal": self.goal.name if self.goal else None}
+        if self.state == "guiding" and self.route is not None:
+            legs = self.route.legs
+            leg = max(0, min(self.i - 1, len(legs) - 1))     # step 0 places you at the start
+            out.update(route=self.spots(), leg=leg, started=self.i > 0,
+                       at=self.route.start if leg == 0 else legs[leg - 1].to,
+                       to=legs[leg].to if legs else self.route.start,
+                       steps_left=sum(l.steps for l in legs[leg:]),
+                       legs=[l.steps for l in legs],            # steps in each stretch
+                       say=self.steps[self.i].text)             # the words being said now
+        return out
 
     def _landmark_at(self, spot):
         """A place you can touch where a stretch ends ('to the pillar'), or None."""
@@ -294,8 +406,9 @@ class Navigator:
                    f"Then say I'm here."
         return f"That is {the(g.name)}. Then say I'm here."
 
-    def _start_step(self, heading, now):
+    def _start_step(self, heading, now, finishing=(0, 0.0)):
         self.ref = heading
+        self._finishing(*finishing, now=now)
         self.target_i = 0
         self.hold_since = None
         self.settle = None
@@ -304,6 +417,13 @@ class Navigator:
         self.step_at = now
         self.last_activity = now
         return self.steps[self.i].text
+
+    def _finishing(self, direction, left, now):
+        """direction +1/-1: the turn just counted was to the right/left and may not be
+        finished; `left` degrees of it may still come."""
+        self.finish_dir = direction
+        self.finish_left = (left + FINISH_MARGIN_DEG) if direction else 0.0
+        self.turn_at = now
 
     # ------------------------------------------------------------ talking
     def control(self, text, heading=0.0, now=0.0):
@@ -360,9 +480,34 @@ class Navigator:
         if _HOW_FAR.search(t):
             left = sum(self.remaining[self.i:])
             return f"{about(left).capitalize()} left to {the(self.goal.name)}."
-        if t in NEXT_WORDS or _without_fillers(t) in NEXT_WORDS:
+        if t in NEXT_WORDS or _without_fillers(t) in NEXT_WORDS or _sounds_like_next(t):
             return self._advance(heading, now)
+        m = _SIDE_FIX.match(t)
+        if m and t not in NEXT_WORDS and t != "right":   # a bare "right" is often "okay"
+            side = m.group("side")
+            print(f"🏠 Directions: you said it is on the {side} (step {self.i}: '{self.steps[self.i].text[:50]}'). "
+                  f"If the map is wrong there, fix mapping/home_plan.json.")
+            return f"Sorry, my map may be wrong there. Turn {side}, then say next."
+        if len(t.split()) > GARBLED_WORDS:
+            return "Sorry, I didn't catch that. Say ready, repeat, or stop."
+        if self._chatter(t):
+            return "I'm still giving directions. Say next, repeat, or stop."
         return None
+
+    def _chatter(self, t):
+        """A short reply that is no SENSE command ('then...', 'good idea', 'hmm'):
+        while guiding it stays here instead of reaching the question code, which
+        answered 'good idea' with 'I can see the chair is orange' (Sneha, 18 Dec)."""
+        words = t.split()
+        if not words or len(words) > CHATTER_MAX_WORDS or set(words) & COMMAND_WORDS:
+            return False
+        try:                          # any intent SENSE knows ("be quiet", "speak slower")
+            import answers
+            if answers.classify_intent(t) != "WHERE":
+                return False
+        except Exception:             # noqa: BLE001  never let this break directions
+            pass
+        return not any(re.search(r"\b%s\b" % re.escape(n), t) for n in self.plan.names() if len(n) > 2)
 
     def _heard_place(self, raw, t):
         """The place in an answer to 'where are you now?'. More forgiving than a
@@ -482,6 +627,7 @@ class Navigator:
     def _arrive(self, seen=False):
         g = self.goal
         self.reset()
+        self.arrived = g.name
         if seen:
             return f"Yes, this looks like {the(g.name)}. You have arrived."
         if g.kind == "place" and g.side is not None:
@@ -509,26 +655,42 @@ class Navigator:
         # instruction: the final turn also counts on its own, unless it brings you back
         # to where you started (left then right), which looks the same as not moving.
         final = step.targets[-1]
-        if self.target_i < len(step.targets) - 1 and abs(final) > 45 and self._reached(0.0, final, turned):
+        first = step.targets[self.target_i]
+        # ...but not when you pass the final heading on the way to the first turn
+        # ("sharp right, then halfway left" ends at a plain right: Sneha's test, 18 Dec)
+        on_the_way = first * final > 0 and abs(first) > abs(final)
+        if self.target_i < len(step.targets) - 1 and abs(final) > 45 and not on_the_way \
+                and self._reached(0.0, final, turned):
             self.target_i = len(step.targets) - 1
         target = step.targets[self.target_i]
         prev = step.targets[self.target_i - 1] if self.target_i else 0.0
+        extra = wrap(turned - prev) * self.finish_dir
+        if self.finish_dir and now - self.turn_at < FINISH_TURN_S and extra > 0 and self.finish_left > 0:
+            take = min(extra, self.finish_left)  # still finishing the last turn: measure from here
+            self.finish_left -= take
+            self.ref = wrap(self.ref + take * self.finish_dir)
+            turned = wrap(heading - self.ref)
         if self._reached(prev, target, turned):
             self.wrong_since = None
             if self.hold_since is None:
                 self.hold_since = now
             elif now - self.hold_since >= TURN_HOLD_S:
                 self.hold_since = None
+                moved = wrap(turned - prev)
+                finishing = (1 if moved > 0 else -1, max(0.0, abs(wrap(target - prev)) - abs(moved)))
                 self.target_i += 1
                 if self.target_i >= len(step.targets) and not step.arrive:
                     self.i += 1
-                    return self._start_step(heading, now)
+                    return self._start_step(heading, now, finishing=finishing)
+                self.ref = wrap(heading - target)   # measure the next turn from where you face now
+                self._finishing(*finishing, now=now)
             return None
         self.hold_since = None
         want = wrap(target - prev)
         moved = wrap(turned - prev)
         self._resettle(heading, now, moved, prev, want)
-        if abs(want) < 150 and moved * want < 0 and abs(moved) >= 45:
+        if abs(want) < 150 and moved * want < 0 and abs(moved) >= 45 \
+                and now - max(self.step_at, self.turn_at) >= WRONG_GRACE_S:
             if self.wrong_since is None:
                 self.wrong_since = now
             elif now - self.wrong_since >= TURN_HOLD_S and not self.warned_wrong:

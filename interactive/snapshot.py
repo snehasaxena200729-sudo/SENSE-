@@ -45,7 +45,15 @@ class Snapshot:
     frame_h: int = 720
     items: List[Seen] = field(default_factory=list)
     gray: Any = None         # that frame's grey image (a reference, read only on a question)
+    colour: Any = None       # that frame's BGR image (a reference), for the light's tint
     _scene_v: Optional[float] = None
+    _cast: Any = None
+
+    def colour_cast(self):
+        """Average (B, G, R) of the whole frame, computed only when asked."""
+        if self._cast is None and self.colour is not None:
+            self._cast = tuple(float(v) for v in self.colour[::8, ::8].reshape(-1, 3).mean(0))
+        return self._cast
 
     def scene_brightness(self):
         """Median brightness of the whole frame (0-255), computed only when asked."""
@@ -69,6 +77,6 @@ class SnapshotBuilder:
                                    spatial.pixel_to_angle((x1 + x2) / 2.0, frame_w),
                                    is_cut_off(box, frame_w, frame_h)))
 
-    def frame_done(self, now, frame_w, frame_h, gray=None):
-        self.current = Snapshot(now, frame_w, frame_h, self._building, gray)
+    def frame_done(self, now, frame_w, frame_h, gray=None, colour=None):
+        self.current = Snapshot(now, frame_w, frame_h, self._building, gray, colour)
         self._building = []

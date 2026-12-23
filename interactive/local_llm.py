@@ -62,6 +62,7 @@ class OllamaLLM:
         self.model, self.host, self.timeout_s = model, host.rstrip("/"), timeout_s
         self.popen, self.clock, self.log = popen, clock, log
         self.state = "checking"          # checking | ready | no_server | no_model | off
+        self.label = "Local AI model"
         self._probe = None
         self._warm = None
 
@@ -85,7 +86,7 @@ class OllamaLLM:
             self._probe = self._curl("/api/tags", max_time=3)
         except FileNotFoundError:
             self.state = "off"
-            self.log("💬 Local AI model off: the curl program was not found.")
+            self.log(f"💬 {self.label} off: the curl program was not found.")
 
     def tick(self):
         """Called every frame (cheap): finishes the start-up probe and warm-up."""
@@ -95,7 +96,7 @@ class OllamaLLM:
             if err is not None or not text:
                 err = err or "no reply"
                 self.state = "no_server"
-                self.log(f"💬 Local AI model off: Ollama is not running ({err}). "
+                self.log(f"💬 {self.label} off: Ollama is not running ({err}). "
                          f"Start the Ollama app, then restart SENSE. Rule-based answers still work.")
                 return
             try:
@@ -105,14 +106,15 @@ class OllamaLLM:
             wanted = self.model if ":" in self.model else self.model + ":latest"
             if not any(n == wanted or n == self.model for n in names):
                 self.state = "no_model"
-                self.log(f"💬 Local AI model off: '{self.model}' is not downloaded. "
+                self.log(f"💬 {self.label} off: '{self.model}' is not downloaded. "
                          f"Run once with internet: ollama pull {self.model}")
                 return
             self.state = "ready"
-            self.log(f"💬 Local AI model ready: {self.model} (offline, via Ollama).")
-            # load the model into memory now, so the first question is fast
-            self._warm = self._curl("/api/generate", {"model": self.model, "prompt": "",
-                                                       "keep_alive": C.LLM_KEEP_ALIVE}, max_time=60)
+            self.log(f"💬 {self.label} ready: {self.model} (offline, via Ollama).")
+            # load the model into memory now, so the first question is fast. Same
+            # options as ask(): Ollama reloads a model when num_ctx differs, so a
+            # warm-up without them was undone by the first question (slow, timeout)
+            self._warm = self._curl("/api/generate", self.warm_body(), max_time=60)
         if self._warm is not None and self._warm.done():
             self._warm.result()
             self._warm = None
@@ -121,12 +123,24 @@ class OllamaLLM:
     def ready(self):
         return self.state == "ready"
 
+    def options(self):
+        return {"temperature": 0, "num_predict": C.LLM_MAX_TOKENS, "num_ctx": 2048}
+
+    def warm_body(self):
+        """An empty prompt loads the model; options must match ask() (see tick)."""
+        opts = dict(self.options(), num_predict=1)
+        return {"model": self.model, "prompt": "", "stream": False, "keep_alive": C.LLM_KEEP_ALIVE,
+                "options": opts}
+
+    @property
+    def warming(self):
+        return self._warm is not None
+
     def ask(self, system, prompt):
         try:
             return self._curl("/api/generate", {
                 "model": self.model, "system": system, "prompt": prompt, "stream": False,
-                "keep_alive": C.LLM_KEEP_ALIVE,
-                "options": {"temperature": 0, "num_predict": C.LLM_MAX_TOKENS, "num_ctx": 2048},
+                "keep_alive": C.LLM_KEEP_ALIVE, "options": self.options(),
             })
         except FileNotFoundError:
             self.state = "off"

@@ -55,5 +55,12 @@ To check rooms on your own photos, use `tools/mapping_eval.py TEACH_DIR QUERY_DI
   "this is the other side of my phone".
 - **Teach every room by sight.** Stand in the middle of the room, say "this room
   is the kitchen", and turn slowly.
+- **Things you hold up to the camera** (held.py, 20 Dec). A small-object box that
+  touches a person and is close to the camera counts as held: it gets a box from a
+  lower score (0.28, the back of a phone scored 0.31), a squat "phone" is called a
+  bottle (a jar is not phone shaped), a thin "toothbrush" is called a pen (the standard
+  model has no pen class), and held things never trigger "Careful, ... right in front
+  of you". The real cure for a thing the models keep misnaming is photos of it in the
+  household model (Roboflow): add 30-50 photos of it, in the hand, from both sides.
 - **Keep the object in the frame.** A phone held at the edge of the picture,
   or mostly covered by a hand, is hard for any detector.

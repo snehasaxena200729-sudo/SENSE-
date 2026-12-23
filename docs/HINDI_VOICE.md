@@ -8,7 +8,7 @@ in Hindi with the macOS voice **Lekha**. English works exactly as before, and En
 | How | What to do |
 | --- | --- |
 | Voice | Press space and say **"Hindi mode"**, **"Hinglish mode"** or **"English mode"** (also "हिंदी मोड", "हिंदी में बोलो", "English mein bolo") |
-| Dashboard | Settings → SENSE voice → Language |
+| Dashboard | Settings → How Sense speaks → Language |
 | Terminal | `python -m language_config set hindi` (or `english`, `hinglish`); `python -m language_config show` |
 
 The choice is saved in the `voice_language` setting and kept between runs. SENSE never
