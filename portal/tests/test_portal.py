@@ -294,5 +294,98 @@ class WorkflowTests(PortalBase):
         self.assertEqual(self.c.req("POST", "/api/settings/speed", big)[0], 413)
 
 
+class StaticAndCSPComplianceTests(PortalBase):
+    """Prove no inline style, <style>, inline <script>, or remote assets exist."""
+
+    PORTAL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def test_no_inline_styles_scripts_or_remote_urls(self):
+        import re
+
+        index_path = os.path.join(self.PORTAL_DIR, "templates", "index.html")
+        with open(index_path, encoding="utf-8") as f:
+            html = f.read()
+
+        self.assertNotRegex(html, re.compile(r"<\s*style\b", re.I))
+        self.assertNotRegex(html, re.compile(r"\bstyle\s*=", re.I))
+        self.assertNotRegex(html, re.compile(r"\bon[a-z]+\s*=", re.I))
+        for m in re.finditer(r"<\s*script\b([^>]*)>", html, re.I):
+            self.assertRegex(m.group(1), re.compile(r"\bsrc\s*=", re.I), "inline <script> forbidden")
+        self.assertNotRegex(html, re.compile(r"https?://", re.I))
+        self.assertIn('/static/css/tokens.css', html)
+        self.assertIn('/static/css/app.css', html)
+        self.assertIn('/static/css/intro.css', html)
+
+        static_dir = os.path.join(self.PORTAL_DIR, "static")
+        for dirpath, _, files in os.walk(static_dir):
+            for name in files:
+                if not name.endswith((".js", ".css")):
+                    continue
+                fpath = os.path.join(dirpath, name)
+                with open(fpath, encoding="utf-8") as f:
+                    text = f.read()
+                self.assertNotRegex(text, re.compile(r"<\s*style\b", re.I), fpath)
+                self.assertNotRegex(text, re.compile(r"\bstyle\s*=\s*['\"]", re.I), fpath)
+                self.assertNotRegex(text, re.compile(r"setAttribute\s*\(\s*['\"]style['\"]", re.I), fpath)
+                self.assertNotRegex(text, re.compile(r"\.style\.cssText\b", re.I), fpath)
+                self.assertNotRegex(text, re.compile(r"<\s*script\b", re.I), fpath)
+                self.assertNotRegex(
+                    text,
+                    re.compile(r"https?://(?!www\.w3\.org/2000/svg\b|localhost\b)", re.I),
+                    fpath,
+                )
+
+    def test_tokens_and_bundled_fonts_exist_and_are_served(self):
+        c = self.client()
+        required = [
+            "/static/css/tokens.css",
+            "/static/css/app.css",
+            "/static/css/intro.css",
+            "/static/js/intro.js",
+            "/static/fonts/OFL.txt",
+            "/static/fonts/CormorantGaramond-Light.woff2",
+            "/static/fonts/CormorantGaramond-Regular.woff2",
+            "/static/fonts/CormorantGaramond-Italic.woff2",
+            "/static/fonts/CormorantGaramond-Medium.woff2",
+            "/static/fonts/CormorantGaramond-MediumItalic.woff2",
+            "/static/fonts/CormorantGaramond-SemiBold.woff2",
+            "/static/img/story/scene1-morning.webp",
+            "/static/img/story/scene2-find.webp",
+            "/static/img/story/scene3-door.webp",
+            "/static/img/story/scene4-hallway.webp",
+            "/static/img/story/scene5-caretaker.webp",
+            "/static/img/story/sunny-sit.webp",
+            "/static/img/story/sunny-asleep.webp",
+            "/static/img/story/sunny-tilt.webp",
+            "/static/img/story/sunny-tail-a.webp",
+            "/static/img/story/sunny-tail-b.webp",
+            "/static/img/story/sunny-walk-1.webp",
+            "/static/img/story/sunny-walk-2.webp",
+            "/static/img/story/sunny-walk-3.webp",
+            "/static/img/story/sunny-walk-4.webp",
+            "/static/img/story/decor-ribbon.webp",
+            "/static/img/story/decor-sunbeam.webp",
+            "/static/img/story/decor-stars.webp",
+            "/static/img/story/decor-paws.webp",
+        ]
+        for url in required:
+            st, body, hdrs = c.req("GET", url, raw=True)
+            self.assertEqual(st, 200, url)
+            self.assertTrue(len(body) > 0, url)
+            self.assertIn("default-src 'self'", hdrs.getheader("Content-Security-Policy", ""))
+
+    def test_story_art_webp_within_budget(self):
+        story_dir = os.path.join(self.PORTAL_DIR, "static", "img", "story")
+        webps = [f for f in os.listdir(story_dir) if f.endswith(".webp")]
+        self.assertTrue(webps)
+        total = 0
+        for name in webps:
+            sz = os.path.getsize(os.path.join(story_dir, name))
+            total += sz
+            if name.startswith("scene"):
+                self.assertLessEqual(sz, 250 * 1024, f"{name} exceeds 250 KB")
+        self.assertLessEqual(total, int(2.5 * 1024 * 1024))
+
+
 if __name__ == "__main__":
     unittest.main()

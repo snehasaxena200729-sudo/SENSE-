@@ -52,6 +52,8 @@ OCRMessage = namedtuple("OCRMessage", "text is_answer key")
 OFF, WAITING, READING = "OFF", "WAITING", "READING"
 ONCE, CONTINUOUS = "ONCE", "CONTINUOUS"
 
+import platform_audio
+
 UNCLEAR_NOTE = "Some words were unclear, so please check it, especially any numbers."
 
 
@@ -59,8 +61,7 @@ def _with_note(sentence, unclear):
     return sentence.rstrip(" .") + ". " + UNCLEAR_NOTE if unclear else sentence
 
 
-UNAVAILABLE_REPLY = ("Text reading is not set up. Install Tesseract with: brew install tesseract, "
-                     "then restart SENSE.")
+UNAVAILABLE_REPLY = platform_audio.ocr_unavailable_reply()
 
 
 def _phrase_regex(phrases):
@@ -121,7 +122,7 @@ class OCRController:
                 log(f"📖 Text detector: {ctrl.detector.name}"
                     + ("" if ctrl.detector.name == "EAST" else " (EAST model missing: weaker fallback)"))
         else:
-            log("📖 Text reading off: Tesseract not found. Install it with: brew install tesseract")
+            log(platform_audio.ocr_missing_log())
         return ctrl
 
     @property

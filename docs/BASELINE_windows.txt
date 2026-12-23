@@ -1,0 +1,26 @@
+Windows Baseline Test Results (before Windows-port edits)
+Environment: .venv (Python 3.14.6 on Windows)
+Skipped from requirements.txt: PyAudio (requires Visual C++ Build Tools + PortAudio on Windows; not needed by tests)
+Installed into .venv: ultralytics, lap, opencv-python>=4.8, numpy, SpeechRecognition, openai-whisper
+
+Command 1: .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+Result: Ran 345 tests in 14.596s — FAILED (failures=1, skipped=8)
+Failing tests (tests/):
+- FAIL: test_private_dir_mode (test_doctor.TestDoctor.test_private_dir_mode)
+  Reason: Windows directory permissions return WARN instead of PASS for POSIX mode check.
+
+Command 2: .\.venv\Scripts\python.exe tools/run_checks.py
+Result: 4 failed. (11 of 15 checks passed, including all 6 10,000-case stress/accuracy checks)
+Failing suites and exact failing tests:
+1. unit + regression tests (tests/): 345 tests, 1 failure, 8 skipped
+   - FAIL: test_private_dir_mode (test_doctor.TestDoctor.test_private_dir_mode)
+2. guardian identification tests (guardian/tests/): 26 tests, 1 failure
+   - FAIL: test_photos_are_private (guardian.tests.test_guardian.UnknownDetectionTests.test_photos_are_private)
+     Reason: os.stat(d).st_mode & 0o777 == 0o777 (511) != 0o700 (448) on Windows.
+3. SOS alert tests (sos/tests/): 16 tests, 2 failures
+   - FAIL: test_config_file_is_private (sos.tests.test_sos.ConfigTests.test_config_file_is_private)
+   - FAIL: test_snapshot_saved_privately_once (sos.tests.test_sos.TriggerTests.test_snapshot_saved_privately_once)
+     Reason: os.stat(...).st_mode & 0o777 == 0o666 (438) != 0o600 (384) on Windows.
+4. reminders tests (reminders/tests/): 23 tests, 1 error
+   - ERROR: test_restart_says_recently_missed (reminders.tests.test_reminders.ManagerTests.test_restart_says_recently_missed)
+     Reason: PermissionError: [WinError 32] on temp db.sqlite cleanup on Windows.

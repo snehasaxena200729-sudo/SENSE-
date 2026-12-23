@@ -14,13 +14,13 @@ export default function live(el) {
     const frame = h('div', { class: 'live-frame' });
     if (!d.live_view_enabled) {
       frame.append(empty('lock', 'Live preview is off', 'For privacy, SENSE does not share camera frames unless you switch this on.',
-        h('button', { class: 'btn primary sm', onclick: () => setLive(true) }, icon('eye', 'sm'), 'Turn on live preview')));
+        h('button', { class: 'btn primary sm', onclick: () => setLive(true) }, icon('eye', 'sm'), 'Turn on live preview'), 'asleep'));
     } else if (!st.running) {
-      frame.append(empty('camera', 'SENSE is not running', 'Start SENSE on its computer to see the camera.'));
+      frame.append(empty('camera', 'SENSE is not running', 'Start SENSE on its computer to see the camera.', null, 'tilt'));
     } else if (!d.frame_available) {
-      frame.append(h('div', { class: 'loading' }, h('div', { class: 'spinner' }), 'Waiting for the first frame…'));
+      frame.append(loading('Waiting for the first frame…', 'tilt'));
     } else {
-      const img = h('img', { alt: 'Live view from the SENSE camera, updated every second' });
+      const img = h('img', { class: 'live-cam-img', alt: 'Live view from the SENSE camera, updated every second' });
       fetchFrame(img);
       frame.append(img);
     }
@@ -38,7 +38,7 @@ export default function live(el) {
             st.unknown_in_view ? badge(`${st.unknown_in_view} unknown`, 'amber') : null))
       : h('p', { class: 'muted' }, 'No live data.');
     const objs = (st.running && (st.objects_in_view || []).length)
-      ? h('div', { class: 'chips' }, st.objects_in_view.map((o) => h('span', { class: 'chip' }, title(o))))
+      ? h('div', { class: 'chips' }, st.objects_in_view.map((o) => h('span', { class: 'chip is-static' }, title(o))))
       : h('p', { class: 'muted' }, st.running ? 'No objects detected right now.' : 'No live data.');
     const visible = d.visible.length
       ? h('div', { class: 'list' }, d.visible.slice(0, 12).map((i) => h('div', { class: 'list-item' },
@@ -79,7 +79,7 @@ export default function live(el) {
 
   load();
   timer = setInterval(() => {
-    const img = el.querySelector('.live-frame img');
+    const img = el.querySelector('.live-cam-img');
     if (img) fetchFrame(img); else load();
   }, 1500);
   const slow = setInterval(load, 6000);

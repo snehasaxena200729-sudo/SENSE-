@@ -95,6 +95,7 @@ class TriggerTests(Base):
         # legacy dashboard keys still written
         self.assertEqual(self.conn.execute("SELECT value FROM settings WHERE key='sos_active'").fetchone()[0], "1")
 
+    @unittest.skipIf(os.name == "nt", "POSIX file mode bits do not apply on Windows")
     def test_snapshot_saved_privately_once(self):
         self.configure(telegram_bot_token=TOKEN, telegram_chat_id="42")
         r = trigger.trigger(self.conn, self.db, "voice", "help", frame=self.frame(), private_base=self.private,
@@ -250,6 +251,7 @@ class ConfigTests(Base):
         self.assertNotIn(TOKEN, json.dumps(m))
         self.assertEqual(m["telegram"]["chat_id"], "…4321")
 
+    @unittest.skipIf(os.name == "nt", "POSIX file mode bits do not apply on Windows")
     def test_config_file_is_private(self):
         self.configure(telegram_bot_token=TOKEN)
         p = os.path.join(self.private, "sos_config.json")

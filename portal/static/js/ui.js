@@ -56,10 +56,25 @@ export function dateTime(ts) {
 export function title(s) { return String(s || '').replace(/\b\w/g, (c) => c.toUpperCase()); }
 
 // ---------------------------------------------------------------- states
-export const loading = (text = 'Loading…') =>
-  h('div', { class: 'loading', role: 'status' }, h('div', { class: 'spinner', 'aria-hidden': 'true' }), text);
-export const empty = (ic, heading, text, action) =>
-  h('div', { class: 'empty' }, icon(ic), h('strong', {}, heading), text ? h('span', {}, text) : null, action || null);
+const SUNNY_DIMS = {
+  asleep: { src: '/static/img/story/sunny-asleep.webp', width: '535', height: '420' },
+  tilt: { src: '/static/img/story/sunny-tilt.webp', width: '329', height: '420' },
+};
+
+export function sunnyState(pose = 'asleep') {
+  const spec = SUNNY_DIMS[pose] || SUNNY_DIMS.asleep;
+  const wrap = h('div', { class: `sunny-state is-${pose}`, 'aria-hidden': 'true' },
+    h('span', { class: 'sunny-state-fallback' }));
+  const img = h('img', { src: spec.src, width: spec.width, height: spec.height, alt: '' });
+  img.addEventListener('error', () => wrap.classList.add('no-sunny-img'));
+  wrap.prepend(img);
+  return wrap;
+}
+
+export const loading = (text = 'Loading…', pose = 'tilt') =>
+  h('div', { class: 'loading', role: 'status' }, sunnyState(pose), h('div', { class: 'spinner', 'aria-hidden': 'true' }), text);
+export const empty = (ic, heading, text, action, pose = 'asleep') =>
+  h('div', { class: 'empty' }, sunnyState(pose), icon(ic), h('strong', {}, heading), text ? h('span', {}, text) : null, action || null);
 export const errorState = (msg, retry) =>
   h('div', { class: 'error-state', role: 'alert' }, icon('wifi-off'), h('strong', {}, 'Could not load this'),
     h('span', {}, msg), retry ? h('button', { class: 'btn sm', onclick: retry }, icon('refresh', 'sm'), 'Try again') : null);

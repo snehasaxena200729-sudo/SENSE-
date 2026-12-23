@@ -17,7 +17,7 @@ export default function sos(el, app) {
     try { d = await api.get('/api/sos/alerts'); } catch (e) { mount(el, errorState(e.message, load)); return; }
     const active = d.alerts.filter((a) => a.status === 'ACTIVE');
     const cfg = d.config;
-    const control = h('section', { class: `card stack ${active.length ? '' : ''}`, 'aria-label': 'Emergency control' },
+    const control = h('section', { class: `card stack sos-control-card ${active.length ? 'is-active' : ''}`, 'aria-label': 'Emergency control' },
       h('div', { class: 'card-head' }, icon('sos'), h('h2', {}, active.length ? 'Emergency in progress' : 'No active emergency')),
       active.length
         ? h('div', { class: 'stack' }, active.map((a) => alertSummary(a, true)),
@@ -44,16 +44,17 @@ export default function sos(el, app) {
     const [txt, tone] = DELIVERY[a.delivery_status] || [a.delivery_status, ''];
     const detail = a.delivery_detail && typeof a.delivery_detail === 'object'
       ? Object.entries(a.delivery_detail).map(([k, v]) => (v && typeof v === 'object' ? `${k}: ${v.message}` : `${v}`)).join(' · ') : '';
-    return h('div', { class: 'list-item' },
+    return h('div', { class: `list-item alert-item${big ? ' is-big' : ''}` },
       h('div', { class: 'avatar' }, icon(a.status === 'ACTIVE' ? 'sos' : 'check')),
       h('div', { class: 'main-text' },
         h('div', { class: 'title' }, `${a.source === 'voice' ? 'Voice SOS' : 'Dashboard SOS'} · ${dateTime(a.created_at)}`),
         h('div', { class: 'meta' }, [a.room ? `Room: ${a.room}` : 'Room unknown', ago(a.created_at), a.status === 'DISMISSED' ? 'resolved' : null].filter(Boolean).join(' · ')),
         detail ? h('div', { class: 'meta' }, detail) : null),
-      badge(txt, tone, true),
-      a.has_snapshot ? h('button', { class: 'btn ghost sm', onclick: () => showSnapshot(a) }, icon('image', 'sm'), 'Snapshot') : null,
-      ['FAILED', 'NOT_CONFIGURED'].includes(a.delivery_status) && a.status === 'ACTIVE'
-        ? h('button', { class: 'btn sm', onclick: () => retry(a) }, icon('refresh', 'sm'), 'Send again') : null);
+      h('div', { class: 'alert-item-actions' },
+        badge(txt, tone, true),
+        a.has_snapshot ? h('button', { class: 'btn ghost sm', onclick: () => showSnapshot(a) }, icon('image', 'sm'), 'Snapshot') : null,
+        ['FAILED', 'NOT_CONFIGURED'].includes(a.delivery_status) && a.status === 'ACTIVE'
+          ? h('button', { class: 'btn sm', onclick: () => retry(a) }, icon('refresh', 'sm'), 'Send again') : null));
   }
 
   function showSnapshot(a) {

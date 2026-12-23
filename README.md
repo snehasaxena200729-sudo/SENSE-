@@ -18,11 +18,25 @@ python sense_master.py --source clip.mp4   # replay a recorded video (repeatable
 python portal/server.py           # guardian dashboard, http://localhost:8000 (sign-in required)
 ```
 
+> **Windows 10/11:** SENSE also runs on Windows (built-in PowerShell `System.Speech` and `winsound` earcons). See [docs/WINDOWS.md](docs/WINDOWS.md) for `.venv` setup, `PyAudio`/`ffmpeg`/Tesseract notes, and Windows test commands.
+
 Press **space** to talk and **q** to quit. SENSE beeps; start speaking after the beep. You have
 about 5 seconds to start and 5 seconds to speak. The terminal prints how long each step took.
 
 The first run needs internet once, to download the Whisper `tiny` model, the door/stairs model, the two face
 models (YuNet 0.2 MB + SFace 37 MB, checksum-verified, into `models/`) (and `lap` if it's missing). After that SENSE works fully offline.
+
+### Using a phone as the camera
+
+You can stream video from a phone over Wi-Fi and pass the stream URL with `--source`:
+
+```bash
+python sense_master.py --source http://192.168.1.20:8080/video
+```
+
+- **Connection & resolution:** Connect the laptop to the **phone's hotspot** (lower latency than shared Wi-Fi) and set the phone stream to **720p**. SENSE treats `http://`, `https://`, `rtsp://`, and `rtmp://` URLs as live cameras (reconnecting on dropouts) and drops up to `SENSE_STREAM_DROP` stale buffered frames per read (default `2`, range `0`–`3`).
+- **Calibrate distance:** SENSE assumes a 65° field of view by default. Re-run `tools/validate_distance.py` with photos from the phone at tape-measured distances (`python tools/validate_distance.py --images calib --person-height 1.70 --save`) so distances match your phone's lens.
+- **Heading limitation:** Turn and heading estimates still come from **optical flow** on the video frames because the video stream carries no gyroscope data.
 
 ## Private data (read before `git pull`)
 

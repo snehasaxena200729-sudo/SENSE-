@@ -3,6 +3,7 @@
 
 import * as api from './api.js';
 import { h, icon, mount, toast, ago, clock } from './ui.js';
+import { maybeRunIntro, clearIntroSeen } from './intro.js';
 import { renderLogin } from './views/login.js';
 import overview from './views/overview.js';
 import live from './views/live.js';
@@ -27,17 +28,21 @@ const root = document.getElementById('root');
 
 api.onUnauthorized(() => { if (state.user) { state.user = null; toast('You were signed out.', 'error'); start(); } });
 
-async function start() {
+async function start(forceIntro = false) {
   stopAll();
-  let s;
-  try {
-    s = await api.get('/api/session');
-  } catch (e) {
+  const sessionReq = api.get('/api/session').then((data) => ({ ok: true, data })).catch((e) => ({ ok: false, error: e }));
+  await maybeRunIntro(root, {
+    force: forceIntro,
+    onSos: () => { location.hash = '#/sos'; },
+  });
+  const res = await sessionReq;
+  if (!res.ok) {
     mount(root, h('div', { class: 'auth-wrap' }, h('div', { class: 'auth-card' },
-      h('h1', {}, 'SENSE dashboard is not reachable'), h('p', {}, e.message),
-      h('button', { class: 'btn primary', onclick: start }, 'Try again'))));
+      h('h1', {}, 'SENSE dashboard is not reachable'), h('p', {}, res.error.message),
+      h('button', { class: 'btn primary', onclick: () => start(false) }, 'Try again'))));
     return;
   }
+  const s = res.data;
   if (!s.authenticated) {
     renderLogin(root, s, (session) => { api.setCsrf(session.csrf); state.user = session.username; shell(); });
     return;
@@ -63,6 +68,7 @@ function shell() {
       v.id === 'people' ? h('span', { class: 'badge amber hidden', id: 'nav-unknown' }) : null,
       v.id === 'sos' ? h('span', { class: 'badge rose hidden', id: 'nav-sos' }, 'ACTIVE') : null)));
   const logout = h('button', { class: 'btn ghost sm', onclick: signOut }, icon('logout', 'sm'), 'Sign out');
+  const replay = h('button', { class: 'btn ghost sm', onclick: () => { clearIntroSeen(); start(true); } }, 'Replay story');
   const sidebar = h('aside', { class: 'sidebar' },
     h('div', { class: 'brand' }, h('div', { class: 'brand-mark', 'aria-hidden': 'true' }, icon('shield')),
       h('div', {}, h('div', { class: 'brand-name' }, 'SENSE'), h('div', { class: 'brand-sub' }, 'Guardian dashboard'))),
@@ -70,6 +76,7 @@ function shell() {
     h('div', { class: 'sidebar-foot' },
       h('div', { class: 'row' }, icon('lock', 'sm'), h('span', {}, 'Signed in as ', h('strong', {}, state.user))),
       h('div', { class: 'small' }, 'Photos and household data stay on the SENSE computer.'),
+      replay,
       logout));
   const heading = h('h1', {}, '');
   const statusPill = h('span', { class: 'badge', id: 'top-status' }, '…');
@@ -77,12 +84,14 @@ function shell() {
   const menuBtn = h('button', { class: 'btn ghost menu-btn', 'aria-label': 'Open menu', 'aria-expanded': 'false',
     onclick: () => toggleNav() }, icon('menu'));
   const banner = h('div', { class: 'sos-banner hidden', role: 'alert' });
+  const wash = h('div', { class: 'view-wash', 'aria-hidden': 'true' });
   const content = h('main', { class: 'content', id: 'main', tabindex: '-1' });
+  const stage = h('div', { class: 'view-stage' }, content, wash);
   const app = h('div', { class: 'app' }, sidebar,
     h('div', { class: 'main' }, h('header', { class: 'topbar' }, menuBtn, heading, h('span', { class: 'spacer' }),
-      statusPill, sosBtn), banner, content));
+      statusPill, sosBtn), banner, stage));
   mount(root, app);
-  els = { app, nav, heading, content, banner, statusPill, menuBtn };
+  els = { app, nav, heading, content, wash, banner, statusPill, menuBtn };
   nav.addEventListener('click', () => toggleNav(false));
   window.onhashchange = route;
   route();
@@ -99,6 +108,7 @@ function toggleNav(force) {
 function route() {
   const id = (location.hash.replace(/^#\//, '') || 'overview').split('?')[0];
   const v = VIEWS.find((x) => x.id === id) || VIEWS[0];
+  const changed = Boolean(state.current && state.current !== v.id);
   if (state.stopView) state.stopView();
   state.current = v.id;
   els.heading.textContent = v.label;
@@ -107,8 +117,20 @@ function route() {
     if (a.dataset.view === v.id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
   els.content.replaceChildren();
+  const urgentVisible = v.id === 'sos' || !els.banner.classList.contains('hidden');
+  triggerViewWash(changed && !urgentVisible);
   state.stopView = v.view(els.content, { refreshBanner }) || null;
   els.content.focus({ preventScroll: true });
+}
+
+function triggerViewWash(animate) {
+  if (!els.wash || !els.content) return;
+  els.wash.classList.remove('is-active');
+  els.content.classList.remove('is-entering');
+  if (!animate) return;
+  void els.wash.offsetWidth;
+  els.wash.classList.add('is-active');
+  els.content.classList.add('is-entering');
 }
 
 async function signOut() {
