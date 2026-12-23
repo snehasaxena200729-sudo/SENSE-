@@ -328,10 +328,12 @@ export async function loadArt() {
     try { real[name] = await loadImage(`/static/intro/art/${encodeURIComponent(file)}`); } catch (e) { /* placeholder */ }
   }));
   const made = {};
-  return (name, seed) => {
+  const get = (name, seed) => {
     if (real[name]) return real[name];
     const key = seed ? `${name}:${seed}` : name;
     if (!made[key]) made[key] = painters[name](seed);
     return made[key];
   };
+  get.painted = (name) => Boolean(real[name]);
+  return get;
 }

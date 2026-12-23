@@ -1,16 +1,16 @@
 // The words of the story intro, one entry per camera stop. `x` is where the
 // stop sits along the painted world; `dogX` is where the guide dog comes to rest.
 export const STOPS = [
-  { id: 'title', x: 0, dogX: -2.6, kicker: 'A story of', heading: 'SENSE',
+  { id: 'title', x: 0, dogX: -2.15, kicker: 'A story of', heading: 'SENSE',
     text: 'A quiet companion for a home you cannot see.', button: 'Begin the walk' },
-  { id: 'remembers', x: 14, dogX: 11.6, kicker: 'Chapter one', heading: 'It remembers',
+  { id: 'remembers', x: 14, dogX: 11.85, kicker: 'Chapter one', heading: 'It remembers',
     text: '“Where are my keys?” On the table, a little to your left.', button: 'Walk on' },
-  { id: 'notices', x: 28, dogX: 25.6, kicker: 'Chapter two', heading: 'It notices',
+  { id: 'notices', x: 28, dogX: 25.85, kicker: 'Chapter two', heading: 'It notices',
     text: 'The chair has moved since this morning, and Sense says so before you reach it.', button: 'Walk on' },
-  { id: 'guides', x: 42, dogX: 39.6, kicker: 'Chapter three', heading: 'It guides',
+  { id: 'guides', x: 42, dogX: 39.85, kicker: 'Chapter three', heading: 'It guides',
     text: '“Take me to the kitchen.” A few steps straight ahead, then turn right.', button: 'Walk on' },
-  { id: 'help', x: 56, dogX: 53.6, kicker: 'Chapter four', heading: 'It calls for help',
+  { id: 'help', x: 56, dogX: 53.85, kicker: 'Chapter four', heading: 'It calls for help',
     text: '“Help me.” Your family is told at once, with the room you are in.', button: 'Walk home' },
-  { id: 'home', x: 70, dogX: 68.4, kicker: 'You are', heading: 'Home',
+  { id: 'home', x: 70, dogX: 67.85, kicker: 'You are', heading: 'Home',
     text: 'See what Sense has been looking after.', button: 'Enter dashboard' },
 ];

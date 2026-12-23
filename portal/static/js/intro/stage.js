@@ -76,12 +76,21 @@ export function createStage(el, art, stops, { still = false } = {}) {
   const walkImage = art('dog_walk');
   const walkTex = texture(walkImage);
   walkTex.repeat.set(1 / WALK_FRAMES, 1);
-  const sitTex = texture(art('dog_sit'));
+  const sitImage = art('dog_sit');
+  const sitTex = texture(sitImage);
+  // A painted dog with no painted walk fades from stop to stop instead of
+  // turning into the placeholder whenever it moves.
+  const painted = art.painted('dog_sit');
+  const walks = !painted || art.painted('dog_walk');
+  const sitHeight = painted ? 3.1 : 3.3;
+  const sitWidth = painted ? (sitHeight * sitImage.width) / sitImage.height : 3.3;
   const dogMat = new THREE.MeshBasicMaterial({ map: sitTex, transparent: true, depthWrite: false });
   const dog = new THREE.Mesh(unit, dogMat);
-  dog.scale.set(3.3, 3.3, 1);
+  dog.scale.set(sitWidth, sitHeight, 1);
   dog.renderOrder = 8;
-  dog.position.set(still ? stops[0].dogX : stops[0].dogX - 8, -1.35, 0.4);
+  const sitY = painted ? -1.25 : -1.35;
+  dog.position.set(still || !walks ? stops[0].dogX : stops[0].dogX - 8, sitY, 0.4);
+  if (!walks && !still) dogMat.opacity = 0;
   scene.add(dog);
 
   // Slow gold motes.
@@ -140,15 +149,22 @@ export function createStage(el, art, stops, { still = false } = {}) {
 
     if (!still) {
       const gap = dogTarget - dog.position.x;
-      const walking = Math.abs(gap) > 0.04;
-      if (walking) {
-        const speed = Math.max(2.2, Math.min(6.5, Math.abs(gap) * 1.4));
-        dog.position.x += Math.sign(gap) * Math.min(Math.abs(gap), speed * dt);
-        walkTex.offset.x = (Math.floor((now / 95) % WALK_FRAMES)) / WALK_FRAMES;
+      const away = Math.abs(gap) > 0.04;
+      if (!walks) {
+        // Fade out, move, fade back in.
+        dogMat.opacity = Math.max(0, Math.min(1, dogMat.opacity + (away ? -dt : dt) * 2.2));
+        if (away && dogMat.opacity === 0) dog.position.x = dogTarget;
+      } else {
+        if (away) {
+          const speed = Math.max(2.2, Math.min(6.5, Math.abs(gap) * 1.4));
+          dog.position.x += Math.sign(gap) * Math.min(Math.abs(gap), speed * dt);
+          walkTex.offset.x = (Math.floor((now / 95) % WALK_FRAMES)) / WALK_FRAMES;
+        }
+        const want = away ? walkTex : sitTex;
+        if (dogMat.map !== want) { dogMat.map = want; dogMat.needsUpdate = true; }
+        dog.scale.set(away ? 3.3 * Math.sign(gap) : sitWidth, away ? 3.3 : sitHeight, 1);
+        dog.position.y = away ? -1.35 : sitY;
       }
-      const want = walking ? walkTex : sitTex;
-      if (dogMat.map !== want) { dogMat.map = want; dogMat.needsUpdate = true; }
-      dog.scale.x = gap < -0.04 ? -3.3 : 3.3;
       for (const c of clouds) c.position.x += dt * 0.12;
       motes.position.y = Math.sin(now / 2600) * 0.25;
       motes.position.x = Math.sin(now / 4100) * 0.35;
