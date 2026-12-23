@@ -33,6 +33,9 @@ import door_distance
 import language_config
 import multilingual_commands
 import multilingual_tts
+import platform_audio
+platform_audio.ensure_utf8_console()
+from depth_cue import DepthOverlay, depth_enabled
 
 # =====================================================================
 # 1. INITIALIZATION & SETUP
@@ -91,7 +94,18 @@ try:
 except Exception as e:
     scene_hazards = None
     print(f"🚪 Door/stairs detection off ({e}). Connect to the internet once to download {args.scene_model}.")
-camera = cv2.VideoCapture(video_source)
+from camera_guard import (
+    CameraGuard,
+    configure_capture,
+    is_live_source,
+    is_network_source,
+    stream_drop_count,
+)
+is_live = is_live_source(video_source)
+is_network = is_network_source(video_source)
+stream_drop = stream_drop_count() if is_network else 0
+camera = platform_audio.open_video_capture(video_source, cv2)
+configure_capture(camera, is_network)
 
 recognizer = sr.Recognizer()
 recognizer.pause_threshold = 1.0   # silence that ends a question (was 1.3 s)
@@ -105,8 +119,14 @@ lk_params = dict(winSize=(31, 31), maxLevel=3,
 ret, old_frame = camera.read()
 if not ret:
     raise SystemExit(f"Could not read from video source: {args.source}")
-from camera_guard import CameraGuard
-camera_guard = CameraGuard(camera, lambda: cv2.VideoCapture(video_source), live=isinstance(video_source, int))
+camera_guard = CameraGuard(
+    camera,
+    lambda: platform_audio.open_video_capture(video_source, cv2),
+    live=is_live,
+    stream_drop=stream_drop,
+    network=is_network,
+)
+print(f"📷 Source {args.source!r}: live={is_live}, drop_stale_frames={stream_drop}")
 old_gray = cv2.cvtColor(old_frame, cv2.COLOR_BGR2GRAY)
 p0 = cv2.goodFeaturesToTrack(old_gray, mask=None, **feature_params)
 
@@ -124,6 +144,10 @@ face_ident = FaceID.create()
 enrolment = None             # an active "this is Sneha" face-sample collection
 face_eye_px = {}             # track id -> (time, eye distance in px) for distance
 FACE_EVERY_N = 3             # identity check on every 3rd frame per person (CPU budget)
+depth_overlay = DepthOverlay() if depth_enabled() else None
+if depth_overlay is not None:
+    print(f"🧭 Depth debug overlay ON (every {depth_overlay.every} steady frames; no speech)")
+    depth_overlay.warmup()
 
 
 def refresh_people():
@@ -297,12 +321,13 @@ def speak(message):
     except Exception:
         pass
 
-    subprocess.run(["killall", "say"], stderr=subprocess.DEVNULL)
+    platform_audio.stop_speech()
     print(f"\n🔊 SENSE: '{spoken}'")
     try:
-        speech_process = subprocess.Popen(argv)
+        speech_process = platform_audio.track_process(subprocess.Popen(argv))
     except Exception:  # noqa: BLE001  (never lose a sentence: fall back to the English command)
-        speech_process = subprocess.Popen(multilingual_tts.english_command(message, effective_rate))
+        speech_process = platform_audio.track_process(
+            subprocess.Popen(multilingual_tts.english_command(message, effective_rate)))
 
 def is_speaking():
     """True while the last `say` process is still talking (non-blocking check)."""
@@ -1054,9 +1079,8 @@ def set_voice_language(lang):
     lang = language_config.choose(memory_db.set_setting, lang)
     multilingual_tts.catalog.start()
     if lang == language_config.HINDI and multilingual_tts.catalog.ready() \
-            and multilingual_tts.catalog.find(multilingual_tts.HINDI_VOICE) is None:
-        speak("Hindi mode on. I will understand Hindi, but the Hindi voice Lekha is not installed, "
-              "so I will answer in English. You can add Lekha in System Settings, Accessibility, Spoken Content.")
+            and multilingual_tts.catalog.find_hindi(multilingual_tts.HINDI_VOICE) is None:
+        speak(platform_audio.missing_hindi_notice())
         return
     speak(language_config.switch_reply(lang))
 
@@ -1514,22 +1538,21 @@ def listen_in_background(whisper_opts=None):
     t0 = time.time()
     stage = "mic"   # which step failed, for a clearer spoken message (ear_errors.py)
     try:
-        subprocess.run(["killall", "say"], stderr=subprocess.DEVNULL)
+        platform_audio.stop_speech()
         # Bug fix ("this is Sneha" heard as just the name): opening the Mac microphone
         # takes ~1 s. We used to beep FIRST, so the user started talking while the
         # mic was still closed and "This is" was lost. Now the mic is opened first
         # and the beep means "the mic is already recording".
-        with sr.Microphone() as source:
+        mic_ctx = platform_audio.open_microphone(sr_module=sr)
+        if mic_ctx is None:
+            mic_ctx = sr.Microphone()
+        with mic_ctx as source:
             t_mic = time.time()
             # Mac test 2: a BLOCKING afplay took ~1.4 s (player start-up), and the mic
             # was not being read meanwhile, so "This" was dropped again. Start the beep
             # in the background (a short-lived process, not a Python thread) and start
             # recording at once: everything from the moment the mic opened is kept.
-            if os.path.exists(EARCON):
-                subprocess.Popen(["afplay", EARCON], stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL)
-            else:  # non-Mac fallback: a very short spoken cue
-                subprocess.Popen(["say", "-r", str(speech_rate), "Yes?"])
+            platform_audio.play_earcon("listen", rate_wpm=speech_rate)
             print(f"\n🎙️ Listening now... (mic open after {t_mic - t0:.2f}s, recording)")
             audio = recognizer.listen(source, timeout=LISTEN_START_TIMEOUT_S,
                                       phrase_time_limit=LISTEN_MAX_PHRASE_S)
@@ -1585,8 +1608,7 @@ def nothing_heard(audio, opts, text):
           + (f", rejected as {info['rejected']} (no-speech {info.get('no_speech') or 0:.2f}, "
              f"avg log-prob {info.get('avg_logprob') or 0:.2f})" if info.get("rejected") else ""))
     if peak is not None and peak < 0.02:
-        print("   ⚠️ The microphone recorded almost silence. Check System Settings -> Sound -> Input "
-              "(the right microphone, input volume up) and Privacy & Security -> Microphone.")
+        print(platform_audio.mic_silence_console_note())
         return ("I could not hear you, the microphone sounds almost silent. "
                 "Please check the microphone, then press space and speak after the beep.")
     return "I didn't hear a question. Press space and speak after the beep."
@@ -1656,557 +1678,566 @@ speak(startup)
 # =====================================================================
 # 5. MAIN REAL-TIME MULTIMODAL LOOP
 # =====================================================================
-while True:
-    # Answer pending voice questions first, on the main thread, using the
-    # crops and memory from the previous frame (before they are cleared below).
-    process_voice_queue()
+try:
+    while True:
+        # Answer pending voice questions first, on the main thread, using the
+        # crops and memory from the previous frame (before they are cleared below).
+        process_voice_queue()
 
-    # camera_guard.py: a dropped camera no longer ends SENSE; it says so, keeps
-    # answering voice commands (SOS included) and reconnects
-    cam_state, frame, cam_note = camera_guard.read(time.time())
-    if cam_note:
-        speak(cam_note)
-    if cam_state == "end":
-        break
-    if cam_state == "waiting":
-        # Reminders (medicine!) still ring while the camera is lost; there is no
-        # obstacle warning to wait for, only speech and listening.
-        reminder_now = routine.tick(time.time(), can_speak=not is_speaking() and not is_listening
-                                    and notifier.safety_clear())
-        if reminder_now:
-            speak(reminder_now)
-        key = cv2.waitKey(30) & 0xFF
-        if key == ord('q'):
-            subprocess.run(["killall", "say"], stderr=subprocess.DEVNULL)
+        # camera_guard.py: a dropped camera no longer ends SENSE; it says so, keeps
+        # answering voice commands (SOS included) and reconnects
+        cam_state, frame, cam_note = camera_guard.read(time.time())
+        if cam_note:
+            speak(cam_note)
+        if cam_state == "end":
             break
-        elif key == ord(' '):
-            trigger_voice()
-        continue
-    if cam_state == "recovered":
-        p0 = None                  # a fresh picture: restart optical flow from it
-        old_gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        if cam_state == "waiting":
+            # Reminders (medicine!) still ring while the camera is lost; there is no
+            # obstacle warning to wait for, only speech and listening.
+            reminder_now = routine.tick(time.time(), can_speak=not is_speaking() and not is_listening
+                                        and notifier.safety_clear())
+            if reminder_now:
+                speak(reminder_now)
+            key = cv2.waitKey(30) & 0xFF
+            if key == ord('q'):
+                platform_audio.stop_speech()
+                break
+            elif key == ord(' '):
+                trigger_voice()
+            continue
+        if cam_state == "recovered":
+            p0 = None                  # a fresh picture: restart optical flow from it
+            old_gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
-    current_time = time.time()
-    frame_height, frame_width, _ = frame.shape
-    f_px = distance.focal_px(frame_width, focal_ratio=FOCAL_RATIO)
-    frame_gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    raw_frame = frame.copy()   # crops come from here: `frame` gets HUD boxes drawn on it
-    frame_count += 1
+        current_time = time.time()
+        frame_height, frame_width, _ = frame.shape
+        f_px = distance.focal_px(frame_width, focal_ratio=FOCAL_RATIO)
+        frame_gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        raw_frame = frame.copy()   # crops come from here: `frame` gets HUD boxes drawn on it
+        frame_count += 1
 
-    # -------------------------------------------------------------
-    # SUB-SYSTEM A: ROBUST BACKGROUND OPTICAL FLOW & HEADING
-    # -------------------------------------------------------------
-    bg_mask = np.zeros((frame_height, frame_width), dtype=np.uint8)
-    bg_mask[0:int(frame_height * 0.45), :] = 255
+        # -------------------------------------------------------------
+        # SUB-SYSTEM A: ROBUST BACKGROUND OPTICAL FLOW & HEADING
+        # -------------------------------------------------------------
+        bg_mask = np.zeros((frame_height, frame_width), dtype=np.uint8)
+        bg_mask[0:int(frame_height * 0.45), :] = 255
 
-    camera_dx = 0.0
-    camera_dy = 0.0
-    camera_speed = 0.0
-    lk_points = 0
+        camera_dx = 0.0
+        camera_dy = 0.0
+        camera_speed = 0.0
+        lk_points = 0
 
-    if p0 is not None and len(p0) > 0:
-        p1, st, err = cv2.calcOpticalFlowPyrLK(old_gray, frame_gray, p0, None, **lk_params)
-        if p1 is not None and st is not None:
-            good_new = p1[st == 1]
-            good_old = p0[st == 1]
+        if p0 is not None and len(p0) > 0:
+            p1, st, err = cv2.calcOpticalFlowPyrLK(old_gray, frame_gray, p0, None, **lk_params)
+            if p1 is not None and st is not None:
+                good_new = p1[st == 1]
+                good_old = p0[st == 1]
             
-            if len(good_new) >= 4:
-                displacements = good_new - good_old
-                camera_dx = np.median(displacements[:, 0])
-                camera_dy = np.median(displacements[:, 1])
-                camera_speed = (camera_dx**2 + camera_dy**2)**0.5
-                lk_points = len(good_new)
+                if len(good_new) >= 4:
+                    displacements = good_new - good_old
+                    camera_dx = np.median(displacements[:, 0])
+                    camera_dy = np.median(displacements[:, 1])
+                    camera_speed = (camera_dx**2 + camera_dy**2)**0.5
+                    lk_points = len(good_new)
 
-                if len(good_new) < 60:
-                    fresh_pts = cv2.goodFeaturesToTrack(frame_gray, mask=bg_mask, **feature_params)
-                    if fresh_pts is not None:
-                        good_new = np.vstack((good_new.reshape(-1, 1, 2), fresh_pts))
+                    if len(good_new) < 60:
+                        fresh_pts = cv2.goodFeaturesToTrack(frame_gray, mask=bg_mask, **feature_params)
+                        if fresh_pts is not None:
+                            good_new = np.vstack((good_new.reshape(-1, 1, 2), fresh_pts))
 
-                p0 = good_new.reshape(-1, 1, 2)
+                    p0 = good_new.reshape(-1, 1, 2)
+                else:
+                    p0 = cv2.goodFeaturesToTrack(frame_gray, mask=bg_mask, **feature_params)
             else:
                 p0 = cv2.goodFeaturesToTrack(frame_gray, mask=bg_mask, **feature_params)
         else:
             p0 = cv2.goodFeaturesToTrack(frame_gray, mask=bg_mask, **feature_params)
-    else:
-        p0 = cv2.goodFeaturesToTrack(frame_gray, mask=bg_mask, **feature_params)
 
-    old_gray = frame_gray.copy()
-    # Heading: LK as before, phase correlation when a quick turn defeats LK (heading_fusion.py)
-    heading_dx = turn_estimator.update(frame_gray, camera_dx, lk_points)
-    cumulative_camera_heading = spatial.wrap_angle(
-        cumulative_camera_heading + turn_estimator.add_turn(-heading_dx * (65.0 / float(frame_width))))
+        old_gray = frame_gray.copy()
+        # Heading: LK as before, phase correlation when a quick turn defeats LK (heading_fusion.py)
+        heading_dx = turn_estimator.update(frame_gray, camera_dx, lk_points)
+        cumulative_camera_heading = spatial.wrap_angle(
+            cumulative_camera_heading + turn_estimator.add_turn(-heading_dx * (65.0 / float(frame_width))))
 
-    # Sudden obstacle, any kind (wall, door, box, hand): optical-flow looming
-    frame_dt = (current_time - last_frame_time) if last_frame_time else 0.0
-    last_frame_time = current_time
-    ttc = looming.update(frame_gray, frame_dt)
-    if ttc is not None:
-        notifier.push(P1, "looming", "Stop. Something is right in front of you")
-    shift_since_coco[0] += camera_dx
-    shift_since_coco[1] += camera_dy
-    shift_since_scene[0] += camera_dx
-    shift_since_scene[1] += camera_dy
-    if scene_hazards is not None:
-        scene_dets = scene_hazards.detect(raw_frame, frame_count, current_time)
-        if scene_dets is not None:      # the door model ran on this frame
-            update_scene_objects(scene_dets, current_time, frame_width, frame_height,
-                                 distance.focal_px(frame_width, focal_ratio=FOCAL_RATIO))
-    is_camera_moving = camera_speed > 3.0
-    if is_camera_moving:
-        last_camera_move_time = current_time
-    camera_is_stable = (current_time - last_camera_move_time) > 0.8
-    if ocr is not None:  # does nothing until asked; tesseract runs as its own process, never blocks
-        ocr.feed(raw_frame, current_time, camera_moving=is_camera_moving)
-        ocr_msg = ocr.poll(current_time, can_speak=not is_listening and not is_speaking())
-        if ocr_msg and ocr_msg.is_answer:     # the user asked: answer now (SENSE is quiet)
-            speak(ocr_msg.text)
-        elif ocr_msg:                         # "keep reading" news: the notifier lets safety go first
-            notifier.push(P2, ocr_msg.key, ocr_msg.text)
+        # Sudden obstacle, any kind (wall, door, box, hand): optical-flow looming
+        frame_dt = (current_time - last_frame_time) if last_frame_time else 0.0
+        last_frame_time = current_time
+        ttc = looming.update(frame_gray, frame_dt)
+        if ttc is not None:
+            notifier.push(P1, "looming", "Stop. Something is right in front of you")
+        shift_since_coco[0] += camera_dx
+        shift_since_coco[1] += camera_dy
+        shift_since_scene[0] += camera_dx
+        shift_since_scene[1] += camera_dy
+        if scene_hazards is not None:
+            scene_dets = scene_hazards.detect(raw_frame, frame_count, current_time)
+            if scene_dets is not None:      # the door model ran on this frame
+                update_scene_objects(scene_dets, current_time, frame_width, frame_height,
+                                     distance.focal_px(frame_width, focal_ratio=FOCAL_RATIO))
+        is_camera_moving = camera_speed > 3.0
+        if depth_overlay is not None:
+            depth_overlay.maybe_update(raw_frame, frame_count, is_camera_moving)
+        if is_camera_moving:
+            last_camera_move_time = current_time
+        camera_is_stable = (current_time - last_camera_move_time) > 0.8
+        if ocr is not None:  # does nothing until asked; tesseract runs as its own process, never blocks
+            ocr.feed(raw_frame, current_time, camera_moving=is_camera_moving)
+            ocr_msg = ocr.poll(current_time, can_speak=not is_listening and not is_speaking())
+            if ocr_msg and ocr_msg.is_answer:     # the user asked: answer now (SENSE is quiet)
+                speak(ocr_msg.text)
+            elif ocr_msg:                         # "keep reading" news: the notifier lets safety go first
+                notifier.push(P2, ocr_msg.key, ocr_msg.text)
 
-    # -------------------------------------------------------------
-    # SUB-SYSTEM B: PERCEPTION & TRACKING (YOLOv8s + ByteTrack)
-    # -------------------------------------------------------------
-    should_run_yolo = camera_is_stable or (frame_count % 3 == 0)
+        # -------------------------------------------------------------
+        # SUB-SYSTEM B: PERCEPTION & TRACKING (YOLOv8s + ByteTrack)
+        # -------------------------------------------------------------
+        should_run_yolo = camera_is_stable or (frame_count % 3 == 0)
 
-    if should_run_yolo:
-        # Foundation fix 2: conf=0.10 (was 0.30). ByteTrack's second stage keeps
-        # tracks alive with LOW-score boxes (0.1-0.25) during blur or partial
-        # occlusion; filtering them out before tracking broke tracks. SENSE's
-        # own per-class confidence gates below still decide what is announced.
-        results = model.track(frame, persist=True, conf=0.10, tracker="bytetrack.yaml", verbose=False)
-        boxes = results[0].boxes
-    else:
-        # Foundation fix 2: no stale boxes. Objects keep their identity in
-        # continuity.py while YOLO is skipped, but nothing old is shown or used.
-        boxes = None
-    continuity_dets = []
+        if should_run_yolo:
+            # Foundation fix 2: conf=0.10 (was 0.30). ByteTrack's second stage keeps
+            # tracks alive with LOW-score boxes (0.1-0.25) during blur or partial
+            # occlusion; filtering them out before tracking broke tracks. SENSE's
+            # own per-class confidence gates below still decide what is announced.
+            results = model.track(frame, persist=True, conf=0.10, tracker="bytetrack.yaml", verbose=False)
+            boxes = results[0].boxes
+        else:
+            # Foundation fix 2: no stale boxes. Objects keep their identity in
+            # continuity.py while YOLO is skipped, but nothing old is shown or used.
+            boxes = None
+        continuity_dets = []
 
-    candidates = []
-    if should_run_yolo:     # skipped frame: keep the last crops ("this is Sneha" while the image moves)
-        active_people_crops.clear()
-        active_object_crops.clear()
-        weak_object_crops.clear()
-    frame_observations = {}   # name -> this frame's stable observation (Roadmap E2)
-    enrol_candidates = []     # (eye px, track id, face embedding) while enrolling
-    guide_seen = []           # confirmed sightings this frame, for "find my ..." guidance
+        candidates = []
+        if should_run_yolo:     # skipped frame: keep the last crops ("this is Sneha" while the image moves)
+            active_people_crops.clear()
+            active_object_crops.clear()
+            weak_object_crops.clear()
+        frame_observations = {}   # name -> this frame's stable observation (Roadmap E2)
+        enrol_candidates = []     # (eye px, track id, face embedding) while enrolling
+        guide_seen = []           # confirmed sightings this frame, for "find my ..." guidance
 
-    if boxes is not None and boxes.id is not None:
-        for box in boxes:
-            raw_name = model.names[int(box.cls[0])]
-            track_id = int(box.id[0])
-            conf = float(box.conf[0])
-            track_last_seen[track_id] = current_time
-            x1, y1, x2, y2 = map(int, box.xyxy[0])
-            center_x = int((x1 + x2) / 2)
-            center_y = int((y1 + y2) / 2)
+        if boxes is not None and boxes.id is not None:
+            for box in boxes:
+                raw_name = model.names[int(box.cls[0])]
+                track_id = int(box.id[0])
+                conf = float(box.conf[0])
+                track_last_seen[track_id] = current_time
+                x1, y1, x2, y2 = map(int, box.xyxy[0])
+                center_x = int((x1 + x2) / 2)
+                center_y = int((y1 + y2) / 2)
 
-            # Persistent identity + proximity for things you can walk into
-            sense_name = "person" if raw_name == "person" else HAZARD_ITEMS.get(raw_name)
-            if sense_name in CONTINUITY_CLASSES:
-                rb = raw_detection_box((x1, y1, x2, y2), conf, int(box.cls[0]))
-                bx = (max(0, rb[0]), max(0, rb[1]), min(frame_width, rb[2]), min(frame_height, rb[3]))
-                if sense_name == "person":
-                    eye_t, eye_px_c = face_eye_px.get(track_id, (0.0, None))
-                    est_c = distance.person_distance(bx, frame_width, frame_height, f_px,
-                                                     eye_px=eye_px_c if current_time - eye_t < 0.5 else None,
-                                                     focal_unc=FOCAL_UNC)
+                # Persistent identity + proximity for things you can walk into
+                sense_name = "person" if raw_name == "person" else HAZARD_ITEMS.get(raw_name)
+                if sense_name in CONTINUITY_CLASSES:
+                    rb = raw_detection_box((x1, y1, x2, y2), conf, int(box.cls[0]))
+                    bx = (max(0, rb[0]), max(0, rb[1]), min(frame_width, rb[2]), min(frame_height, rb[3]))
+                    if sense_name == "person":
+                        eye_t, eye_px_c = face_eye_px.get(track_id, (0.0, None))
+                        est_c = distance.person_distance(bx, frame_width, frame_height, f_px,
+                                                         eye_px=eye_px_c if current_time - eye_t < 0.5 else None,
+                                                         focal_unc=FOCAL_UNC)
+                    else:
+                        est_c = distance.object_distance(sense_name, bx, frame_width, frame_height,
+                                                         f_px, focal_unc=FOCAL_UNC)
+                    continuity_dets.append({"cls": sense_name, "box": bx, "conf": conf, "bt_id": track_id,
+                                            "can_create": conf >= CONTINUITY_MIN_CREATE_CONF, "est": est_c})
+
+                # Sudden-obstacle check for the OTHER YOLO classes (box growth),
+                # on fresh detections only, even while walking.
+                if sense_name not in CONTINUITY_CLASSES and conf >= 0.35 and approach.update(
+                        track_id, current_time, y2 - y1, frame_height,
+                        spatial.pixel_to_angle(center_x, frame_width),
+                        is_person=(raw_name == "person")):
+                    notifier.push(P1, f"approach:{raw_name}", f"Careful, a {raw_name} right in front of you")
+
+                # Hold the class steady per track (class_vote.py): YOLO flips a phone to
+                # "remote" for a frame or two. Hazard checks above use the raw class.
+                raw_name = class_votes.update(track_id, raw_name, conf, current_time, fresh=should_run_yolo)
+                if raw_name == "person":
+                    entity_name = "person"
+                elif raw_name in ALLOWED_ITEMS:
+                    entity_name = ALLOWED_ITEMS[raw_name]
                 else:
-                    est_c = distance.object_distance(sense_name, bx, frame_width, frame_height,
-                                                     f_px, focal_unc=FOCAL_UNC)
-                continuity_dets.append({"cls": sense_name, "box": bx, "conf": conf, "bt_id": track_id,
-                                        "can_create": conf >= CONTINUITY_MIN_CREATE_CONF, "est": est_c})
+                    continue
 
-            # Sudden-obstacle check for the OTHER YOLO classes (box growth),
-            # on fresh detections only, even while walking.
-            if sense_name not in CONTINUITY_CLASSES and conf >= 0.35 and approach.update(
-                    track_id, current_time, y2 - y1, frame_height,
-                    spatial.pixel_to_angle(center_x, frame_width),
-                    is_person=(raw_name == "person")):
-                notifier.push(P1, f"approach:{raw_name}", f"Careful, a {raw_name} right in front of you")
+                # Smoothed confidence per track; drop tracks that are not convincing
+                if should_run_yolo:
+                    prev_conf = track_conf.get(track_id, conf)
+                    track_conf[track_id] = (1 - CONF_SMOOTHING) * prev_conf + CONF_SMOOTHING * conf
+                if track_conf.get(track_id, conf) < MIN_CONFIDENCE.get(entity_name, DEFAULT_MIN_CONFIDENCE):
+                    if should_run_yolo and entity_name != "person" and conf >= WEAK_TEACH_MIN_CONF:
+                        wx1, wy1, wx2, wy2 = max(0, x1), max(0, y1), min(frame_width, x2), min(frame_height, y2)
+                        wcrop = raw_frame[wy1:wy2, wx1:wx2]
+                        if wcrop.size > 0:
+                            weak_object_crops[track_id] = {"crop": wcrop, "area": (wx2 - wx1) * (wy2 - wy1),
+                                                           "category": entity_name, "conf": conf}
+                    continue
 
-            # Hold the class steady per track (class_vote.py): YOLO flips a phone to
-            # "remote" for a frame or two. Hazard checks above use the raw class.
-            raw_name = class_votes.update(track_id, raw_name, conf, current_time, fresh=should_run_yolo)
-            if raw_name == "person":
-                entity_name = "person"
-            elif raw_name in ALLOWED_ITEMS:
-                entity_name = ALLOWED_ITEMS[raw_name]
-            else:
-                continue
+                candidates.append({
+                    "track_id": track_id,
+                    "name": entity_name,
+                    "conf": conf,
+                    "box": (x1, y1, x2, y2),
+                    "center": (center_x, center_y),
+                    "cls_id": int(box.cls[0]),
+                })
 
-            # Smoothed confidence per track; drop tracks that are not convincing
-            if should_run_yolo:
-                prev_conf = track_conf.get(track_id, conf)
-                track_conf[track_id] = (1 - CONF_SMOOTHING) * prev_conf + CONF_SMOOTHING * conf
-            if track_conf.get(track_id, conf) < MIN_CONFIDENCE.get(entity_name, DEFAULT_MIN_CONFIDENCE):
-                if should_run_yolo and entity_name != "person" and conf >= WEAK_TEACH_MIN_CONF:
-                    wx1, wy1, wx2, wy2 = max(0, x1), max(0, y1), min(frame_width, x2), min(frame_height, y2)
-                    wcrop = raw_frame[wy1:wy2, wx1:wx2]
-                    if wcrop.size > 0:
-                        weak_object_crops[track_id] = {"crop": wcrop, "area": (wx2 - wx1) * (wy2 - wy1),
-                                                       "category": entity_name, "conf": conf}
-                continue
+        if should_run_yolo:
+            update_coco_objects(continuity_dets, current_time, frame_width, frame_height)
 
-            candidates.append({
-                "track_id": track_id,
-                "name": entity_name,
-                "conf": conf,
-                "box": (x1, y1, x2, y2),
-                "center": (center_x, center_y),
-                "cls_id": int(box.cls[0]),
-            })
+        # Duplicate suppression: two boxes for the SAME thing (YOLO sometimes gives
+        # one object two classes). Was: any box within 75 px of a stronger one, which
+        # also deleted a phone lying on a laptop. Now the boxes must overlap heavily.
+        filtered_candidates = []
+        candidates.sort(key=lambda c: c["conf"], reverse=True)
 
-    if should_run_yolo:
-        update_coco_objects(continuity_dets, current_time, frame_width, frame_height)
+        for cand in candidates:
+            cx, cy = cand["center"]
+            conflict = False
+            for chosen in filtered_candidates:
+                if box_iou(cand["box"], chosen["box"]) > 0.7:
+                    conflict = True
+                    break
+            if not conflict:
+                filtered_candidates.append(cand)
+        if ocr is not None and should_run_yolo:   # "read this" uses them to know which object holds the text
+            ocr.set_objects([(c["name"], c["box"]) for c in filtered_candidates])
 
-    # Duplicate suppression: two boxes for the SAME thing (YOLO sometimes gives
-    # one object two classes). Was: any box within 75 px of a stronger one, which
-    # also deleted a phone lying on a laptop. Now the boxes must overlap heavily.
-    filtered_candidates = []
-    candidates.sort(key=lambda c: c["conf"], reverse=True)
+        # -------------------------------------------------------------
+        # SUB-SYSTEM D: DUAL-TIER OBJECT & PERSON RE-ID
+        # -------------------------------------------------------------
+        for cand in filtered_candidates:
+            tid = cand["track_id"]
+            track_votes[tid].append(cand["name"])
+            if len(track_votes[tid]) > 15:
+                track_votes[tid].pop(0)
 
-    for cand in candidates:
-        cx, cy = cand["center"]
-        conflict = False
-        for chosen in filtered_candidates:
-            if box_iou(cand["box"], chosen["box"]) > 0.7:
-                conflict = True
-                break
-        if not conflict:
-            filtered_candidates.append(cand)
-    if ocr is not None and should_run_yolo:   # "read this" uses them to know which object holds the text
-        ocr.set_objects([(c["name"], c["box"]) for c in filtered_candidates])
-
-    # -------------------------------------------------------------
-    # SUB-SYSTEM D: DUAL-TIER OBJECT & PERSON RE-ID
-    # -------------------------------------------------------------
-    for cand in filtered_candidates:
-        tid = cand["track_id"]
-        track_votes[tid].append(cand["name"])
-        if len(track_votes[tid]) > 15:
-            track_votes[tid].pop(0)
-
-        # Lock-on needs a few consistent frames (field-test fix: fewer random "phones")
-        winner_name, winner_votes = Counter(track_votes[tid]).most_common(1)[0]
-        if len(track_votes[tid]) >= MIN_FRAMES_TO_CONFIRM and winner_votes / len(track_votes[tid]) >= MIN_CLASS_SHARE:
-            entity_settled = True   # becomes False while a new object's colour is still being voted
-            x1, y1, x2, y2 = cand["box"]
-            x1, y1 = max(0, x1), max(0, y1)
-            x2, y2 = min(frame_width, x2), min(frame_height, y2)
-            center_x, center_y = cand["center"]
+            # Lock-on needs a few consistent frames (field-test fix: fewer random "phones")
+            winner_name, winner_votes = Counter(track_votes[tid]).most_common(1)[0]
+            if len(track_votes[tid]) >= MIN_FRAMES_TO_CONFIRM and winner_votes / len(track_votes[tid]) >= MIN_CLASS_SHARE:
+                entity_settled = True   # becomes False while a new object's colour is still being voted
+                x1, y1, x2, y2 = cand["box"]
+                x1, y1 = max(0, x1), max(0, y1)
+                x2, y2 = min(frame_width, x2), min(frame_height, y2)
+                center_x, center_y = cand["center"]
             
-            zone = get_spatial_zone_from_x(center_x, frame_width)
-            w_px = x2 - x1
-            h_px = y2 - y1
-            crop = raw_frame[y1:y2, x1:x2]
+                zone = get_spatial_zone_from_x(center_x, frame_width)
+                w_px = x2 - x1
+                h_px = y2 - y1
+                crop = raw_frame[y1:y2, x1:x2]
 
-                       # --- BRANCH 1: PERSON RE-ID ---
-            if winner_name == "person":
-                # Audit fix 1 + 4: detection + tracking say "a person is here", never
-                # who. A name appears only after face checks pass the identity gate.
-                person_gate.touch(tid, current_time)
-                enrolling = enrolment is not None
-                if face_ident is not None and should_run_yolo and (enrolling or frame_count % FACE_EVERY_N == 0):
-                    result, eye_px, emb = face_ident.check(raw_frame, (x1, y1, x2, y2))
-                    if not enrolling:
-                        person_gate.observe(tid, result)
-                    elif emb is not None:
-                        enrol_candidates.append((eye_px or 0.0, tid, emb))
-                    if eye_px:
-                        face_eye_px[tid] = (current_time, eye_px)
-                    if not enrolling and guardian_hooks is not None:   # unfamiliar faces -> guardian review
-                        guardian_hooks.on_face_check(tid, result, emb, eye_px, raw_frame,
-                                                     (x1, y1, x2, y2), current_time)
-                verified = person_gate.label(tid)
+                           # --- BRANCH 1: PERSON RE-ID ---
+                if winner_name == "person":
+                    # Audit fix 1 + 4: detection + tracking say "a person is here", never
+                    # who. A name appears only after face checks pass the identity gate.
+                    person_gate.touch(tid, current_time)
+                    enrolling = enrolment is not None
+                    if face_ident is not None and should_run_yolo and (enrolling or frame_count % FACE_EVERY_N == 0):
+                        result, eye_px, emb = face_ident.check(raw_frame, (x1, y1, x2, y2))
+                        if not enrolling:
+                            person_gate.observe(tid, result)
+                        elif emb is not None:
+                            enrol_candidates.append((eye_px or 0.0, tid, emb))
+                        if eye_px:
+                            face_eye_px[tid] = (current_time, eye_px)
+                        if not enrolling and guardian_hooks is not None:   # unfamiliar faces -> guardian review
+                            guardian_hooks.on_face_check(tid, result, emb, eye_px, raw_frame,
+                                                         (x1, y1, x2, y2), current_time)
+                    verified = person_gate.label(tid)
 
-                # Audit fix 2: geometry with cut-off detection and an error range;
-                # the eye distance of a visible face is the most reliable cue
-                eye_t, eye_px = face_eye_px.get(tid, (0.0, None))
-                est = distance.person_distance((x1, y1, x2, y2), frame_width, frame_height, f_px,
-                                               eye_px=eye_px if current_time - eye_t < 0.5 else None,
-                                               focal_unc=FOCAL_UNC)
-                display_name = verified if verified else "Person"
+                    # Audit fix 2: geometry with cut-off detection and an error range;
+                    # the eye distance of a visible face is the most reliable cue
+                    eye_t, eye_px = face_eye_px.get(tid, (0.0, None))
+                    est = distance.person_distance((x1, y1, x2, y2), frame_width, frame_height, f_px,
+                                                   eye_px=eye_px if current_time - eye_t < 0.5 else None,
+                                                   focal_unc=FOCAL_UNC)
+                    display_name = verified if verified else "Person"
 
-                if crop.size > 0:
-                    active_people_crops[tid] = {
-                        "crop": crop,
-                        "area": w_px * h_px,
-                        "box": (x1, y1, x2, y2),
-                        "current_label": display_name,
-                        "frame_width": frame_width
-                    }
-                is_custom_item = verified is not None
+                    if crop.size > 0:
+                        active_people_crops[tid] = {
+                            "crop": crop,
+                            "area": w_px * h_px,
+                            "box": (x1, y1, x2, y2),
+                            "current_label": display_name,
+                            "frame_width": frame_width
+                        }
+                    is_custom_item = verified is not None
 
-            # --- BRANCH 2: DUAL-TIER OBJECT RE-ID ---
-            else:
-                est = distance.object_distance(winner_name, (x1, y1, x2, y2), frame_width,
-                                               frame_height, f_px, focal_unc=FOCAL_UNC)
+                # --- BRANCH 2: DUAL-TIER OBJECT RE-ID ---
+                else:
+                    est = distance.object_distance(winner_name, (x1, y1, x2, y2), frame_width,
+                                                   frame_height, f_px, focal_unc=FOCAL_UNC)
 
-                if crop.size > 0:
-                    active_object_crops[tid] = {
-                        "crop": crop,
-                        "area": w_px * h_px,
+                    if crop.size > 0:
+                        active_object_crops[tid] = {
+                            "crop": crop,
+                            "area": w_px * h_px,
+                            "category": winner_name,
+                            "center_x": center_x,     # where it is, for "this is my cup" (personal/)
+                        }
+
+                    # Check if this tracklet is locked to a custom item OF THIS SAME CATEGORY!
+                    is_custom_item = False
+                    if tid in track_locked_identities and not personal_items.enabled:
+                        locked_name = track_locked_identities[tid].lower()
+                        if locked_name in known_objects and known_objects[locked_name]["category"] == winner_name:
+                            display_name = track_locked_identities[tid]
+                            is_custom_item = True
+                        else:
+                            del track_locked_identities[tid]
+
+                    if not is_custom_item:
+                        custom_match = custom_item_for_track(tid, crop, winner_name, center_x, current_time)
+                        if custom_match:
+                            display_name = custom_match.title()
+                            track_locked_identities[tid] = display_name
+                            is_custom_item = True
+                        else:
+                            # Roadmap E1: stable identity. Colour is voted over many
+                            # frames and the name is frozen once settled, so one
+                            # physical object keeps ONE memory record (identity.py).
+                            sig = get_unified_chroma_signature(crop) if crop.size > 0 else None
+                            color_now = get_dominant_color_name(crop) if crop.size > 0 else ""
+                            eid = resolver.resolve(tid, winner_name, sig, color_now,
+                                                   (center_x, center_y), current_time,
+                                                   learn=camera_is_stable)
+                            display_name = resolver.display_label(eid, winner_name) if eid else winner_name.capitalize()
+                            entity_settled = eid is not None and resolver.name_of(eid) is not None
+
+                # "Find my ..." guidance: the detector's own box (not ByteTrack's
+                # Kalman-smoothed one, which lags behind while you walk or turn)
+                gb = raw_detection_box(cand["box"], cand["conf"], cand["cls_id"])
+                gb = (max(0, gb[0]), max(0, gb[1]), min(frame_width, gb[2]), min(frame_height, gb[3]))
+                g_est = est if winner_name == "person" else distance.object_distance(
+                    winner_name, gb, frame_width, frame_height, f_px, focal_unc=FOCAL_UNC)
+                guide_seen.append({"names": {display_name.lower(), winner_name}, "cls": winner_name,
+                                   "person": verified if winner_name == "person" else None,
+                                   "angle": spatial.pixel_to_angle((gb[0] + gb[2]) / 2, frame_width),
+                                   "dist_m": g_est.metres,
+                                   "max_m": g_est.high if g_est.upper_bound_only else None,
+                                   "filled": distance.clipped_edges(gb, frame_width, frame_height) >= {"left", "right"}})
+
+                dist_feet = distance.feet_or_none(est)     # None when unknown
+                dist_phrase = distance.phrase(est)         # a range or a band, never false precision
+                if qa is not None:   # read-only copy of this sighting for questions (interactive/)
+                    qa.see(tid, winner_name, display_name, verified if winner_name == "person" else None,
+                           (x1, y1, x2, y2), crop, dist_phrase, est.metres, frame_width, frame_height)
+
+                # Update Live Memory (Roadmap E4: every observation gets a WORLD angle)
+                if camera_is_stable and display_name == "Person":
+                    # unnamed people are counted per track, not merged under one name
+                    live_people[tid] = {"last_seen": current_time, "zone": zone, "dist_phrase": dist_phrase}
+                elif camera_is_stable:
+                    is_trackable = entity_settled
+                    obs_angle = spatial.world_angle(center_x, frame_width, cumulative_camera_heading)
+
+                    live_memory[display_name] = {
+                        "last_zone": zone,
+                        "last_seen": current_time,
+                        "dist_feet": dist_feet,
+                        "dist_phrase": dist_phrase,
+                        "last_x": center_x,
+                        "last_y": center_y,
+                        "world_angle": obs_angle,
                         "category": winner_name,
-                        "center_x": center_x,     # where it is, for "this is my cup" (personal/)
                     }
 
-                # Check if this tracklet is locked to a custom item OF THIS SAME CATEGORY!
-                is_custom_item = False
-                if tid in track_locked_identities and not personal_items.enabled:
-                    locked_name = track_locked_identities[tid].lower()
-                    if locked_name in known_objects and known_objects[locked_name]["category"] == winner_name:
-                        display_name = track_locked_identities[tid]
-                        is_custom_item = True
-                    else:
-                        del track_locked_identities[tid]
+                    if is_trackable:
+                        # Events and SQLite writes happen once per frame below (E2)
+                        frame_observations[display_name] = {
+                            "zone": zone, "world_angle": obs_angle,
+                            "x": center_x, "y": center_y, "dist_feet": dist_feet,
+                            "box": (x1, y1, x2, y2), "category": winner_name,   # for whereabouts/
+                            "tid": tid,                                          # for changes/ ("looks like yours")
+                        }
 
-                if not is_custom_item:
-                    custom_match = custom_item_for_track(tid, crop, winner_name, center_x, current_time)
-                    if custom_match:
-                        display_name = custom_match.title()
-                        track_locked_identities[tid] = display_name
-                        is_custom_item = True
-                    else:
-                        # Roadmap E1: stable identity. Colour is voted over many
-                        # frames and the name is frozen once settled, so one
-                        # physical object keeps ONE memory record (identity.py).
-                        sig = get_unified_chroma_signature(crop) if crop.size > 0 else None
-                        color_now = get_dominant_color_name(crop) if crop.size > 0 else ""
-                        eid = resolver.resolve(tid, winner_name, sig, color_now,
-                                               (center_x, center_y), current_time,
-                                               learn=camera_is_stable)
-                        display_name = resolver.display_label(eid, winner_name) if eid else winner_name.capitalize()
-                        entity_settled = eid is not None and resolver.name_of(eid) is not None
+                # Visual Rendering
+                if is_custom_item:
+                    box_color = (0, 255, 120)  # Green: Personal item or known person!
+                elif winner_name == "person":
+                    box_color = (0, 165, 255)  # Orange: Unfamiliar person
+                else:
+                    box_color = (0, 220, 255)  # Cyan: Color-tagged generic object
 
-            # "Find my ..." guidance: the detector's own box (not ByteTrack's
-            # Kalman-smoothed one, which lags behind while you walk or turn)
-            gb = raw_detection_box(cand["box"], cand["conf"], cand["cls_id"])
-            gb = (max(0, gb[0]), max(0, gb[1]), min(frame_width, gb[2]), min(frame_height, gb[3]))
-            g_est = est if winner_name == "person" else distance.object_distance(
-                winner_name, gb, frame_width, frame_height, f_px, focal_unc=FOCAL_UNC)
-            guide_seen.append({"names": {display_name.lower(), winner_name}, "cls": winner_name,
-                               "person": verified if winner_name == "person" else None,
-                               "angle": spatial.pixel_to_angle((gb[0] + gb[2]) / 2, frame_width),
-                               "dist_m": g_est.metres,
-                               "max_m": g_est.high if g_est.upper_bound_only else None,
-                               "filled": distance.clipped_edges(gb, frame_width, frame_height) >= {"left", "right"}})
+                tag_status = f"({dist_phrase})" if camera_is_stable else "(CAM MOVING)"
+                cv2.rectangle(frame, (x1, y1), (x2, y2), box_color, 2)
+                cv2.putText(
+                    frame, 
+                    f"{display_name} {tag_status}", 
+                    (x1, max(25, y1 - 8)), 
+                    cv2.FONT_HERSHEY_SIMPLEX, 
+                    0.55, 
+                    box_color,
+                    2
+                )
 
-            dist_feet = distance.feet_or_none(est)     # None when unknown
-            dist_phrase = distance.phrase(est)         # a range or a band, never false precision
-            if qa is not None:   # read-only copy of this sighting for questions (interactive/)
-                qa.see(tid, winner_name, display_name, verified if winner_name == "person" else None,
-                       (x1, y1, x2, y2), crop, dist_phrase, est.metres, frame_width, frame_height)
+        # -------------------------------------------------------------
+        # SUB-SYSTEM D.1: EVENTS, MEMORY WRITES & NOTIFICATIONS (Roadmap E2/E3)
+        # The state machine in events.py waits GONE_AFTER_S before declaring
+        # an item gone, and tells "gone" apart from "you turned away"
+        # (OUT_OF_VIEW) using the heading. SQLite is written on events, and
+        # otherwise at most once per second per item (was: every frame).
+        # -------------------------------------------------------------
+        new_events = event_tracker.update(frame_observations, current_time,
+                                          camera_is_stable, cumulative_camera_heading)
+        moved_now = set()
+        for ev in new_events:
+            handle_event(ev)
+            if ev["type"] == "MOVED":
+                moved_now.add(ev["name"])
 
-            # Update Live Memory (Roadmap E4: every observation gets a WORLD angle)
-            if camera_is_stable and display_name == "Person":
-                # unnamed people are counted per track, not merged under one name
-                live_people[tid] = {"last_seen": current_time, "zone": zone, "dist_phrase": dist_phrase}
-            elif camera_is_stable:
-                is_trackable = entity_settled
-                obs_angle = spatial.world_angle(center_x, frame_width, cumulative_camera_heading)
+        if camera_is_stable:
+            event_names = {ev["name"] for ev in new_events}
+            for name, obs in frame_observations.items():
+                if name in event_names or current_time - last_db_write.get(name, 0) >= DB_WRITE_INTERVAL_S:
+                    memory_db.save_object_observation(
+                        name.lower(), obs["zone"], obs["x"], obs["y"],
+                        status="MOVED" if name in moved_now else "VISIBLE",
+                        world_angle=obs["world_angle"], session_id=SESSION_ID,
+                        dist_feet=obs["dist_feet"], seen_at=current_time)
+                    last_db_write[name] = current_time
+                    if home_map is not None:
+                        try:
+                            cur_room = home_map.current_room(current_time)
+                            if cur_room and "id" in cur_room:
+                                change_watch.on_room(name.lower(), obs.get("category"),
+                                                     home_map.objects.get(name.lower()), cur_room,
+                                                     current_time, obs.get("zone"))
+                                home_map.objects.set(name.lower(), cur_room["id"], session_id=SESSION_ID, now=current_time)
+                        except Exception:
+                            pass
+        item_whereabouts.observe(frame_observations, current_time, frame_width, frame_height, camera_is_stable)
+        personal_items.end_frame(current_time, camera_is_stable)
+        turn_estimator.note_seen(frame_observations)
+        if home_map is not None:   # room views while teaching + which room this is (mapping/, every 10th steady frame)
+            map_msg = home_map.observe(raw_frame, boxes, model.names, cumulative_camera_heading, camera_is_stable,
+                                       current_time, can_speak=not is_listening and not is_speaking())
+            if map_msg:
+                speak(map_msg)
 
-                live_memory[display_name] = {
-                    "last_zone": zone,
-                    "last_seen": current_time,
-                    "dist_feet": dist_feet,
-                    "dist_phrase": dist_phrase,
-                    "last_x": center_x,
-                    "last_y": center_y,
-                    "world_angle": obs_angle,
-                    "category": winner_name,
-                }
+        # Persist newly named object identities (rare) and free old track buffers
+        for eid, ent in resolver.pop_dirty():
+            if ent.get("name"):
+                memory_db.save_entity(eid, ent["name"], ent["category"], ent["color"], ent["sig"], ent["last_seen"])
+        resolver.prune_tracks(current_time)
+        person_gate.prune(current_time)
+        for old_tid in [t for t, (ts, _) in face_eye_px.items() if current_time - ts > 3]:
+            del face_eye_px[old_tid]
+        if enrolment is not None and enrol_candidates:
+            # the biggest clear face this frame, whatever its track id (see Enrolment)
+            _, enrol_tid, enrol_emb = max(enrol_candidates, key=lambda c: c[0])
+            enrolment.add(enrol_emb)
+            enrolment.track_id = enrol_tid
+        if enrolment is not None and enrolment.finished(current_time):
+            finish_enrolment(current_time)
+        for old_tid in [t for t, d in live_people.items() if current_time - d["last_seen"] > 5]:
+            del live_people[old_tid]
 
-                if is_trackable:
-                    # Events and SQLite writes happen once per frame below (E2)
-                    frame_observations[display_name] = {
-                        "zone": zone, "world_angle": obs_angle,
-                        "x": center_x, "y": center_y, "dist_feet": dist_feet,
-                        "box": (x1, y1, x2, y2), "category": winner_name,   # for whereabouts/
-                        "tid": tid,                                          # for changes/ ("looks like yours")
-                    }
+        # "Find my ..." guidance: feed it this frame's sightings of the target.
+        # Only on frames where a detector ran (a skipped frame is not "not seen").
+        if should_run_yolo:
+            last_guide_seen = (current_time, guide_seen)
+            if qa is not None:
+                qa.frame_done(current_time, frame_width, frame_height, frame_gray)
+            if guide.active and guide_target["kind"] in ("item", "person"):
+                guide.observe(current_time, [o for o in guide_seen if guide_matches(o)], cumulative_camera_heading)
+        if guide.active and guide_target["kind"] in ("door", "stairs") and scene_hazards is not None \
+                and scene_objects.last_update == current_time:
+            guide.observe(current_time, [
+                {"angle": spatial.pixel_to_angle((o.box[0] + o.box[2]) / 2, frame_width),
+                 "dist_m": o.current_distance(current_time), "max_m": None, "filled": o.filled}
+                for o in scene_objects.visible(current_time) if o.cls == guide_target["kind"]],
+                cumulative_camera_heading)
 
-            # Visual Rendering
-            if is_custom_item:
-                box_color = (0, 255, 120)  # Green: Personal item or known person!
-            elif winner_name == "person":
-                box_color = (0, 165, 255)  # Orange: Unfamiliar person
-            else:
-                box_color = (0, 220, 255)  # Cyan: Color-tagged generic object
+        # Roadmap E3: speak at most one (merged) announcement, only if it matters.
+        # While guiding, only safety alerts (P1) are spoken; other news waits.
+        # Reminders wait for silence and never talk over a safety warning, but are never dropped.
+        # Field test (17 Dec): a 2-minute reminder was never said. It was asked AFTER the
+        # news: each time SENSE went quiet, the next "Orange Chair is no longer in front of
+        # you" took the gap first, so the reminder waited forever. Now a due reminder goes
+        # before ordinary news (P2/P3); safety warnings (P1) still come first.
+        reminder_now = routine.tick(current_time, can_speak=not is_speaking() and not is_listening
+                                    and notifier.safety_clear())
+        if reminder_now:
+            speak(reminder_now)
+            spoken_now = reminder_now
+        else:
+            spoken_now = notifier.tick(camera_moving=is_camera_moving, hold=is_listening or guide.active)
+        if guide.active:
+            # Guidance never talks over anything and always yields to hazards:
+            # it speaks only when SENSE is silent and no safety alert is pending
+            # or was said in the last 2 s.
+            can_guide = (spoken_now is None and not is_speaking() and not is_listening
+                         and notifier.safety_clear())
+            cue = guide.poll(current_time, cumulative_camera_heading, can_speak=can_guide)
+            if cue:
+                print(f"🧭 Guide: {cue}")
+                speak(cue)
+        if qa is not None:   # held answers / local AI model reply; waits while a safety alert talks
+            qa.poll(current_time)
+        approach.prune(current_time)
+        # Stress test (10,000 frames): track_votes / track_conf kept one entry per
+        # ByteTrack id ever seen and never shrank. Forget ids unseen for 30 s.
+        for old_tid in [t for t, ts in track_last_seen.items() if current_time - ts > 30]:
+            del track_last_seen[old_tid]
+            track_votes.pop(old_tid, None)
+        for old_tid in [t for t in track_conf if t not in track_votes and t not in track_last_seen]:
+            del track_conf[old_tid]
 
-            tag_status = f"({dist_phrase})" if camera_is_stable else "(CAM MOVING)"
-            cv2.rectangle(frame, (x1, y1), (x2, y2), box_color, 2)
-            cv2.putText(
-                frame, 
-                f"{display_name} {tag_status}", 
-                (x1, max(25, y1 - 8)), 
-                cv2.FONT_HERSHEY_SIMPLEX, 
-                0.55, 
-                box_color,
-                2
-            )
+        # -------------------------------------------------------------
+        # SUB-SYSTEM E: HEADS-UP DISPLAY (HUD)
+        # -------------------------------------------------------------
+        heading_display = f"HEAD: {int(cumulative_camera_heading)}°"
+        if guide.active:
+            cv2.putText(frame, f"FINDING: {guide.label} ({guide.state})", (20, 65),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 200, 0), 2)
+        if is_camera_moving:
+            cv2.putText(frame, f"CAM MOVING ({heading_display})", (20, 35), 
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 255), 2)
+        elif is_listening:
+            cv2.putText(frame, "STATUS: LISTENING... SPEAK NOW!", (20, 35), 
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+        else:
+            cv2.putText(frame, f"SENSE BRAIN ACTIVE ({heading_display})", (20, 35), 
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 0), 2)
 
-    # -------------------------------------------------------------
-    # SUB-SYSTEM D.1: EVENTS, MEMORY WRITES & NOTIFICATIONS (Roadmap E2/E3)
-    # The state machine in events.py waits GONE_AFTER_S before declaring
-    # an item gone, and tells "gone" apart from "you turned away"
-    # (OUT_OF_VIEW) using the heading. SQLite is written on events, and
-    # otherwise at most once per second per item (was: every frame).
-    # -------------------------------------------------------------
-    new_events = event_tracker.update(frame_observations, current_time,
-                                      camera_is_stable, cumulative_camera_heading)
-    moved_now = set()
-    for ev in new_events:
-        handle_event(ev)
-        if ev["type"] == "MOVED":
-            moved_now.add(ev["name"])
+        if scene_hazards is not None:   # doors / stairs in purple
+            for hz_name, hx1, hy1, hx2, hy2 in scene_hazards.boxes:
+                cv2.rectangle(frame, (hx1, hy1), (hx2, hy2), (200, 0, 200), 2)
+                cv2.putText(frame, hz_name.title(), (hx1, max(15, hy1 - 8)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200, 0, 200), 2)
+            for (bx1, by1, _, _), label in door_ranger.hud_labels(current_time):   # estimated, not measured
+                cv2.putText(frame, label, (int(bx1), int(by1) + 22), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 0, 200), 2)
+        if ocr is not None:   # text boxes, only for a few seconds after "read this" / R
+            ocr.draw(frame, current_time)
+        if guardian_hooks is not None:   # dashboard sync + heartbeat (throttled inside)
+            guardian_hooks.per_frame(current_time, raw_frame, guardian_status)
+        if depth_overlay is not None:
+            depth_overlay.draw(frame)
+        cv2.imshow("SENSE Master Assistive System", frame)
 
-    if camera_is_stable:
-        event_names = {ev["name"] for ev in new_events}
-        for name, obs in frame_observations.items():
-            if name in event_names or current_time - last_db_write.get(name, 0) >= DB_WRITE_INTERVAL_S:
-                memory_db.save_object_observation(
-                    name.lower(), obs["zone"], obs["x"], obs["y"],
-                    status="MOVED" if name in moved_now else "VISIBLE",
-                    world_angle=obs["world_angle"], session_id=SESSION_ID,
-                    dist_feet=obs["dist_feet"], seen_at=current_time)
-                last_db_write[name] = current_time
-                if home_map is not None:
-                    try:
-                        cur_room = home_map.current_room(current_time)
-                        if cur_room and "id" in cur_room:
-                            change_watch.on_room(name.lower(), obs.get("category"),
-                                                 home_map.objects.get(name.lower()), cur_room,
-                                                 current_time, obs.get("zone"))
-                            home_map.objects.set(name.lower(), cur_room["id"], session_id=SESSION_ID, now=current_time)
-                    except Exception:
-                        pass
-    item_whereabouts.observe(frame_observations, current_time, frame_width, frame_height, camera_is_stable)
-    personal_items.end_frame(current_time, camera_is_stable)
-    turn_estimator.note_seen(frame_observations)
-    if home_map is not None:   # room views while teaching + which room this is (mapping/, every 10th steady frame)
-        map_msg = home_map.observe(raw_frame, boxes, model.names, cumulative_camera_heading, camera_is_stable,
-                                   current_time, can_speak=not is_listening and not is_speaking())
-        if map_msg:
-            speak(map_msg)
+        key = cv2.waitKey(1) & 0xFF
+        if key == ord('q'):
+            platform_audio.stop_speech()
+            break
+        elif key == ord(' '):
+            trigger_voice()
+        elif key == ord('r') and ocr is not None:   # read the text in front of the camera
+            speak(ocr.handle_command("read this", current_time))
 
-    # Persist newly named object identities (rare) and free old track buffers
-    for eid, ent in resolver.pop_dirty():
+except KeyboardInterrupt:
+    print("\nShutting down SENSE...")
+finally:
+    platform_audio.stop_speech()
+    # Save the learned appearance of every named object identity, then close the DB
+    for eid, ent in resolver.entities.items():
         if ent.get("name"):
             memory_db.save_entity(eid, ent["name"], ent["category"], ent["color"], ent["sig"], ent["last_seen"])
-    resolver.prune_tracks(current_time)
-    person_gate.prune(current_time)
-    for old_tid in [t for t, (ts, _) in face_eye_px.items() if current_time - ts > 3]:
-        del face_eye_px[old_tid]
-    if enrolment is not None and enrol_candidates:
-        # the biggest clear face this frame, whatever its track id (see Enrolment)
-        _, enrol_tid, enrol_emb = max(enrol_candidates, key=lambda c: c[0])
-        enrolment.add(enrol_emb)
-        enrolment.track_id = enrol_tid
-    if enrolment is not None and enrolment.finished(current_time):
-        finish_enrolment(current_time)
-    for old_tid in [t for t, d in live_people.items() if current_time - d["last_seen"] > 5]:
-        del live_people[old_tid]
+    personal_items.flush()
+    memory_db.close()
+    if ocr is not None:
+        ocr.close()
+    if qa is not None:
+        qa.close()
 
-    # "Find my ..." guidance: feed it this frame's sightings of the target.
-    # Only on frames where a detector ran (a skipped frame is not "not seen").
-    if should_run_yolo:
-        last_guide_seen = (current_time, guide_seen)
-        if qa is not None:
-            qa.frame_done(current_time, frame_width, frame_height, frame_gray)
-        if guide.active and guide_target["kind"] in ("item", "person"):
-            guide.observe(current_time, [o for o in guide_seen if guide_matches(o)], cumulative_camera_heading)
-    if guide.active and guide_target["kind"] in ("door", "stairs") and scene_hazards is not None \
-            and scene_objects.last_update == current_time:
-        guide.observe(current_time, [
-            {"angle": spatial.pixel_to_angle((o.box[0] + o.box[2]) / 2, frame_width),
-             "dist_m": o.current_distance(current_time), "max_m": None, "filled": o.filled}
-            for o in scene_objects.visible(current_time) if o.cls == guide_target["kind"]],
-            cumulative_camera_heading)
-
-    # Roadmap E3: speak at most one (merged) announcement, only if it matters.
-    # While guiding, only safety alerts (P1) are spoken; other news waits.
-    # Reminders wait for silence and never talk over a safety warning, but are never dropped.
-    # Field test (17 Dec): a 2-minute reminder was never said. It was asked AFTER the
-    # news: each time SENSE went quiet, the next "Orange Chair is no longer in front of
-    # you" took the gap first, so the reminder waited forever. Now a due reminder goes
-    # before ordinary news (P2/P3); safety warnings (P1) still come first.
-    reminder_now = routine.tick(current_time, can_speak=not is_speaking() and not is_listening
-                                and notifier.safety_clear())
-    if reminder_now:
-        speak(reminder_now)
-        spoken_now = reminder_now
-    else:
-        spoken_now = notifier.tick(camera_moving=is_camera_moving, hold=is_listening or guide.active)
-    if guide.active:
-        # Guidance never talks over anything and always yields to hazards:
-        # it speaks only when SENSE is silent and no safety alert is pending
-        # or was said in the last 2 s.
-        can_guide = (spoken_now is None and not is_speaking() and not is_listening
-                     and notifier.safety_clear())
-        cue = guide.poll(current_time, cumulative_camera_heading, can_speak=can_guide)
-        if cue:
-            print(f"🧭 Guide: {cue}")
-            speak(cue)
-    if qa is not None:   # held answers / local AI model reply; waits while a safety alert talks
-        qa.poll(current_time)
-    approach.prune(current_time)
-    # Stress test (10,000 frames): track_votes / track_conf kept one entry per
-    # ByteTrack id ever seen and never shrank. Forget ids unseen for 30 s.
-    for old_tid in [t for t, ts in track_last_seen.items() if current_time - ts > 30]:
-        del track_last_seen[old_tid]
-        track_votes.pop(old_tid, None)
-    for old_tid in [t for t in track_conf if t not in track_votes and t not in track_last_seen]:
-        del track_conf[old_tid]
-
-    # -------------------------------------------------------------
-    # SUB-SYSTEM E: HEADS-UP DISPLAY (HUD)
-    # -------------------------------------------------------------
-    heading_display = f"HEAD: {int(cumulative_camera_heading)}°"
-    if guide.active:
-        cv2.putText(frame, f"FINDING: {guide.label} ({guide.state})", (20, 65),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 200, 0), 2)
-    if is_camera_moving:
-        cv2.putText(frame, f"CAM MOVING ({heading_display})", (20, 35), 
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 255), 2)
-    elif is_listening:
-        cv2.putText(frame, "STATUS: LISTENING... SPEAK NOW!", (20, 35), 
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
-    else:
-        cv2.putText(frame, f"SENSE BRAIN ACTIVE ({heading_display})", (20, 35), 
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 0), 2)
-
-    if scene_hazards is not None:   # doors / stairs in purple
-        for hz_name, hx1, hy1, hx2, hy2 in scene_hazards.boxes:
-            cv2.rectangle(frame, (hx1, hy1), (hx2, hy2), (200, 0, 200), 2)
-            cv2.putText(frame, hz_name.title(), (hx1, max(15, hy1 - 8)),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200, 0, 200), 2)
-        for (bx1, by1, _, _), label in door_ranger.hud_labels(current_time):   # estimated, not measured
-            cv2.putText(frame, label, (int(bx1), int(by1) + 22), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 0, 200), 2)
-    if ocr is not None:   # text boxes, only for a few seconds after "read this" / R
-        ocr.draw(frame, current_time)
-    if guardian_hooks is not None:   # dashboard sync + heartbeat (throttled inside)
-        guardian_hooks.per_frame(current_time, raw_frame, guardian_status)
-    cv2.imshow("SENSE Master Assistive System", frame)
-
-    key = cv2.waitKey(1) & 0xFF
-    if key == ord('q'):
-        subprocess.run(["killall", "say"], stderr=subprocess.DEVNULL)
-        break
-    elif key == ord(' '):
-        trigger_voice()
-    elif key == ord('r') and ocr is not None:   # read the text in front of the camera
-        speak(ocr.handle_command("read this", current_time))
-
-# Save the learned appearance of every named object identity, then close the DB
-for eid, ent in resolver.entities.items():
-    if ent.get("name"):
-        memory_db.save_entity(eid, ent["name"], ent["category"], ent["color"], ent["sig"], ent["last_seen"])
-personal_items.flush()
-memory_db.close()
-if ocr is not None:
-    ocr.close()
-if qa is not None:
-    qa.close()
-
-camera_guard.release()
-cv2.destroyAllWindows()
+    camera_guard.release()
+    cv2.destroyAllWindows()

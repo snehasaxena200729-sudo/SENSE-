@@ -368,6 +368,8 @@ def run_server(port=8000, host="0.0.0.0"):
 
 
 def main(argv=None):
+    import platform_audio
+    platform_audio.ensure_utf8_console()
     ap = argparse.ArgumentParser(description="SENSE guardian dashboard")
     ap.add_argument("--host", default="0.0.0.0", help="0.0.0.0 = reachable on your Wi-Fi (default); "
                                                       "127.0.0.1 = this computer only")

@@ -122,11 +122,16 @@ class OllamaLLM:
         return self.state == "ready"
 
     def ask(self, system, prompt):
-        return self._curl("/api/generate", {
-            "model": self.model, "system": system, "prompt": prompt, "stream": False,
-            "keep_alive": C.LLM_KEEP_ALIVE,
-            "options": {"temperature": 0, "num_predict": C.LLM_MAX_TOKENS, "num_ctx": 2048},
-        })
+        try:
+            return self._curl("/api/generate", {
+                "model": self.model, "system": system, "prompt": prompt, "stream": False,
+                "keep_alive": C.LLM_KEEP_ALIVE,
+                "options": {"temperature": 0, "num_predict": C.LLM_MAX_TOKENS, "num_ctx": 2048},
+            })
+        except FileNotFoundError:
+            self.state = "off"
+            self.log("💬 Local AI model off: the curl program was not found.")
+            raise
 
     def close(self):
         for j in (self._probe, self._warm):

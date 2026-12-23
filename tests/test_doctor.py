@@ -62,14 +62,36 @@ class TestDoctor(unittest.TestCase):
         class R:
             stdout = ("Samantha            en_US    # Hello! My name is Samantha.\n"
                       "Lekha               hi_IN    # नमस्ते\n").encode("utf-8")
-        r = doctor.check_speech(runner=lambda *a, **k: R(), which=lambda n: "/usr/bin/say")
+        r = doctor.check_speech(runner=lambda *a, **k: R(), which=lambda n: "/usr/bin/say",
+                                platform_name="darwin")
         self.assertTrue(all(x.status == doctor.PASS for x in r), [(x.name, x.status) for x in r])
 
         class NoHindi:
             stdout = b"Samantha            en_US    # Hello\n"
-        r = doctor.check_speech(runner=lambda *a, **k: NoHindi(), which=lambda n: "/usr/bin/say")
+        r = doctor.check_speech(runner=lambda *a, **k: NoHindi(), which=lambda n: "/usr/bin/say",
+                                platform_name="darwin")
         self.assertEqual(status(r, "voice Hindi (Lekha)"), doctor.WARN)
-        self.assertEqual(doctor.check_speech(which=lambda n: None)[0].status, doctor.FAIL)
+        self.assertEqual(doctor.check_speech(which=lambda n: None, platform_name="darwin")[0].status, doctor.FAIL)
+
+    def test_speech_voices_windows(self):
+        class WinR:
+            stdout = "Microsoft David\ten-US\nMicrosoft Hemant\thi-IN\n".encode("utf-8")
+        r = doctor.check_speech(runner=lambda *a, **k: WinR(),
+                                which=lambda n: "C:\\ps.exe" if n == "powershell" else None,
+                                platform_name="win32")
+        self.assertTrue(all(x.status == doctor.PASS for x in r), [(x.name, x.status) for x in r])
+        self.assertEqual(next(x for x in r if x.name == "voice Hindi").detail, "Microsoft Hemant")
+
+        class WinEnOnly:
+            stdout = b"Microsoft David\ten-US\n"
+        r2 = doctor.check_speech(runner=lambda *a, **k: WinEnOnly(),
+                                 which=lambda n: "C:\\ps.exe" if n == "powershell" else None,
+                                 platform_name="win32")
+        self.assertEqual(status(r2, "voice Hindi"), doctor.WARN)
+        self.assertNotIn("macOS", doctor.show(r2))
+        fail = doctor.check_speech(which=lambda n: None, platform_name="win32")
+        self.assertEqual(fail[0].status, doctor.FAIL)
+        self.assertNotIn("run it on a Mac", fail[0].fix)
 
     def test_database_is_read_only_and_checked(self):
         with tempfile.TemporaryDirectory() as d:
@@ -104,6 +126,7 @@ class TestDoctor(unittest.TestCase):
             self.assertNotIn("987654321", text)
             self.assertEqual(doctor.check_guardian(env={}, base=d)[0].status, doctor.WARN)
 
+    @unittest.skipIf(os.name == "nt", "POSIX file mode bits do not apply on Windows")
     def test_private_dir_mode(self):
         with tempfile.TemporaryDirectory() as d:
             old = os.environ.get("SENSE_PRIVATE_DIR")
@@ -119,6 +142,20 @@ class TestDoctor(unittest.TestCase):
                 else:
                     os.environ["SENSE_PRIVATE_DIR"] = old
 
+    def test_private_dir_windows_note(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = os.environ.get("SENSE_PRIVATE_DIR")
+            os.environ["SENSE_PRIVATE_DIR"] = d
+            try:
+                r = doctor.check_private_dir(platform_name="win32")
+                self.assertEqual(r[0].status, doctor.PASS)
+                self.assertIn("Windows NTFS", r[0].detail)
+            finally:
+                if old is None:
+                    os.environ.pop("SENSE_PRIVATE_DIR", None)
+                else:
+                    os.environ["SENSE_PRIVATE_DIR"] = old
+
     def test_packages_and_summary(self):
         def importer(name):
             if name == "pyaudio":
@@ -127,10 +164,14 @@ class TestDoctor(unittest.TestCase):
             class M:
                 __version__ = "4.9.0" if name == "cv2" else "1.0"
             return M
-        r = doctor.check_packages(importer)
+        r = doctor.check_packages(importer, platform_name="darwin")
         self.assertEqual(status(r, "package PyAudio"), doctor.FAIL)
         self.assertIn("portaudio", next(x for x in r if x.name == "package PyAudio").fix)
         self.assertEqual(status(r, "package opencv-python"), doctor.PASS)
+
+        rw = doctor.check_packages(importer, platform_name="win32")
+        self.assertNotIn("brew", next(x for x in rw if x.name == "package PyAudio").fix)
+        self.assertIn("WINDOWS.md", next(x for x in rw if x.name == "package PyAudio").fix)
 
         def old_cv(name):
             class M:

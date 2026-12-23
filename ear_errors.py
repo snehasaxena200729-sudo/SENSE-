@@ -16,13 +16,13 @@ A successful recording resets the count. It never raises and keeps no audio.
 The exception is printed to the console for debugging, never spoken.
 """
 
+import platform_audio
+
 MIC_GUIDE_AFTER = 2
 
 TRANSCRIBE_FAIL = "Sorry, I had trouble understanding that. Please try again."
 MIC_FAIL = "Sorry, I couldn't use the microphone. Press space to try again."
-MIC_GUIDE = ("I still can't use the microphone. Check that it is connected, and that "
-             "Terminal is allowed to use it in System Settings, Privacy and Security, "
-             "Microphone. Obstacle warnings still work.")
+MIC_GUIDE = platform_audio.mic_guide_message()
 
 
 class EarErrors:

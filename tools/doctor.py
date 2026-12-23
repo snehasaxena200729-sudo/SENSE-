@@ -36,6 +36,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+import platform_audio  # noqa: E402
+
 PASS, WARN, FAIL = "PASS", "WARN", "FAIL"
 MARK = {PASS: "✓", WARN: "!", FAIL: "✗"}
 
@@ -60,11 +62,21 @@ PACKAGES = [  # (import name, pip name, required)
     ("lap", "lap", False),
     ("speech_recognition", "SpeechRecognition", True),
     ("whisper", "openai-whisper", True),
+    ("soundfile", "soundfile", True),
     ("pyaudio", "PyAudio", True),
 ]
 
 
-def check_packages(importer=importlib.import_module):
+def _can_import(importer, mod):
+    try:
+        importer(mod)
+        return True
+    except Exception:              # noqa: BLE001
+        return False
+
+
+def check_packages(importer=importlib.import_module, platform_name=None):
+    win = platform_audio.is_windows(platform_name)
     out = []
     for mod, pip, required in PACKAGES:
         try:
@@ -78,15 +90,28 @@ def check_packages(importer=importlib.import_module):
                     continue
             out.append(Result(f"package {pip}", PASS, ver or "installed"))
         except Exception as e:     # noqa: BLE001  ImportError, or a broken install
+            if pip == "PyAudio" and win and _can_import(importer, "sounddevice"):
+                out.append(Result("package PyAudio", WARN,
+                                  "not installed; using sounddevice fallback",
+                                  "Optional: pip install PyAudio (see docs/WINDOWS.md)"))
+                continue
             fix = f"pip install {pip}"
             if pip == "PyAudio":
-                fix = "brew install portaudio && pip install PyAudio"
+                fix = ("pip install sounddevice PyAudio (see docs/WINDOWS.md)"
+                       if win else "brew install portaudio && pip install PyAudio")
             out.append(Result(f"package {pip}", FAIL if required else WARN,
                               f"not importable ({type(e).__name__})", fix))
-    tess = shutil.which("tesseract")
+    try:
+        from ocr.config import OCRConfig
+        from ocr.ocr_engine import find_tesseract
+        tess = find_tesseract(OCRConfig())
+    except Exception:              # noqa: BLE001
+        tess = shutil.which("tesseract")
+    tess_fix = (r"Install Tesseract for Windows into C:\Program Files\Tesseract-OCR"
+                if win else "brew install tesseract")
     out.append(Result("tesseract (text reading)", PASS if tess else WARN,
                       "installed" if tess else "not installed: 'read this' will not work",
-                      "" if tess else "brew install tesseract"))
+                      "" if tess else tess_fix))
     return out
 
 
@@ -109,7 +134,11 @@ def check_models(home=os.path.expanduser("~")):
     else:
         out.append(Result("model Whisper (English: tiny)", WARN, "not cached: downloaded on the first run",
                           "Run SENSE once with internet."))
-    hindi = os.environ.get("SENSE_WHISPER_MODEL_HINDI", "small")
+    try:
+        from language_config import DEFAULT_HINDI_MODEL
+    except Exception:              # noqa: BLE001
+        DEFAULT_HINDI_MODEL = "medium"
+    hindi = os.environ.get("SENSE_WHISPER_MODEL_HINDI", DEFAULT_HINDI_MODEL)
     if hindi in have:
         out.append(Result(f"model Whisper (Hindi: {hindi})", PASS, "cached"))
     else:
@@ -135,20 +164,24 @@ def check_camera(index=0, opener=None):
         import cv2
     except ImportError:
         return [Result("camera", FAIL, "OpenCV is not installed", "pip install opencv-python")]
-    cap = (opener or cv2.VideoCapture)(index)
+    win = platform_audio.is_windows()
+    cap = opener(index) if opener is not None else platform_audio.open_video_capture(index, cv2)
     try:
         if not cap.isOpened():
-            return [Result("camera", FAIL, f"camera {index} does not open",
-                           "System Settings > Privacy & Security > Camera: allow Terminal "
-                           "(or your editor). Close other apps using the camera.")]
+            cam_fix = ("Windows Settings > Privacy & security > Camera: allow desktop apps. "
+                       "Close other apps using the camera."
+                       if win else "System Settings > Privacy & Security > Camera: allow Terminal "
+                                   "(or your editor). Close other apps using the camera.")
+            return [Result("camera", FAIL, f"camera {index} does not open", cam_fix)]
         frame = None
         for _ in range(10):                      # the first frames are often black
             ok, f = cap.read()
             if ok and f is not None:
                 frame = f
         if frame is None:
-            return [Result("camera", FAIL, "opens but gives no picture",
-                           "Unplug and replug the camera, or restart the Mac.")]
+            restart_msg = ("Unplug and replug the camera, or restart the computer."
+                           if win else "Unplug and replug the camera, or restart the Mac.")
+            return [Result("camera", FAIL, "opens but gives no picture", restart_msg)]
         h, w = frame.shape[:2]
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         bright = float(gray.mean())
@@ -170,41 +203,54 @@ def check_camera(index=0, opener=None):
         cap.release()
 
 
-def check_microphone(lister=None):
+def check_microphone(lister=None, platform_name=None):
+    win = platform_audio.is_windows(platform_name)
     try:
         if lister is None:
-            import speech_recognition as sr
-            lister = sr.Microphone.list_microphone_names
-        names = lister()
+            names = platform_audio.list_microphones()
+        else:
+            names = lister()
     except Exception as e:  # noqa: BLE001
-        return [Result("microphone", FAIL, f"cannot list microphones ({type(e).__name__})",
-                       "brew install portaudio && pip install PyAudio")]
+        fix = ("pip install sounddevice PyAudio (see docs/WINDOWS.md)"
+               if win else "brew install portaudio && pip install PyAudio")
+        return [Result("microphone", FAIL, f"cannot list microphones ({type(e).__name__})", fix)]
     if not names:
-        return [Result("microphone", FAIL, "no input device",
-                       "Plug in a microphone; allow Terminal in System Settings > Privacy > Microphone.")]
+        perm_fix = ("Plug in a microphone; allow desktop apps in Windows Settings > Privacy & security > Microphone."
+                    if win else "Plug in a microphone; allow Terminal in System Settings > Privacy > Microphone.")
+        return [Result("microphone", FAIL, "no input device", perm_fix)]
     return [Result("microphone", PASS, f"{len(names)} device(s), e.g. {names[0]}")]
 
 
-def check_speech(runner=subprocess.run, which=shutil.which):
-    if not which("say"):
+def check_speech(runner=subprocess.run, which=shutil.which, platform_name=None):
+    win = platform_audio.is_windows(platform_name)
+    if not platform_audio.has_speech(platform=platform_name, which=which):
+        if win:
+            return [Result("speech", FAIL, "Windows PowerShell speech not found",
+                           "Ensure Windows PowerShell (powershell.exe) is available on PATH.")]
         return [Result("speech", FAIL, "macOS `say` not found", "SENSE speaks with macOS `say`: run it on a Mac.")]
     try:
-        from multilingual_tts import HINDI_VOICE, parse_voice_list
-        r = runner(["say", "-v", "?"], capture_output=True, timeout=10)
-        out = r.stdout.decode("utf-8", errors="replace") if isinstance(r.stdout, bytes) else (r.stdout or "")
-        voices = parse_voice_list(out)
+        from multilingual_tts import HINDI_VOICE
+        voices = platform_audio.list_voices(platform=platform_name, run_fn=runner)
     except Exception as e:  # noqa: BLE001
         return [Result("speech", WARN, f"could not list voices ({type(e).__name__})")]
-    res = [Result("speech", PASS, f"`say` with {len(voices)} voices")]
+    label = "Windows speech" if win else "`say`"
+    res = [Result("speech", PASS, f"{label} with {len(voices)} voices")]
     english = [v for v, loc in voices.items() if loc.lower().startswith("en")]
+    en_fix = ("Windows Settings > Time & language > Speech > Add voices"
+              if win else "System Settings > Accessibility > Spoken Content > System voice")
     res.append(Result("voice English", PASS if english else WARN,
                       english[0] if english else "no English voice",
-                      "" if english else "System Settings > Accessibility > Spoken Content > System voice"))
-    hindi = [v for v in voices if v.split(" (")[0].lower() == HINDI_VOICE.lower()]
-    res.append(Result(f"voice Hindi ({HINDI_VOICE})", PASS if hindi else WARN,
-                      hindi[0] if hindi else "not installed: Hindi mode will speak English",
-                      "" if hindi else "System Settings > Accessibility > Spoken Content > System voice > "
-                                       "Manage Voices > Hindi > Lekha"))
+                      "" if english else en_fix))
+    hindi = platform_audio.find_hindi_voice(voices, preferred=HINDI_VOICE, platform=platform_name)
+    if win:
+        res.append(Result("voice Hindi", PASS if hindi else WARN,
+                          hindi if hindi else "not installed: Hindi mode will speak English",
+                          "" if hindi else "Windows Settings > Time & language > Speech > Add voices > Hindi"))
+    else:
+        res.append(Result(f"voice Hindi ({HINDI_VOICE})", PASS if hindi else WARN,
+                          hindi if hindi else "not installed: Hindi mode will speak English",
+                          "" if hindi else "System Settings > Accessibility > Spoken Content > System voice > "
+                                           "Manage Voices > Hindi > Lekha"))
     return res
 
 
@@ -261,15 +307,20 @@ def check_guardian(env=None, base=None):
     if tg or sms:
         ways = ", ".join(w for w, on in (("Telegram", tg), ("SMS", sms)) if on)
         return [Result("guardian alerts", PASS, f"set: {ways}")]
-    return [Result("guardian alerts", WARN, "not set: SOS works on the Mac, but no guardian is messaged",
+    no_guard = ("not set: SOS works locally, but no guardian is messaged"
+                if platform_audio.is_windows() else "not set: SOS works on the Mac, but no guardian is messaged")
+    return [Result("guardian alerts", WARN, no_guard,
                    "Dashboard > Settings, or set SENSE_TELEGRAM_BOT_TOKEN and SENSE_TELEGRAM_CHAT_ID.")]
 
 
-def check_private_dir():
+def check_private_dir(platform_name=None):
     from guardian import paths
     d = paths.private_dir()
     if not os.path.isdir(d):
         return [Result("private data", PASS, "no private_data folder yet")]
+    if platform_audio.is_windows(platform_name):
+        return [Result("private data", PASS,
+                       "present (Windows NTFS: POSIX 0700 permissions do not apply; use a private user account)")]
     mode = stat.S_IMODE(os.stat(d).st_mode)
     if mode & 0o077:
         return [Result("private data", WARN, f"folder is readable by others (mode {mode:o})",
@@ -319,7 +370,8 @@ def show(results):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Is this Mac ready to run SENSE?")
+    platform_audio.ensure_utf8_console()
+    ap = argparse.ArgumentParser(description="Is this computer ready to run SENSE?")
     ap.add_argument("--quick", action="store_true", help="skip camera, microphone and voices")
     ap.add_argument("--camera", type=int, default=0)
     a = ap.parse_args(argv)

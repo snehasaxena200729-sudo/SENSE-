@@ -22,7 +22,7 @@ guardian) chooses Hindi, so replies never change language unpredictably.
 
 Listening (Whisper)
   english          -> exactly as before: model "tiny", language auto-detected.
-  hindi, hinglish  -> a multilingual model ("small" by default; set
+  hindi, hinglish  -> a multilingual model ("medium" by default; set
                       whisper_model_hindi to tiny/base/small/medium/turbo) that picks
                       English or Hindi for each question.
 Only one Whisper model is kept in memory: see release_other_models().
@@ -38,7 +38,7 @@ LANGUAGES = (ENGLISH, HINDI, HINGLISH)
 DEFAULT = ENGLISH
 
 ENGLISH_MODEL = "tiny"           # unchanged from before this feature
-DEFAULT_HINDI_MODEL = os.environ.get("SENSE_WHISPER_MODEL_HINDI", "small")
+DEFAULT_HINDI_MODEL = os.environ.get("SENSE_WHISPER_MODEL_HINDI", "medium")
 ALLOWED_MODELS = ("tiny", "base", "small", "medium", "turbo")
 WHISPER_LANGUAGE = "hindi"       # Whisper writes Devanagari; the normaliser reads both scripts
 # In Hindi/Hinglish mode Whisper picks English or Hindi per question ("auto"), so
@@ -93,7 +93,7 @@ def whisper_options(lang, get_setting=None):
         except Exception:   # noqa: BLE001
             pass
     if model not in ALLOWED_MODELS:
-        model = DEFAULT_HINDI_MODEL if DEFAULT_HINDI_MODEL in ALLOWED_MODELS else "small"
+        model = DEFAULT_HINDI_MODEL if DEFAULT_HINDI_MODEL in ALLOWED_MODELS else "medium"
     return {"model": model, "language": AUTO}
 
 

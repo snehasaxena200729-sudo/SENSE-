@@ -9,9 +9,22 @@ lap                  # needed by ByteTrack; install now so Ultralytics never pip
 opencv-python>=4.8   # 4.8+ needed for the face models (YuNet 2023). camera, Lucas-Kanade optical flow, histograms, HUD window
 numpy
 SpeechRecognition    # microphone capture + recognize_whisper wrapper
+soundfile            # needed by SpeechRecognition's recognize_whisper audio decoding
 openai-whisper       # local Whisper speech-to-text (weights cached in ~/.cache/whisper after first run)
-PyAudio              # PortAudio bindings used by SpeechRecognition's Microphone (macOS: brew install portaudio first)
+PyAudio              # PortAudio bindings (macOS: brew install portaudio first; Windows fallback: sounddevice)
 
-# System requirement (not pip): macOS `say` command for speech output.
-# Optional, for "read this" text reading (ocr/ folder): the Tesseract program.
-#   macOS: brew install tesseract      (no pip package needed; SENSE works without it)
+# System requirement (not pip):
+#   macOS:   built-in `say` command for speech output.
+#   Windows: built-in System.Speech via PowerShell (no extra pip package).
+#
+# Windows notes (see docs/WINDOWS.md for full steps):
+#   - PyAudio / microphone: if `pip install PyAudio` fails without Visual C++ Build
+#     Tools (for example on Python 3.14), `pip install sounddevice` installs a
+#     prebuilt wheel bundling PortAudio with no compiler needed; SENSE uses it
+#     automatically as a fallback.
+#   - openai-whisper: `pip install openai-whisper` (install `soundfile` and `ffmpeg`
+#     on PATH, e.g. `winget install Gyan.FFmpeg`).
+#   - Optional, for "read this" text reading (ocr/ folder): the Tesseract program.
+#       macOS:   brew install tesseract
+#       Windows: `winget install UB-Mannheim.TesseractOCR` -> C:\Program Files\Tesseract-OCR\tesseract.exe
+#   - Optional, for local free-form Q&A: Ollama for Windows (https://ollama.com).

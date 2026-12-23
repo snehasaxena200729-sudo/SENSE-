@@ -57,3 +57,6 @@ ocr_testset/
 
 # Door distance tape-measure results (tools/door_distance_test.py)
 door_distance_results.csv
+
+# Local virtual environment
+.venv/

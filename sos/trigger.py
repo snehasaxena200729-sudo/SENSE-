@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 
+import platform_audio
 from guardian import paths
 from sos import config, store
 
@@ -22,7 +23,7 @@ def spawn_dispatch(db_path, alert_id, private_base=None):
     if private_base:
         cmd += ["--private-dir", private_base]
     return subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            stdin=subprocess.DEVNULL, start_new_session=True)
+                            stdin=subprocess.DEVNULL, **platform_audio.detached_popen_kwargs())
 
 
 def trigger(conn, db_path, source, detail, room=None, frame=None, snapshot_from=None, private_base=None,
@@ -47,7 +48,7 @@ def trigger(conn, db_path, source, detail, room=None, frame=None, snapshot_from=
                 saved = paths.write_private_jpeg(dest, frame, quality=85, max_width=1280)
             elif snapshot_from and os.path.isfile(snapshot_from):
                 shutil.copyfile(snapshot_from, dest)
-                os.chmod(dest, 0o600)
+                paths._chmod(dest, 0o600)
                 saved = True
             if saved:
                 store.set_snapshot(conn, alert["id"], fname)

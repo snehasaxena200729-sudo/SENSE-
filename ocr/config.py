@@ -17,7 +17,9 @@ class OCRConfig:
     tesseract_cmd: str = "tesseract"
     tesseract_search_paths: tuple = ("/opt/homebrew/bin/tesseract",   # Apple Silicon Homebrew
                                      "/usr/local/bin/tesseract",      # Intel Homebrew
-                                     "/usr/bin/tesseract")            # Linux
+                                     "/usr/bin/tesseract",            # Linux
+                                     r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+                                     r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe")
     language: str = "eng"
     # Page segmentation modes, tried in order until one finds text:
     #   3  = fully automatic layout (finds a clean single sign/label best)

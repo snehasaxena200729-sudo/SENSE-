@@ -35,7 +35,18 @@ def find_tesseract(config):
     found = shutil.which(config.tesseract_cmd)
     if found:
         return found
-    for path in config.tesseract_search_paths:
+    candidates = list(config.tesseract_search_paths)
+    tessdata = os.environ.get("TESSDATA_PREFIX")
+    if tessdata:
+        norm = os.path.normpath(tessdata)
+        parent = os.path.dirname(norm)
+        candidates.extend([
+            os.path.join(norm, "tesseract.exe"),
+            os.path.join(parent, "tesseract.exe"),
+            os.path.join(norm, "tesseract"),
+            os.path.join(parent, "tesseract"),
+        ])
+    for path in candidates:
         if os.path.isfile(path) and os.access(path, os.X_OK):
             return path
     return None
