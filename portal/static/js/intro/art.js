@@ -80,6 +80,14 @@ function glow(ctx, x, y, radius, colour = '255, 208, 120') {
   ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
 }
 
+function drawChair(ctx, r, dx, alpha) {
+  wash(ctx, r, [[190 + dx, 90], [250 + dx, 80], [268 + dx, 390], [215 + dx, 392]], '#b9a283', alpha, 7);
+  wash(ctx, r, [[205 + dx, 360], [455 + dx, 360], [465 + dx, 412], [205 + dx, 415]], '#cbb796', alpha, 7);
+  for (const x of [230, 440]) {
+    wash(ctx, r, [[x + dx - 14, 405], [x + dx + 14, 405], [x + dx + 8, 590], [x + dx - 8, 590]], '#a9906e', alpha, 5);
+  }
+}
+
 const painters = {
   moon() {
     const [c, ctx] = canvas(512, 512);
@@ -157,20 +165,19 @@ const painters = {
     gold(ctx, r, ring(285, 232, 30, 30, 30).concat([[315, 232]]), 9, 1);
     gold(ctx, r, [[315, 240], [400, 256], [398, 272]], 9, 1);
     gold(ctx, r, [[372, 252], [368, 270]], 9, 1);
-    star(ctx, 420, 150, 30);
     return c;
   },
   chair() {
     const [c, ctx] = canvas(640, 640);
+    drawChair(ctx, rng(23), 40, 0.2);
+    gold(ctx, rng(24), [[232, 90], [290, 85], [308, 360], [495, 362], [503, 408]], 4);
+    return c;
+  },
+  // Where the chair used to stand.
+  chair_ghost() {
+    const [c, ctx] = canvas(640, 640);
     const r = rng(23);
-    const draw = (dx, alpha) => {
-      wash(ctx, r, [[190 + dx, 90], [250 + dx, 80], [268 + dx, 390], [215 + dx, 392]], '#b9a283', alpha, 7);
-      wash(ctx, r, [[205 + dx, 360], [455 + dx, 360], [465 + dx, 412], [205 + dx, 415]], '#cbb796', alpha, 7);
-      for (const x of [230, 440]) wash(ctx, r, [[x + dx - 14, 405], [x + dx + 14, 405], [x + dx + 8, 590], [x + dx - 8, 590]], '#a9906e', alpha, 5);
-    };
-    draw(-105, 0.05);
-    draw(40, 0.2);
-    gold(ctx, r, [[232, 90], [290, 85], [308, 360], [495, 362], [503, 408]], 4);
+    drawChair(ctx, r, -105, 0.05);
     for (let i = 0; i < 6; i += 1) gold(ctx, r, [[86 + i * 24, 614], [98 + i * 24, 614]], 4, 1);
     return c;
   },
@@ -214,11 +221,10 @@ const painters = {
     gold(ctx, r, [[130, 478], [638, 478]], 4, 2);
     for (const x of [262, 384, 506]) gold(ctx, r, [[x, 514], [x, 676]], 2, 2);
     for (const x of [201, 323, 445, 567]) gold(ctx, r, [[x - 18, 545], [x + 18, 545]], 5, 1);
-    // kettle and steam
+    // kettle
     wash(ctx, r, [[434, 476], [446, 414], [470, 398], [508, 398], [534, 416], [546, 476]], '#b5946a', 0.26, 4);
     gold(ctx, r, [[450, 414], [462, 370], [516, 370], [530, 416]], 4, 1);
     gold(ctx, r, [[540, 440], [578, 408]], 6, 1);
-    for (const dx of [0, 20]) gold(ctx, r, [[584 + dx, 398], [596 + dx, 374], [580 + dx, 352], [594 + dx, 326]], 2, 3);
     // bowl of fruit
     for (const [x, y] of [[214, 450], [248, 446], [232, 428]]) wash(ctx, r, ring(x, y, 19, 19), '#d9a86c', 0.24, 2);
     wash(ctx, r, [[180, 450], [284, 450], [264, 478], [200, 478]], '#a98f6b', 0.26, 3);
@@ -249,17 +255,25 @@ const painters = {
     ctx.lineCap = 'round';
     for (const x of [297, 343]) { ctx.beginPath(); ctx.arc(x, 264, 9, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke(); }
     ctx.beginPath(); ctx.arc(320, 292, 18, Math.PI * 0.2, Math.PI * 0.8); ctx.stroke();
-    // an arm raised in greeting
-    wash(ctx, r, [[390, 420], [462, 462], [512, 372], [486, 356], [450, 420], [402, 390]], '#d8c2a0', 0.26, 4);
-    wash(ctx, r, ring(505, 342, 22, 28), '#ebcbaa', 0.34, 3);
     gold(ctx, r, [[262, 372], [210, 470], [182, 720]], 3.5, 4);
     gold(ctx, r, [[378, 372], [430, 470], [458, 720]], 3.5, 4);
     gold(ctx, r, [[268, 380], [318, 408], [374, 380]], 4, 2);
     gold(ctx, r, [[282, 390], [430, 690]], 2.5, 5);
-    for (const [x, y, sx, sy] of [[150, 110, 1, 1], [490, 110, -1, 1], [150, 420, 1, -1], [490, 420, -1, -1]]) {
+    return c;
+  },
+  person_arm() {
+    const [c, ctx] = canvas(640, 768);
+    const r = rng(44);
+    wash(ctx, r, [[390, 420], [462, 462], [512, 372], [486, 356], [450, 420], [402, 390]], '#d8c2a0', 0.26, 4);
+    wash(ctx, r, ring(505, 342, 22, 28), '#ebcbaa', 0.34, 3);
+    return c;
+  },
+  person_marks() {
+    const [c, ctx] = canvas(384, 384);
+    const r = rng(45);
+    for (const [x, y, sx, sy] of [[22, 37, 1, 1], [362, 37, -1, 1], [22, 347, 1, -1], [362, 347, -1, -1]]) {
       gold(ctx, r, [[x, y + 46 * sy], [x, y], [x + 46 * sx, y]], 6, 1);
     }
-    star(ctx, 545, 200, 26, 3);
     return c;
   },
   phone() {
@@ -269,11 +283,51 @@ const painters = {
     wash(ctx, r, [[225, 130], [415, 130], [420, 510], [220, 510]], '#cbb796', 0.2, 7);
     wash(ctx, r, [[245, 170], [395, 170], [397, 455], [243, 455]], '#fbf4ea', 0.4, 4);
     gold(ctx, r, [[222, 128], [418, 128], [422, 512], [218, 512], [222, 128]], 4);
-    wash(ctx, r, [[320, 370], [250, 300], [258, 252], [295, 246], [320, 275], [345, 246], [382, 252], [390, 300]], '#c98f72', 0.2, 4);
-    for (const k of [1, 2]) {
-      gold(ctx, r, ring(320, 320, 140 + k * 55, 140 + k * 55, 60).slice(52, 60).concat([[320 + 140 + k * 55, 320]]), 4, 1);
-      gold(ctx, r, ring(320, 320, 140 + k * 55, 140 + k * 55, 60).slice(22, 39), 4, 1);
-    }
+    return c;
+  },
+  heart() {
+    const [c, ctx] = canvas(256, 256);
+    const r = rng(32);
+    wash(ctx, r, [[128, 200], [52, 122], [62, 70], [100, 62], [128, 92], [156, 62], [194, 70], [204, 122]], '#c98f72', 0.24, 4);
+    return c;
+  },
+  // Small loose pieces: a circle of sound, a spark, a warm glow, steam, a snowflake.
+  ripple() {
+    const [c, ctx] = canvas(512, 512);
+    gold(ctx, rng(33), [...ring(256, 256, 240, 240, 72), [496, 256]], 5, 2);
+    return c;
+  },
+  spark() {
+    const [c, ctx] = canvas(128, 128);
+    star(ctx, 64, 64, 56, 5);
+    return c;
+  },
+  glow() {
+    const [c, ctx] = canvas(256, 256);
+    glow(ctx, 128, 128, 126);
+    return c;
+  },
+  steam() {
+    const [c, ctx] = canvas(128, 256);
+    const r = rng(34);
+    const line = [[60, 246], [78, 196], [48, 146], [76, 92], [58, 20]];
+    ctx.filter = 'blur(7px)';
+    ctx.globalAlpha = 0.7;
+    ctx.strokeStyle = '#cdbba0';
+    ctx.lineWidth = 22;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(60, 246);
+    ctx.bezierCurveTo(110, 170, 10, 120, 62, 20);
+    ctx.stroke();
+    ctx.filter = 'none';
+    ctx.globalAlpha = 1;
+    gold(ctx, r, line, 2, 4);
+    return c;
+  },
+  flake() {
+    const [c, ctx] = canvas(64, 64);
+    glow(ctx, 32, 32, 31, '255, 255, 255');
     return c;
   },
   home() {
@@ -281,12 +335,13 @@ const painters = {
     const r = rng(37);
     wash(ctx, r, ring(384, 560, 330, 60), '#e6dbcb', 0.18, 24);
     wash(ctx, r, [[200, 300], [568, 300], [570, 560], [198, 560]], '#dbc9ab', 0.2, 8);
+    wash(ctx, r, [[478, 145], [522, 145], [522, 250], [478, 230]], '#b59c78', 0.26, 3);
+    gold(ctx, r, [[472, 145], [528, 145]], 5, 1);
     wash(ctx, r, [[160, 305], [384, 130], [608, 305]], '#a9906e', 0.22, 9);
     gold(ctx, r, [[160, 305], [384, 130], [608, 305]], 5);
     gold(ctx, r, [[200, 305], [198, 560], [570, 560], [568, 305]], 3);
     for (const x of [275, 493]) { glow(ctx, x, 400, 90); gold(ctx, r, [[x - 30, 370], [x + 30, 370], [x + 30, 440], [x - 30, 440], [x - 30, 370]], 3, 1); }
     wash(ctx, r, [[345, 430], [423, 430], [423, 560], [345, 560]], '#8f7656', 0.22, 4);
-    star(ctx, 384, 85, 34, 3);
     return c;
   },
   // ---------------------------------------------------------- indoors
@@ -300,7 +355,10 @@ const painters = {
       ctx.globalAlpha = 0.45;
       gold(ctx, r, [[x, 0], [x, 1024]], 0.6, 1);
       ctx.globalAlpha = 1;
-      for (let y = 80; y < 1000; y += 190) star(ctx, x + 64, y + (x > 100 ? 95 : 0), 7, 1);
+    }
+    for (let y = 80; y < 1000; y += 190) {
+      star(ctx, 128, y, 7, 1);
+      for (const x of [0, 256]) star(ctx, x, y + 95, 7, 1);      // half on each edge, whole when tiled
     }
     return c;
   },
