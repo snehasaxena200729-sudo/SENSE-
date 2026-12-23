@@ -3,32 +3,34 @@
 // gaps in the walls, places are boxes. Sketch "up" (towards the TV cabinet) points away
 // from the camera; the main gate is at the front. Drawn only when something changes.
 import * as THREE from '../../vendor/three/three.module.min.js';
+import { ROOM_COLOURS } from './homemap_colours.js';
 import { OrbitControls } from '../../vendor/three/OrbitControls.js';
 
-export const ROOM_COLOURS = ['#3fa7a0', '#f5b94a', '#8b7cf6', '#22d3ee', '#34d399', '#f472b6', '#a3e635', '#fb923c'];
-const WALL = 0x9aa4b2;
+const WALL = 0xfff3dc;
+const PERSON = 0x4b3226, SEEN = 0xc8693f, WARNING = 0xf3bd55, TEST = 0x9b4a6b, WAY = 0x66753f;
+const CREAM = '#fff8ea', INK = '#3b2a20';
 const WALL_T = 0.1;          // metres
 const DOOR_H = 2.1;
 
 function itemColour(name) {
   const n = name.toLowerCase();
-  if (/bed/.test(n)) return 0x7c8cf8;
-  if (/sofa/.test(n)) return 0x5eb6ad;
+  if (/bed/.test(n)) return 0xa8708a;
+  if (/sofa/.test(n)) return 0x7b8a5a;
   if (/cupboard|almirah|wardrobe/.test(n)) return 0xb08968;
-  if (/washroom|bathroom|toilet/.test(n)) return 0x8fb8de;
-  if (/fridge/.test(n)) return 0xdde3ea;
-  if (/stove/.test(n)) return 0x444b57;
-  if (/slab|counter|sink/.test(n)) return 0xc9ced6;
-  if (/mandir|temple/.test(n)) return 0xf5b94a;
-  if (/pillar|column/.test(n)) return 0xb7bcc6;
-  if (/tv/.test(n)) return 0x2b3040;
+  if (/washroom|bathroom|toilet/.test(n)) return 0xb9c8bd;
+  if (/fridge/.test(n)) return 0xf4ece0;
+  if (/stove/.test(n)) return 0x54443b;
+  if (/slab|counter|sink/.test(n)) return 0xd9cbb5;
+  if (/mandir|temple/.test(n)) return 0xe09b3e;
+  if (/pillar|column/.test(n)) return 0xcdbda6;
+  if (/tv/.test(n)) return 0x3b2a20;
   return 0xa07c5b;              // tables and the rest: wood
 }
 
-function label(text, { size = 64, colour = '#e6e8ec', bg = 'rgba(11,17,32,0.78)' } = {}) {
+function label(text, { size = 64, colour = INK, bg = 'rgba(253,249,241,0.94)' } = {}) {
   const c = document.createElement('canvas');
   const ctx = c.getContext('2d');
-  const font = `600 ${size}px Inter, -apple-system, Segoe UI, Roboto, Arial, sans-serif`;
+  const font = `500 ${size}px "Sense Sans", system-ui, sans-serif`;
   ctx.font = font;
   const w = Math.ceil(ctx.measureText(text).width) + size * 0.8;
   const hgt = Math.ceil(size * 1.5);
@@ -64,15 +66,15 @@ export function createViewer(container, { onPick, onDrag, onFloor } = {}) {
   renderer.domElement.setAttribute('role', 'img');
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0b1120);
+  scene.background = new THREE.Color(0xf6ead6);
   const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 500);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.maxPolarAngle = Math.PI * 0.47;
   controls.minDistance = 2;
   controls.maxDistance = 80;
 
-  scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x1a2030, 1.6));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  scene.add(new THREE.HemisphereLight(0xfffaf0, 0xe0c8a8, 1.9));
+  const sun = new THREE.DirectionalLight(0xfff4e0, 1.5);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   scene.add(sun, sun.target);
@@ -146,8 +148,8 @@ export function createViewer(container, { onPick, onDrag, onFloor } = {}) {
       const here = meta.key === currentKey;
       const colour = new THREE.Color(ROOM_COLOURS[i % ROOM_COLOURS.length]);
       const floorMat = new THREE.MeshStandardMaterial({
-        color: colour.clone().multiplyScalar(here ? 0.75 : 0.42), roughness: 0.95,
-        emissive: here ? colour.clone().multiplyScalar(0.25) : new THREE.Color(0),
+        color: here ? colour : colour.clone().lerp(new THREE.Color(0xfff1cf), 0.45), roughness: 0.95,
+        emissive: here ? colour.clone().multiplyScalar(0.12) : new THREE.Color(0),
       });
       const floor = new THREE.Mesh(new THREE.BoxGeometry(X(r.w), 0.04, r.h * s), floorMat);
       floor.position.set(X(r.x + r.w / 2), -0.02, Z(r.y + r.h / 2));
@@ -209,13 +211,13 @@ export function createViewer(container, { onPick, onDrag, onFloor } = {}) {
           wallPicks.push(m);
         }
       }
-      const rl = label(meta.name.replace(/^\w/, (c) => c.toUpperCase()), { size: 80, colour: ROOM_COLOURS[i % ROOM_COLOURS.length] });
+      const rl = label(meta.name.replace(/^\w/, (c) => c.toUpperCase()), { size: 80, bg: 'rgba(253,249,241,0.98)' });
       rl.position.set(X(r.x + r.w / 2), H + 0.6, Z(r.y + r.h / 2));
       home.add(rl);
     });
 
     // every door gets a see-through handle, shown while moving doors
-    const handleMat = new THREE.MeshBasicMaterial({ color: 0xf5b94a, transparent: true, opacity: 0.6, depthTest: false, depthWrite: false });
+    const handleMat = new THREE.MeshBasicMaterial({ color: WARNING, transparent: true, opacity: 0.6, depthTest: false, depthWrite: false });
     for (const d of doors) {
       const geo = d.wall === 'x' ? new THREE.BoxGeometry(d.width * s, DOOR_H, 0.4) : new THREE.BoxGeometry(0.4, DOOR_H, d.width * s);
       const m = new THREE.Mesh(geo, handleMat);
@@ -228,12 +230,12 @@ export function createViewer(container, { onPick, onDrag, onFloor } = {}) {
 
     // outside doors (main gate, balcony): a coloured threshold and a name
     for (const d of doors.filter((x) => x.outside)) {
-      const mat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0b4a55 });
+      const mat = new THREE.MeshStandardMaterial({ color: SEEN, emissive: 0x4a1f0c });
       const geo = d.wall === 'x' ? new THREE.BoxGeometry(d.width * s, 0.03, 0.3) : new THREE.BoxGeometry(0.3, 0.03, d.width * s);
       const m = new THREE.Mesh(geo, mat);
       m.position.set(X(d.x), 0.02, Z(d.y));
       home.add(m);
-      const l = label(d.name.replace(/^\w/, (c) => c.toUpperCase()), { size: 48, colour: '#22d3ee' });
+      const l = label(d.name.replace(/^\w/, (c) => c.toUpperCase()), { size: 48 });
       l.position.set(X(d.x), DOOR_H + 0.2, Z(d.y));
       home.add(l);
       labels.push(l);
@@ -266,8 +268,8 @@ export function createViewer(container, { onPick, onDrag, onFloor } = {}) {
     }
 
     // walking paths on the floor, with their steps
-    const pathMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.75 });
-    const drawnMat = new THREE.MeshBasicMaterial({ color: 0xf5b94a, transparent: true, opacity: 0.9 });
+    const pathMat = new THREE.MeshBasicMaterial({ color: 0x8a6a4c, transparent: true, opacity: 0.75 });
+    const drawnMat = new THREE.MeshBasicMaterial({ color: 0xd98f24, transparent: true, opacity: 0.9 });
     for (const p of paths) {
       const ax = X(p.x1), az = Z(p.y1), bx = X(p.x2), bz = Z(p.y2);
       const len = Math.hypot(bx - ax, bz - az);
@@ -281,30 +283,30 @@ export function createViewer(container, { onPick, onDrag, onFloor } = {}) {
         dot.position.set(x, 0.035, z);
         home.add(dot);
       }
-      const l = label(String(p.steps), { size: 44, colour: p.drawn ? '#04121a' : '#e6e8ec', bg: p.drawn ? 'rgba(245,185,74,0.95)' : 'rgba(11,17,32,0.85)' });
+      const l = label(String(p.steps), { size: 44, bg: p.drawn ? 'rgba(243,189,85,0.96)' : undefined });
       l.position.set((ax + bx) / 2, 0.35, (az + bz) / 2);
       home.add(l);
     }
 
-    // where SENSE last placed the user
+    // where Sense last placed the user
     const cur = data.rooms.find((r) => r.key === currentKey);
     if (cur && layout.rooms[cur.key]) {
       const [sx, sy] = cur.stand;
       const g = new THREE.Group();
       const body = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 1.2, 24),
-        new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0e6b7a }));
+        new THREE.MeshStandardMaterial({ color: PERSON }));
       body.position.y = 0.6;
       const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 24, 16),
-        new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0e6b7a }));
+        new THREE.MeshStandardMaterial({ color: PERSON }));
       head.position.y = 1.4;
       const ring = new THREE.Mesh(new THREE.RingGeometry(0.4, 0.55, 40),
-        new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide, transparent: true, opacity: 0.6 }));
+        new THREE.MeshBasicMaterial({ color: PERSON, side: THREE.DoubleSide, transparent: true, opacity: 0.6 }));
       ring.rotation.x = -Math.PI / 2;
       ring.position.y = 0.03;
       g.add(body, head, ring);
       g.position.set(X(sx), 0, Z(sy));
       home.add(g);
-      const l = label('Here, as SENSE last knew', { size: 60, colour: '#04121a', bg: 'rgba(34,211,238,0.95)' });
+      const l = label('Last known place', { size: 60, colour: CREAM, bg: 'rgba(75,50,38,0.97)' });
       l.position.set(X(sx), 2.0, Z(sy));
       home.add(l);
     }
@@ -313,7 +315,7 @@ export function createViewer(container, { onPick, onDrag, onFloor } = {}) {
     const cx = X((minX + maxX) / 2), cz = Z((minY + maxY) / 2);
     const span = Math.max((maxX - minX), (maxY - minY)) * s;
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(span * 10, span * 10),
-      new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 1 }));
+      new THREE.ShadowMaterial({ color: 0x4b3226, opacity: 0.2 }));
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(cx, -0.05, cz);
     ground.receiveShadow = true;
@@ -447,61 +449,61 @@ export function createViewer(container, { onPick, onDrag, onFloor } = {}) {
       }
     };
     if (ov.test && ov.test.points && ov.test.points.length > 1) {
-      line(ov.test.points, 0xf472b6, 0.16, 0.06);
+      line(ov.test.points, TEST, 0.16, 0.06);
       const end = ov.test.points[ov.test.points.length - 1];
-      const l = label('Test route ends here', { size: 48, colour: '#1a0612', bg: 'rgba(244,114,182,0.95)' });
+      const l = label('Test route ends here', { size: 48, colour: CREAM, bg: 'rgba(155,74,107,0.97)' });
       l.position.set(X(end.x), 1.2, Z(end.y));
       overlay.add(l);
     }
     if (ov.route && ov.route.points && ov.route.points.length > 1) {
       const done = Math.max(0, Math.min(ov.route.done || 0, ov.route.points.length - 1));
-      if (done > 0) line(ov.route.points.slice(0, done + 1), 0x64748b, 0.14, 0.07, 0.8);
-      line(ov.route.points.slice(done), 0x34d399, 0.16, 0.08);
+      if (done > 0) line(ov.route.points.slice(0, done + 1), 0xb8a58a, 0.14, 0.07, 0.8);
+      line(ov.route.points.slice(done), WAY, 0.16, 0.08);
     }
     if (ov.person) {
       const g = new THREE.Group();
-      const mat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0e6b7a });
+      const mat = new THREE.MeshStandardMaterial({ color: PERSON });
       const body = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 1.2, 24), mat);
       body.position.y = 0.6;
       const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 24, 16), mat);
       head.position.y = 1.4;
       const ring = new THREE.Mesh(new THREE.RingGeometry(0.4, 0.55, 40),
-        new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide, transparent: true, opacity: 0.6 }));
+        new THREE.MeshBasicMaterial({ color: PERSON, side: THREE.DoubleSide, transparent: true, opacity: 0.6 }));
       ring.rotation.x = -Math.PI / 2;
       ring.position.y = 0.03;
       g.add(body, head, ring);
       g.position.set(X(ov.person.x), 0, Z(ov.person.y));
       overlay.add(g);
-      const l = label(ov.person.label || 'Here', { size: 60, colour: '#04121a', bg: 'rgba(34,211,238,0.95)' });
+      const l = label(ov.person.label || 'Here', { size: 60, colour: CREAM, bg: 'rgba(75,50,38,0.97)' });
       l.position.set(X(ov.person.x), 2.0, Z(ov.person.y));
       overlay.add(l);
     }
     for (const o of ov.objects || []) {
       const m = new THREE.Mesh(new THREE.SphereGeometry(0.13, 20, 14),
-        new THREE.MeshStandardMaterial({ color: 0xf472b6, emissive: 0x5b1236 }));
+        new THREE.MeshStandardMaterial({ color: SEEN, emissive: 0x4a1f0c }));
       m.position.set(X(o.x), 0.95, Z(o.y));
       m.userData = { kind: 'object', key: o.key, name: o.label };
       overlay.add(m);
       overlayPicks.push(m);
-      const l = label(o.label, { size: 50, colour: '#1a0612', bg: 'rgba(244,114,182,0.92)' });
+      const l = label(o.label, { size: 50, colour: CREAM, bg: 'rgba(148,60,23,0.95)' });
       l.position.set(X(o.x), 1.3, Z(o.y));
       overlay.add(l);
     }
     for (const hz of ov.hazards || []) {
       const g = new THREE.Group();
       const cone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.55, 3),
-        new THREE.MeshStandardMaterial({ color: 0xf5b94a, emissive: 0x5a3a05 }));
+        new THREE.MeshStandardMaterial({ color: WARNING, emissive: 0x5a3a05 }));
       cone.position.y = 0.28;
       cone.userData = { kind: 'hazard', key: hz.key, name: hz.label };
       const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.02, 24),
-        new THREE.MeshBasicMaterial({ color: 0xf5b94a, transparent: true, opacity: 0.35 }));
+        new THREE.MeshBasicMaterial({ color: 0xd98f24, transparent: true, opacity: 0.35 }));
       pad.position.y = 0.02;
       pad.userData = cone.userData;
       g.add(cone, pad);
       g.position.set(X(hz.x), 0, Z(hz.y));
       overlay.add(g);
       overlayPicks.push(cone, pad);
-      const l = label(hz.label, { size: 44, colour: '#241703', bg: 'rgba(245,185,74,0.95)' });
+      const l = label(hz.label, { size: 44, bg: 'rgba(243,189,85,0.97)' });
       l.position.set(X(hz.x), 0.9, Z(hz.y));
       overlay.add(l);
     }

@@ -211,12 +211,12 @@ a model of the home: every room a box with walls, every door a gap in a wall, an
 every place (the stove, the beds, the mandir, the pillar) a piece of furniture with
 a size and height. `mapping/home_model.py` does this; nothing needs to be drawn by hand.
 
-**On the guardian dashboard: Home Map.**
-- **3D view**: turn the house with a drag, zoom with scroll or pinch, tap a room or a
-  thing to see its size and what is in it. The cyan figure is the room SENSE last
+**On the guardian dashboard: Home.**
+- **House map** (3D): turn the house with a drag, zoom with scroll or pinch, tap a room or a
+  thing to see its size and what is in it. The brown figure is the room SENSE last
   placed the user in. Works without the internet (three.js is bundled in
   `portal/static/vendor/three`, MIT licence).
-- **Edit in 2D**: drag a room to move it (its furniture moves with it), drag a corner to
+- **Change the map** (2D): drag a room to move it (its furniture moves with it), drag a corner to
   resize it, drag a thing to move it, or type exact numbers. "Turn 90°" swaps a
   thing's width and depth. The dots are SENSE's walking spots: keep each inside its
   room, and the **Check** card says when one isn't. "One step" sets how long a step is
@@ -225,7 +225,7 @@ a size and height. `mapping/home_model.py` does this; nothing needs to be drawn 
   automatic shapes.
 
 **Moving things (3D or 2D).** In the 3D view turn on **Move things** and drag a piece of
-furniture across the floor (in Edit in 2D, just drag it). SENSE then asks:
+furniture across the floor (in Change the map, just drag it). SENSE then asks:
 1. *Did it really move in the house, or were you only fixing the drawing?* A drawing fix
    changes only the map.
 2. If it moved: *which walking spot is it nearest to, which way from there, and how many
@@ -239,7 +239,7 @@ rewritten, and "Undo" on the Moved things card puts a thing's directions back.
 
 **Moving rooms and walls.** In the 3D view pick **Move rooms** and drag a room's floor (its
 furniture comes along), or **Move walls** and drag a wall to make a room bigger or smaller.
-In Edit in 2D, drag a room, a wall or a corner. A wall that comes within about half a step
+In Change the map, drag a room, a wall or a corner. A wall that comes within about half a step
 of another room's wall snaps onto it, and SENSE asks: *one wall shared by both rooms, or two
 walls side by side?* The **Walls between rooms** card lists every pair of rooms that meet
 and lets you change this at any time (saved under `"joins"`). Moving a room does not move
@@ -252,7 +252,7 @@ questions as a move. After **Save map** SENSE knows it by name: "take me to the 
 "what is in the hall?". Added objects are kept under `"added"` and can be removed from the
 **Added objects** card.
 
-**Walking paths and steps.** In Edit in 2D pick **Walking paths**. Every path shows its
+**Walking paths and steps.** In Change the map pick **Walking paths**. Every path shows its
 number of steps. Click a path to change its steps (or go back to the floor plan's number);
 click a dot, then another dot or an empty place on the floor, to draw a new path. SENSE asks
 which way and how many of the user's steps, prefilled from the drawing. A path from one room
@@ -320,7 +320,7 @@ leaves a room unreachable, or joins it to another room without its door, is refu
 
 ### A new map from a floor plan picture
 
-Home Map → Floor plans → **New map from a picture** (`mapping/plan_from_image.py`):
+Home → Floor plans → **Upload a floor plan** (`mapping/plan_from_image.py`):
 
 1. `detect(jpeg)`: dark lines long enough to be walls are kept (letters and small marks
    dropped); wall ends that line up across a gap are joined so every room is a closed space;

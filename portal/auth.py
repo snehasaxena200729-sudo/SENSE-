@@ -105,7 +105,7 @@ def check_new_password(password, username=""):
     if len(password) > 256:
         raise AuthError("That password is too long.", 400)
     if username and password.lower() == username.lower():
-        raise AuthError("The password can't be the same as the username.", 400)
+        raise AuthError("The password can't be the same as the name.", 400)
     if len(set(password)) < 4:
         raise AuthError("That password is too easy to guess.", 400)
 
@@ -167,7 +167,7 @@ def login(conn, username, password, now=None):
                        (str(username or ""),)).fetchone()
     ok = verify_password(str(password or ""), row[1] if row else _dummy_hash())
     if not row or not ok:
-        raise AuthError("Wrong username or password.")
+        raise AuthError("That name or password is wrong.")
     token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
     with conn:
         conn.execute("DELETE FROM portal_sessions WHERE expires_at < ? OR last_seen < ?", (now, now - IDLE_TTL_S))

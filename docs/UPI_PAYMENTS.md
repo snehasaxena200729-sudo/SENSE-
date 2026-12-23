@@ -34,8 +34,8 @@ Both kinds of shop code are read: a UPI link (`upi://pay?pa=...&pn=...&am=...`) 
 
 ## The hand-off to the phone
 
-**With a linked phone (recommended).** On the guardian dashboard: **Settings → Phone for UPI
-payments → Link a phone**. Scan the code it shows with the user's phone camera (or open the
+**With a linked phone (recommended).** On the guardian dashboard: **Settings → Payments on
+their phone → Link a phone**. Scan the code it shows with the user's phone camera (or open the
 link), and add the page to the home screen. The phone and the SENSE computer must be on the
 same Wi-Fi, and `python portal/server.py` must be running.
 
@@ -133,7 +133,7 @@ Voice commands:
 | "Forget this shop" | Takes it off |
 | "Who do I trust?" | Lists the trusted payees |
 
-The guard commands work for 5 minutes after a scan. **Dashboard → Settings → Trusted payees**
+The guard commands work for 5 minutes after a scan. **Dashboard → Settings → People and shops they pay**
 adds family by name and UPI ID or phone number (a contact's phone-number UPI ID, like
 `9876543210@ybl`, counts as theirs). The payment history is built from payment messages and from
 Pay taps on the phone page, each payment counted once.

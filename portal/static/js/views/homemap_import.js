@@ -1,8 +1,10 @@
-// "New map from a picture": the guardian uploads a floor plan, SENSE finds the rooms and
-// doors (mapping/plan_from_image.py), the guardian checks and names them, and SENSE makes
+// "New map from a picture": the guardian uploads a floor plan, Sense finds the rooms and
+// doors (mapping/plan_from_image.py), the guardian checks and names them, and Sense makes
 // its walking plan and the 2D / 3D map from them. The map in use before is kept.
 import * as api from '../api.js';
 import { h, icon, toast, modal, confirmDialog } from '../ui.js';
+import { many } from '../words.js';
+import { ROOM_COLOURS as COLOURS } from './homemap_colours.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 function svg(tag, attrs, ...kids) {
@@ -11,7 +13,6 @@ function svg(tag, attrs, ...kids) {
   for (const k of kids.flat()) if (k) el.append(k instanceof Node ? k : document.createTextNode(String(k)));
   return el;
 }
-const COLOURS = ['#3fa7a0', '#f5b94a', '#8b7cf6', '#22d3ee', '#34d399', '#f472b6', '#a3e635', '#fb923c'];
 const GUESS = ['hall', 'kitchen', 'bedroom', 'bathroom', 'living room', 'dining room', 'study', 'balcony'];
 
 async function jpegFromFile(f) {
@@ -31,14 +32,14 @@ async function jpegFromFile(f) {
 export function openImport({ onDone }) {
   const file = h('input', { type: 'file', accept: 'image/*', id: 'hm-imp-file', class: 'hidden' });
   const body = h('div', { class: 'stack homemap-import' },
-    h('p', {}, 'Upload a photo or scan of the floor plan. SENSE finds the rooms (spaces closed in by walls) and the doors (gaps in the walls). ',
+    h('p', {}, 'Upload a photo or scan of the floor plan. Sense finds the rooms (spaces closed in by walls) and the doors (gaps in the walls). ',
       'You then check them, name the rooms and set the size.'),
     h('p', { class: 'muted small' }, 'Works best with a clear plan: dark walls on a light background, taken straight from above. ',
       'Your current map is kept, so you can go back to it.'),
     file,
     h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'button', id: 'hm-imp-pick', onclick: () => file.click() },
       icon('image', 'sm'), 'Choose the floor plan picture')));
-  const m = modal({ heading: 'New map from a floor plan picture', headIcon: 'map', body, actions: [
+  const m = modal({ heading: 'New map from a floor plan picture', body, actions: [
     h('button', { class: 'btn ghost', type: 'button', onclick: () => m.close() }, 'Cancel')] });
   m.box.classList.add('modal-wide');
   file.addEventListener('change', async () => {
@@ -87,7 +88,7 @@ function review(pic, found, onDone) {
 
   function drawPic() {
     const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: `homemap-import-svg${tool ? ' drawing' : ''}`, role: 'img',
-      'aria-label': 'The floor plan with the rooms and doors SENSE found' });
+      'aria-label': 'The floor plan with the rooms and doors Sense found' });
     s.append(svg('image', { href: `/api/homemap/background?v=${found.version}`, x: 0, y: 0, width: W, height: H }));
     const stroke = Math.max(2, W / 300), font = Math.max(12, W / 40);
     rooms.forEach((r, i) => {
@@ -98,7 +99,7 @@ function review(pic, found, onDone) {
     doors.forEach((d, i) => {
       const outside = d.b === null;
       s.append(svg('circle', { cx: d.x, cy: d.y, r: font * 0.55, class: `homemap-import-door${outside ? ' outside' : ''}${i === gate ? ' gate' : ''}` },
-        svg('title', {}, outside ? (i === gate ? 'Main gate' : 'Outside door') : `Door: ${roomName(d.a)} – ${roomName(d.b)}`)));
+        svg('title', {}, outside ? (i === gate ? 'Main gate' : 'Outside door') : `Door: ${roomName(d.a)} and ${roomName(d.b)}`)));
       if (i === gate) s.append(svg('text', { x: d.x, y: d.y - font * 0.9, 'font-size': font * 0.8, 'text-anchor': 'middle', class: 'homemap-import-label gate' }, 'Main gate'));
     });
     // draw a room / add a door
@@ -154,7 +155,7 @@ function review(pic, found, onDone) {
         'aria-label': `Name of room ${i + 1}`, autocomplete: 'off', list: 'hm-imp-names' });
       inp.addEventListener('input', () => { r.name = inp.value.trim().toLowerCase(); drawPic(); renderDoors(); fillScale(); });
       return h('div', { class: 'row homemap-import-room' },
-        h('span', { class: 'homemap-swatch', style: null, dataset: { c: String(i % COLOURS.length) } }),
+        h('span', { class: 'homemap-swatch', dataset: { c: String(i % COLOURS.length) } }),
         h('span', { class: 'small' }, `${i + 1}.`), inp,
         h('button', { class: 'btn ghost sm', type: 'button', 'aria-label': `Remove room ${i + 1}`, onclick: () => removeRoom(i) }, icon('trash', 'sm')));
     }), h('datalist', { id: 'hm-imp-names' }, GUESS.map((g) => h('option', { value: g }))));
@@ -175,7 +176,7 @@ function review(pic, found, onDone) {
     const outside = doors.map((d, i) => [d, i]).filter(([d]) => d.b === null);
     const inside = doors.filter((d) => d.b !== null);
     doorList.replaceChildren(
-      h('p', { class: 'small' }, inside.length ? `Doors between rooms: ${inside.map((d) => `${roomName(d.a)} – ${roomName(d.b)}`).join(', ')}.`
+      h('p', { class: 'small' }, inside.length ? `Doors between rooms: ${inside.map((d) => `${roomName(d.a)} and ${roomName(d.b)}`).join(', ')}.`
         : 'No doors between rooms found yet. Use Add a door and click on the wall where each door is.'),
       outside.length ? h('fieldset', { class: 'homemap-radios' }, h('legend', {}, 'Which outside door is the main gate?'),
         outside.map(([d, i]) => {
@@ -217,7 +218,7 @@ function review(pic, found, onDone) {
     const steps = parseFloat(scaleSteps.value);
     if (!r || !(steps > 0)) { err.textContent = 'Say how many steps wide one room is, so the map has the right size.'; return; }
     const ok = await confirmDialog({ heading: 'Use this as the home map?',
-      text: 'SENSE will give directions using this new map from now on. The map in use now is kept under Floor plans, so you can go back to it.',
+      text: 'Sense will give directions using this new map from now on. The map in use now is kept under Floor plans, so you can go back to it.',
       confirmLabel: 'Make the map' });
     if (!ok) return;
     make.disabled = true;
@@ -227,16 +228,16 @@ function review(pic, found, onDone) {
     let data;
     try { data = await api.post('/api/homemap/from_image', { spec }); } catch (e) { err.textContent = e.message; make.disabled = false; return; }
     m.close();
-    toast('Your new home map is ready. Check it in the 2D editor and add your furniture.', 'ok');
+    toast('Your new home map is ready. Check it, then add the furniture.', 'ok');
     onDone(data);
   });
 
   const m = modal({
-    heading: 'Check what SENSE found', headIcon: 'map',
+    heading: 'Check what Sense found',
     body: [
-      h('p', { class: 'small' }, `SENSE found ${rooms.length} room${rooms.length === 1 ? '' : 's'} and ${doors.length} door${doors.length === 1 ? '' : 's'}`,
+      h('p', { class: 'small' }, `Sense found ${many(rooms.length, 'room')} and ${many(doors.length, 'door')}`,
         found.read_names ? ', and read some names from the picture.' : '.', ' Fix anything that is wrong: draw a missing room, add a missing door, remove extras.'),
-      h('div', { class: 'row' }, toolBtns, h('span', { class: 'muted small' }, 'Green dots are doors, amber dots are outside doors.')),
+      h('div', { class: 'row' }, toolBtns, h('span', { class: 'muted small' }, 'Green dots are doors, yellow dots lead outside, red is the main gate.')),
       pictureBox,
       h('div', { class: 'grid cols-2 homemap-import-cols' },
         h('div', { class: 'stack' }, h('h3', { class: 'homemap-import-h' }, 'Rooms'), roomList),

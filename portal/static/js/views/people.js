@@ -1,82 +1,80 @@
-// People & Identity: unknown people waiting for the guardian, registered
-// people (edit / delete), possible duplicates, and detection history.
+// People: visitors waiting for a name, the people Sense knows, pairs that may be the same
+// person, and everyone Sense did not recognise.
 import * as api from '../api.js';
 import {
-  h, icon, mount, loading, errorState, empty, badge, ago, dateTime, toast, modal, confirmDialog, photo, initials,
+  h, icon, mount, redraw, changes, pageHead, loading, errorState, empty, section, badge, ago, dateTime, toast, modal, confirmDialog,
+  photo, initials,
 } from '../ui.js';
+import { headArt } from '../scenes.js';
+import { the, cap, many } from '../words.js';
+import { arrive } from '../motion.js';
 
-const TABS = [
-  { id: 'unknown', label: 'Unknown people', icon: 'user-q' },
-  { id: 'registered', label: 'Registered people', icon: 'users' },
-  { id: 'duplicates', label: 'Possible duplicates', icon: 'merge' },
-  { id: 'history', label: 'Detection history', icon: 'history' },
-];
+const TABS = [['unknown', 'To name'], ['registered', 'People Sense knows'], ['duplicates', 'Same person?'], ['history', 'Earlier visitors']];
 
 export default function people(el) {
   let tab = 'unknown';
   let data = null;
-  let timer = null;
+  let stopped = false;
   let busy = false;          // don't redraw under an open dialog
-  mount(el, loading());
+  const isNew = changes();
+  const tabs = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Show' });
+  const head = pageHead({ tone: 'people', heading: 'People', sub: 'Who Sense can call by name, and who it can’t yet.', art: headArt('people'), extra: h('div', { class: 'subnav' }, tabs) });
+  const body = h('div', { class: 'page-body' }, loading());
+  mount(el, head.el, body);
 
-  async function load() {
+  async function load(force) {
     if (busy) return;
-    try { data = await api.get('/api/people'); } catch (e) { mount(el, errorState(e.message, load)); return; }
+    let d;
+    try { d = await api.get('/api/people'); } catch (e) { if (!data && !stopped) mount(body, errorState(e.message, load)); return; }
+    if (stopped || busy) return;
+    const first = !data;
+    data = d;
+    if (!isNew(data) && force !== true) return;
     render();
+    if (first) arrive(body.firstChild);
   }
 
   function render() {
     const counts = { unknown: data.unknown.length + data.older_snapshots.length, registered: data.registered.length,
       duplicates: data.duplicates.length };
-    const tabs = h('div', { class: 'tabs', role: 'tablist' }, TABS.map((t) => h('button', {
-      role: 'tab', 'aria-selected': String(tab === t.id), onclick: () => { tab = t.id; render(); },
-    }, icon(t.icon, 'sm'), t.label, counts[t.id] ? badge(String(counts[t.id]), t.id === 'unknown' ? 'amber' : '') : null)));
-    const body = { unknown: unknownTab, registered: registeredTab, duplicates: duplicatesTab, history: historyTab }[tab]();
-    mount(el, tabs, body);
+    redraw(tabs, TABS.map(([id, label]) => h('button', { type: 'button', 'aria-pressed': String(tab === id),
+      onclick: () => { tab = id; render(); } }, counts[id] ? `${label} (${counts[id]})` : label)));
+    redraw(body, { unknown: unknownTab, registered: registeredTab, duplicates: duplicatesTab, history: historyTab }[tab]());
   }
 
   // ---------------------------------------------------------------- unknown
   function unknownTab() {
-    const intro = h('div', { class: 'notice info' }, icon('shield'), h('div', {},
-      'SENSE saves one photo when it sees a clear face it does not know. Nothing is announced to the user and nothing ',
-      'leaves this computer. Identify someone to teach SENSE their face, or dismiss them to delete the photo.'));
-    const offline = data.sense_running ? null : h('div', { class: 'notice warn' }, icon('wifi-off'),
-      h('div', {}, 'SENSE is not running, so nobody is shown as “here now”. You can still identify or dismiss people.'));
+    const offline = data.sense_running ? null : h('div', { class: 'notice warn' },
+      'Sense is off, so nobody shows as here now. You can still name or remove visitors.');
     if (!data.unknown.length && !data.older_snapshots.length) {
-      return h('div', { class: 'stack' }, intro, offline,
-        h('div', { class: 'card' }, empty('check', 'Nobody to review', 'When SENSE sees someone it does not know, they will appear here.')));
+      return h('div', { class: 'stack' }, offline, empty('Nobody to name', 'When Sense sees a face it doesn’t know, it appears here.'));
     }
-    const cards = data.unknown.map((u) => {
-      const where = [u.room ? `in the ${u.room}` : null].filter(Boolean).join('');
-      const match = u.possible_match_kind === 'person'
-        ? h('div', { class: 'notice warn small' }, icon('merge', 'sm'), h('span', {}, `Looks a bit like ${u.possible_match_ref}.`))
-        : u.possible_match_kind === 'unknown'
-          ? h('div', { class: 'notice small' }, icon('merge', 'sm'), h('span', {}, `May be the same person as unknown #${u.possible_match_ref}. See Possible duplicates.`))
-          : null;
-      return h('article', { class: 'card person-card', 'aria-label': `Unknown person ${u.id}` },
-        photo(u.has_photo ? `/api/unknown/${u.id}/photo` : null, `Photo of unknown person ${u.id}`),
-        h('div', { class: 'row between' }, h('strong', {}, `Unknown person #${u.id}`),
-          u.present ? badge('Here now', 'ok', true) : badge(`Seen ${ago(u.last_seen)}`, '')),
-        h('dl', { class: 'kv small' },
-          h('dt', {}, 'First seen'), h('dd', {}, dateTime(u.first_seen)),
-          h('dt', {}, 'Last seen'), h('dd', {}, dateTime(u.last_seen)),
-          h('dt', {}, 'Where'), h('dd', {}, where || 'Room not known'),
-          h('dt', {}, 'Sightings'), h('dd', {}, String(u.sightings || 1))),
-        match,
-        u.can_register ? null : h('div', { class: 'notice warn small' }, icon('image', 'sm'),
-          h('span', {}, 'Not enough clear views of the face to register. Dismiss; SENSE will save a better one next time.')),
-        h('div', { class: 'row' },
-          h('button', { class: 'btn primary', disabled: !u.can_register, onclick: () => identifyFlow(u) }, icon('check', 'sm'), 'Identify person'),
-          h('button', { class: 'btn ghost', onclick: () => dismiss(u) }, icon('trash', 'sm'), 'Dismiss')));
-    });
-    const older = data.older_snapshots.length ? h('div', { class: 'stack' },
-      h('div', { class: 'section-title' }, 'Older snapshots (no face data)'),
-      h('p', { class: 'muted small' }, 'Saved by the previous version of the dashboard. They cannot be used to recognise anyone, so they can only be dismissed (the photo is deleted).'),
-      h('div', { class: 'grid cols-3' }, data.older_snapshots.map((r) => h('article', { class: 'card person-card' },
-        photo(r.snapshot_url, 'Older snapshot'),
-        h('div', { class: 'muted small' }, `${dateTime(r.timestamp)} · ${r.room}`),
-        h('button', { class: 'btn ghost sm', onclick: () => dismissOld(r) }, icon('trash', 'sm'), 'Dismiss'))))) : null;
-    return h('div', { class: 'stack' }, intro, offline, h('div', { class: 'grid cols-3' }, cards), older);
+    const older = data.older_snapshots.length ? section('Older photos',
+      'Saved by an earlier version, without face details, so they can’t be named. Delete them when you like.',
+      h('div', { class: 'grid cols-3 tight' }, data.older_snapshots.map((r) => h('article', { class: 'person-card' },
+        photo(r.snapshot_url, 'Older photo'), h('div', { class: 'muted' }, `${dateTime(r.timestamp)}, ${r.room === 'Unknown' ? 'room not known' : r.room}`),
+        h('div', {}, h('button', { class: 'btn ghost', type: 'button', onclick: () => dismissOld(r) }, 'Delete')))))) : null;
+    return h('div', { class: 'stack loose' }, offline,
+      data.unknown.length ? h('div', { class: 'stack' },
+        h('p', {}, 'Sense keeps one photo of each new face, on the Sense computer only. Name them, and Sense will say who it is next time.'),
+        h('div', { class: 'grid cols-3 tight' }, data.unknown.map(visitor))) : null,
+      older);
+  }
+
+  function visitor(u) {
+    const facts = [`${u.sightings > 1 ? `Seen ${u.sightings} times` : 'Seen once'}${u.room ? `, last in ${the(u.room)}` : ''}.`,
+      `First seen ${dateTime(u.first_seen)}.`, u.present ? '' : `Last seen ${dateTime(u.last_seen)}.`].join(' ');
+    const hint = u.possible_match_kind === 'person' ? `Looks a bit like ${u.possible_match_ref}.`
+      : u.possible_match_kind === 'unknown' ? `May be the same person as visitor ${u.possible_match_ref}. Check under “Same person?”.` : null;
+    return h('article', { class: 'person-card', 'aria-label': `Visitor ${u.id}` },
+      h('div', { class: 'person-top' }, photo(u.has_photo ? `/api/unknown/${u.id}/photo` : null, `Photo of visitor ${u.id}`),
+        h('div', {}, h('h3', {}, `Visitor ${u.id}`), u.present ? badge('Here now', 'ok') : badge(cap(ago(u.last_seen))),
+          h('div', { class: 'facts' }, facts))),
+      hint ? h('p', { class: 'small' }, hint) : null,
+      u.can_register ? null : h('p', { class: 'small' }, 'The face isn’t clear enough to learn. Remove this one, and Sense will take a better photo next time.'),
+      h('div', { class: 'row' },
+        u.can_register ? h('button', { class: 'btn primary', type: 'button', onclick: () => identifyFlow(u) }, 'Say who it is') : null,
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => dismiss(u) }, 'Remove')));
   }
 
   function identifyFlow(u) {
@@ -84,21 +82,21 @@ export default function people(el) {
     let relationship = '';
     const name = h('input', { class: 'input', id: 'id-name', maxlength: '40', autocomplete: 'off', placeholder: 'e.g. Ravi Kumar' });
     const err = h('div', { class: 'notice danger hidden', role: 'alert' });
-    const rels = h('div', { class: 'chips', role: 'group', 'aria-label': 'Relationship (optional)' },
+    const rels = h('div', { class: 'chips', role: 'group', 'aria-label': 'How do they know each other?' },
       data.relationships.map((r) => h('button', { type: 'button', class: 'chip', 'aria-pressed': 'false', onclick: (e) => {
         relationship = relationship === r ? '' : r;
         for (const c of rels.children) c.setAttribute('aria-pressed', String(c.textContent === relationship));
       } }, r)));
     const next = h('button', { class: 'btn primary', onclick: review }, 'Continue');
     const m = modal({
-      heading: 'Identify this person', headIcon: 'user-q',
-      body: [photo(`/api/unknown/${u.id}/photo`, `Photo of unknown person ${u.id}`),
+      heading: 'Who is this?',
+      body: [photo(`/api/unknown/${u.id}/photo`, `Photo of visitor ${u.id}`),
         h('div', { class: 'field' }, h('label', { for: 'id-name' }, 'Their name'), name,
-          h('div', { class: 'help' }, 'SENSE will say this name when it recognises their face.')),
-        h('div', { class: 'field' }, h('label', {}, 'Relationship (optional)'), rels),
+          h('div', { class: 'help' }, 'Sense says this name when it sees them.')),
+        h('div', { class: 'field' }, h('strong', {}, 'How do they know each other? (optional)'), rels),
         err],
       actions: [h('button', { class: 'btn ghost', onclick: () => m.close() }, 'Cancel'), next],
-      onClose: () => { busy = false; load(); },
+      onClose: () => { busy = false; load(true); },
     });
     name.addEventListener('keydown', (e) => { if (e.key === 'Enter') review(); });
 
@@ -118,28 +116,28 @@ export default function people(el) {
   function confirmStep(u, p) {
     const warnings = [];
     if (p.existing_person) {
-      warnings.push(h('div', { class: 'notice warn' }, icon('merge'), h('div', {},
-        h('strong', {}, `${p.existing_person} is already registered. `),
-        `Confirming adds this face to ${p.existing_person}, so SENSE recognises them more reliably. No second “${p.existing_person}” is created.`)));
+      warnings.push(h('div', { class: 'notice warn' }, h('div', {},
+        h('strong', {}, `Sense already knows ${p.existing_person}. `),
+        `This photo is added to ${p.existing_person}, which helps Sense recognise them. If it is someone else with the same name, go back and add a surname.`)));
     }
     const others = (p.lookalikes || []).filter((l) => !p.existing_person || l.name.toLowerCase() !== p.existing_person.toLowerCase());
     if (others.length) {
-      warnings.push(h('div', { class: 'notice danger' }, icon('sos'), h('div', {},
+      warnings.push(h('div', { class: 'notice danger' }, h('div', {},
         h('strong', {}, `This face looks like ${others[0].name}. `),
-        `If this is ${others[0].name}, cancel and use “${others[0].name}” as the name instead.`)));
+        `If it is ${others[0].name}, go back and type that name.`)));
     }
     const go = h('button', { class: 'btn primary', onclick: submit }, icon('check', 'sm'),
-      p.existing_person ? `Add to ${p.existing_person}` : `Register ${p.name}`);
+      p.existing_person ? `Yes, add to ${p.existing_person}` : `Yes, this is ${p.name}`);
     const err = h('div', { class: 'notice danger hidden', role: 'alert' });
     const m = modal({
-      heading: 'Please confirm', headIcon: 'check',
+      heading: `Is this ${p.existing_person || p.name}?`,
       body: [h('div', { class: 'row' }, h('div', { class: 'avatar' }, initials(p.name)),
-        h('div', {}, h('div', { class: 'title' }, p.existing_person || p.name),
-          h('div', { class: 'muted small' }, p.relationship || 'No relationship set'))),
-        h('p', { class: 'muted' }, `SENSE will learn this face from ${p.face_samples} clear views and will recognise them from now on, including after a restart. The user will hear their name instead of “a person”.`),
+        h('div', {}, h('strong', {}, p.existing_person || p.name),
+          p.relationship ? h('div', { class: 'muted' }, p.relationship) : null)),
+        h('p', {}, `Sense will learn the face from ${many(p.face_samples, 'clear view')}. From then on it says “${p.existing_person || p.name}” instead of “a person”.`),
         warnings, err],
       actions: [h('button', { class: 'btn ghost', onclick: () => m.close() }, 'Back'), go],
-      onClose: () => { busy = false; load(); },
+      onClose: () => { busy = false; load(true); },
     });
     async function submit() {
       go.disabled = true;
@@ -148,44 +146,42 @@ export default function people(el) {
           name: p.name, relationship: p.relationship || '', confirm: true, add_to_existing: Boolean(p.existing_person),
         });
         m.close();
-        toast(r.added_to_existing ? `Added this face to ${r.name}.` : `${r.name} is registered. SENSE will recognise them from now on.`, 'ok');
+        toast(r.added_to_existing ? `Added to ${r.name}.` : `Sense knows ${r.name} now.`, 'ok');
       } catch (e) { err.textContent = e.message; err.classList.remove('hidden'); go.disabled = false; }
     }
   }
 
   async function dismiss(u) {
     busy = true;
-    const ok = await confirmDialog({ heading: `Dismiss unknown person #${u.id}?`, danger: true, confirmLabel: 'Dismiss and delete photo',
-      text: 'Their photo, face data and history are deleted from this computer. If SENSE sees them again, it will save a new record.' });
+    const ok = await confirmDialog({ heading: `Remove visitor ${u.id}?`, danger: true, confirmLabel: 'Remove and delete photo',
+      text: 'Their photo and face details are deleted from the Sense computer. If they come again, they show up as a new visitor.' });
     busy = false;
     if (!ok) return;
-    try { await api.post(`/api/unknown/${u.id}/dismiss`); toast('Deleted.', 'ok'); } catch (e) { toast(e.message, 'error'); }
-    load();
+    try { await api.post(`/api/unknown/${u.id}/dismiss`); toast('Removed.', 'ok'); } catch (e) { toast(e.message, 'error'); }
+    load(true);
   }
 
   async function dismissOld(r) {
-    try { await api.post('/api/review/dismiss', { review_id: r.id }); toast('Older snapshot deleted.', 'ok'); }
+    try { await api.post('/api/review/dismiss', { review_id: r.id }); toast('Photo deleted.', 'ok'); }
     catch (e) { toast(e.message, 'error'); }
-    load();
+    load(true);
   }
 
   // ---------------------------------------------------------------- registered
   function registeredTab() {
     if (!data.registered.length) {
-      return h('div', { class: 'card' }, empty('users', 'No registered people yet',
-        'Identify someone from Unknown people, or say “This is <name>” to SENSE while they face the camera.'));
+      return empty('Nobody yet', 'Name a visitor, or say “This is Riya” to Sense while she faces the camera.');
     }
-    return h('div', { class: 'card' }, h('div', { class: 'list' }, data.registered.map((p) => h('div', { class: 'list-item' },
-      p.has_photo ? h('div', { class: 'avatar' }, h('img', { src: `/api/people/photo?name=${encodeURIComponent(p.name)}`, alt: '' }))
-        : h('div', { class: 'avatar' }, initials(p.name)),
+    return h('div', { class: 'list' }, data.registered.map((p) => h('div', { class: 'list-item' },
+      h('div', { class: 'avatar' }, p.has_photo ? h('img', { src: `/api/people/photo?name=${encodeURIComponent(p.name)}`, alt: '' }) : initials(p.name)),
       h('div', { class: 'main-text' },
         h('div', { class: 'title' }, p.name),
-        h('div', { class: 'meta' }, [p.relationship, p.recognised_by === 'face' ? `${p.face_samples} face views` : 'not recognisable',
-          p.last_seen ? `seen ${ago(p.last_seen)}` : null].filter(Boolean).join(' · ')),
+        h('div', { class: 'meta' }, cap([p.relationship, p.last_seen ? `seen ${ago(p.last_seen)}` : null,
+          p.recognised_by === 'face' ? `${many(p.face_samples, 'photo')} of their face` : null].filter(Boolean).join(', '))),
         p.note ? h('div', { class: 'meta' }, p.note) : null),
-      p.recognised_by === 'face' ? badge('Face', 'teal') : badge('Old profile', 'amber'),
-      h('button', { class: 'btn ghost sm', 'aria-label': `Edit ${p.name}`, onclick: () => edit(p) }, icon('edit', 'sm'), 'Edit'),
-      h('button', { class: 'btn ghost sm', 'aria-label': `Delete ${p.name}`, onclick: () => remove(p) }, icon('trash', 'sm'))))));
+      p.recognised_by === 'face' ? null : badge('Can’t be recognised yet', 'amber'),
+      h('button', { class: 'btn', type: 'button', 'aria-label': `Edit ${p.name}`, onclick: () => edit(p) }, 'Edit'),
+      h('button', { class: 'btn ghost', type: 'button', 'aria-label': `Remove ${p.name}`, onclick: () => remove(p) }, 'Remove'))));
   }
 
   function edit(p) {
@@ -193,17 +189,17 @@ export default function people(el) {
     let relationship = p.relationship || '';
     const name = h('input', { class: 'input', id: 'ed-name', maxlength: '40', value: p.name });
     const err = h('div', { class: 'notice danger hidden', role: 'alert' });
-    const rels = h('div', { class: 'chips' }, data.relationships.map((r) => h('button', {
+    const rels = h('div', { class: 'chips', role: 'group', 'aria-label': 'How do they know each other?' }, data.relationships.map((r) => h('button', {
       type: 'button', class: 'chip', 'aria-pressed': String(r === relationship), onclick: () => {
         relationship = relationship === r ? '' : r;
         for (const c of rels.children) c.setAttribute('aria-pressed', String(c.textContent === relationship));
       } }, r)));
     const save = h('button', { class: 'btn primary', onclick: submit }, 'Save');
-    const m = modal({ heading: `Edit ${p.name}`, headIcon: 'edit',
+    const m = modal({ heading: `Edit ${p.name}`,
       body: [h('div', { class: 'field' }, h('label', { for: 'ed-name' }, 'Name'), name),
-        h('div', { class: 'field' }, h('label', {}, 'Relationship'), rels), err],
+        h('div', { class: 'field' }, h('strong', {}, 'How do they know each other?'), rels), err],
       actions: [h('button', { class: 'btn ghost', onclick: () => m.close() }, 'Cancel'), save],
-      onClose: () => { busy = false; load(); } });
+      onClose: () => { busy = false; load(true); } });
     async function submit() {
       save.disabled = true;
       try {
@@ -216,77 +212,69 @@ export default function people(el) {
   async function remove(p) {
     busy = true;
     const ok = await confirmDialog({ heading: `Remove ${p.name}?`, danger: true, confirmLabel: `Remove ${p.name}`,
-      text: `SENSE will forget ${p.name}'s face, photo and sighting history, and will call them “a person” again. This cannot be undone.` });
+      text: `Sense forgets their face, photo and visits, and calls them “a person” again. This can’t be undone.` });
     busy = false;
     if (!ok) return;
     try { await api.post('/api/people/delete', { name: p.name, confirm: true }); toast(`${p.name} removed.`, 'ok'); }
     catch (e) { toast(e.message, 'error'); }
-    load();
+    load(true);
   }
 
   // ---------------------------------------------------------------- duplicates
   function duplicatesTab() {
     if (!data.duplicates.length) {
-      return h('div', { class: 'card' }, empty('check', 'No possible duplicates', 'SENSE flags faces that look alike here. It never merges people on its own.'));
+      return empty('No look-alikes', 'When two faces look like the same person, Sense asks you here. It never joins people by itself.');
     }
-    return h('div', { class: 'stack' },
-      h('p', { class: 'muted' }, 'These look like they could be the same person. SENSE never decides this by itself: merge only if you are sure.'),
-      h('div', { class: 'grid cols-2' }, data.duplicates.map((d) => {
-        const pct = `${Math.round(d.score * 100)}% similar`;
+    const act = (label, fn) => h('button', { class: 'btn', type: 'button', onclick: fn }, label);
+    const pic = (id) => photo(`/api/unknown/${id}/photo`, `Visitor ${id}`);
+    return h('div', { class: 'stack' }, h('p', {}, 'These faces look alike. Join them only if you are sure.'),
+      h('div', { class: 'grid cols-2 tight' }, data.duplicates.map((d) => {
+        const like = h('div', {}, badge(`${Math.round(d.score * 100)}% alike`));
         if (d.kind === 'registered') {
-          return h('div', { class: 'card stack' },
-            h('div', { class: 'row' }, badge('Registered', 'teal'), badge(pct, 'violet')),
-            h('div', { class: 'row' }, h('strong', {}, d.a), h('span', { class: 'muted' }, 'and'), h('strong', {}, d.b)),
-            h('div', { class: 'row' },
-              h('button', { class: 'btn sm', onclick: () => mergePeople(d.a, d.b) }, icon('merge', 'sm'), `Keep ${d.b}`),
-              h('button', { class: 'btn sm', onclick: () => mergePeople(d.b, d.a) }, icon('merge', 'sm'), `Keep ${d.a}`)));
+          return h('article', { class: 'person-card' }, h('h3', {}, `${d.a} and ${d.b}`), like,
+            h('div', { class: 'row' }, act(`Same person, keep ${d.b}`, () => mergePeople(d.a, d.b)), act(`Same person, keep ${d.a}`, () => mergePeople(d.b, d.a))));
         }
         if (d.kind === 'unknown_vs_unknown') {
-          return h('div', { class: 'card stack' },
-            h('div', { class: 'row' }, badge('Unknown', 'amber'), badge(pct, 'violet')),
-            h('div', { class: 'grid cols-2' }, photo(`/api/unknown/${d.a}/photo`, `Unknown #${d.a}`), photo(`/api/unknown/${d.b}/photo`, `Unknown #${d.b}`)),
-            h('div', { class: 'row' }, h('span', {}, `Unknown #${d.a} and #${d.b}`)),
-            h('button', { class: 'btn sm', onclick: () => mergeUnknown(d.a, d.b) }, icon('merge', 'sm'), 'Same person: merge'));
+          return h('article', { class: 'person-card' }, h('div', { class: 'pair' }, pic(d.a), pic(d.b)),
+            h('h3', {}, `Visitor ${d.a} and visitor ${d.b}`), like, h('div', {}, act('Same person, join them', () => mergeUnknown(d.a, d.b))));
         }
-        return h('div', { class: 'card stack' },
-          h('div', { class: 'row' }, badge('Unknown vs registered', 'amber'), badge(pct, 'violet')),
-          photo(`/api/unknown/${d.a}/photo`, `Unknown #${d.a}`),
-          h('p', { class: 'muted' }, `Unknown #${d.a} looks like ${d.b}. If it is ${d.b}, identify them with that name to add this face.`),
-          h('button', { class: 'btn sm', onclick: () => { tab = 'unknown'; render(); } }, 'Go to Unknown people'));
+        return h('article', { class: 'person-card' }, h('div', { class: 'pair' }, pic(d.a)),
+          h('h3', {}, `Visitor ${d.a} looks like ${d.b}`), like, h('p', { class: 'small' }, `If it is ${d.b}, give the visitor that name.`),
+          h('div', {}, act('Go to the visitor', () => { tab = 'unknown'; render(); })));
       })));
   }
 
   async function mergePeople(source, target) {
     busy = true;
-    const ok = await confirmDialog({ heading: `Merge ${source} into ${target}?`, confirmLabel: 'Merge',
-      text: `${source}'s face views move to ${target}, and “${source}” is removed. SENSE will call this person ${target}.` });
+    const ok = await confirmDialog({ heading: `Are ${source} and ${target} the same person?`, confirmLabel: `Yes, keep ${target}`,
+      text: `Sense will call this person ${target}. The name “${source}” goes away.` });
     busy = false;
     if (!ok) return;
-    try { await api.post('/api/people/merge', { source, target }); toast('Merged.', 'ok'); } catch (e) { toast(e.message, 'error'); }
-    load();
+    try { await api.post('/api/people/merge', { source, target }); toast('Joined into one.', 'ok'); } catch (e) { toast(e.message, 'error'); }
+    load(true);
   }
 
   async function mergeUnknown(a, b) {
     busy = true;
-    const ok = await confirmDialog({ heading: 'Merge these two records?', confirmLabel: 'Merge',
-      text: `Unknown #${a} and #${b} become one record with both sightings and one photo.` });
+    const ok = await confirmDialog({ heading: 'Are these the same person?', confirmLabel: 'Yes, same person',
+      text: `Visitors ${a} and ${b} become one visitor, with one photo.` });
     busy = false;
     if (!ok) return;
-    try { await api.post('/api/unknown/merge', { source: a, target: b }); toast('Merged.', 'ok'); } catch (e) { toast(e.message, 'error'); }
-    load();
+    try { await api.post('/api/unknown/merge', { source: a, target: b }); toast('Joined into one.', 'ok'); } catch (e) { toast(e.message, 'error'); }
+    load(true);
   }
 
   // ---------------------------------------------------------------- history
   function historyTab() {
-    const box = h('div', { class: 'card' }, loading());
+    const box = h('div', {}, loading());
     api.get('/api/unknown/history').then((d) => {
-      if (!d.items.length) { mount(box, empty('history', 'No detections yet', 'Unknown-person detections and how they were resolved appear here.')); return; }
-      const label = { PENDING: ['Waiting', 'amber'], IDENTIFIED: ['Identified', 'teal'], MATCHED: ['Was registered', 'cyan'] };
-      mount(box, h('ul', { class: 'timeline' }, d.items.map((u) => {
+      if (!d.items.length) { mount(box, empty('No visitors yet', 'Everyone Sense didn’t recognise is listed here, with what you decided.')); return; }
+      const label = { PENDING: ['No name yet', 'amber'], IDENTIFIED: ['Named', 'ok'], MATCHED: ['Someone Sense knew', 'ok'] };
+      mount(box, h('ul', { class: 'timeline dates' }, d.items.map((u) => {
         const [txt, tone] = label[u.status] || [u.status, ''];
         return h('li', {}, h('span', { class: 't' }, dateTime(u.first_seen)),
-          h('div', { class: 'row' }, h('span', {}, `Unknown #${u.id}${u.room ? ` · ${u.room}` : ''}`), badge(txt, tone),
-            u.identified_name ? h('strong', {}, u.identified_name) : null,
+          h('div', { class: 'row' }, h('span', {}, `Visitor ${u.id}${u.room ? `, in ${the(u.room)}` : ''}`),
+            u.identified_name ? h('strong', {}, u.identified_name) : null, badge(txt, tone),
             h('span', { class: 'muted small' }, `last seen ${ago(u.last_seen)}`)));
       })));
     }).catch((e) => mount(box, errorState(e.message)));
@@ -294,6 +282,6 @@ export default function people(el) {
   }
 
   load();
-  timer = setInterval(load, 8000);
-  return () => clearInterval(timer);
+  const timer = setInterval(load, 8000);
+  return { stop() { stopped = true; clearInterval(timer); } };
 }

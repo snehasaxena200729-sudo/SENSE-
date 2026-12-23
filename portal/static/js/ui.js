@@ -35,6 +35,31 @@ export function icon(name, cls = '') {
 export function clear(el) { while (el.firstChild) el.firstChild.remove(); return el; }
 export function mount(el, ...children) { clear(el); append(el, children); return el; }
 
+// Swap in fresh content without losing the button the keyboard is on.
+const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex="0"]';
+export function redraw(el, ...children) {
+  const on = document.activeElement;
+  const at = on && el.contains(on) ? [...el.querySelectorAll(FOCUSABLE)].indexOf(on) : -1;
+  mount(el, ...children);
+  if (at < 0) return el;
+  const next = el.querySelectorAll(FOCUSABLE)[at];
+  if (next && next.tagName === on.tagName && next.textContent === on.textContent) next.focus({ preventScroll: true });
+  return el;
+}
+
+// True when polled data differs from last time, or a minute has passed ("5 min ago" goes stale).
+// Pages redraw only then, so nothing flickers under the mouse.
+export function changes() {
+  let last = '';
+  return (...data) => {
+    const now = Math.floor(Date.now() / 60000)
+      + JSON.stringify(data, (k, v) => (k === 'age_s' || k === 'server_time' || k === 'ts' ? undefined : v));
+    if (now === last) return false;
+    last = now;
+    return true;
+  };
+}
+
 // ---------------------------------------------------------------- time
 export function ago(ts, now = Date.now() / 1000) {
   if (!ts) return 'never';
@@ -46,11 +71,11 @@ export function ago(ts, now = Date.now() / 1000) {
   return d === 1 ? 'yesterday' : `${d} days ago`;
 }
 export function clock(ts) {
-  if (!ts) return '—';
+  if (!ts) return '';
   return new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 export function dateTime(ts) {
-  if (!ts) return '—';
+  if (!ts) return '';
   return new Date(ts * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 }
 export function title(s) { return String(s || '').replace(/\b\w/g, (c) => c.toUpperCase()); }
@@ -58,44 +83,47 @@ export function title(s) { return String(s || '').replace(/\b\w/g, (c) => c.toUp
 // ---------------------------------------------------------------- states
 export const loading = (text = 'Loading…') =>
   h('div', { class: 'loading', role: 'status' }, h('div', { class: 'spinner', 'aria-hidden': 'true' }), text);
-export const empty = (ic, heading, text, action) =>
-  h('div', { class: 'empty' }, icon(ic), h('strong', {}, heading), text ? h('span', {}, text) : null, action || null);
+export const empty = (heading, text, action) =>
+  h('div', { class: 'empty' }, h('strong', {}, heading), text ? h('span', {}, text) : null, action || null);
 export const errorState = (msg, retry) =>
-  h('div', { class: 'error-state', role: 'alert' }, icon('wifi-off'), h('strong', {}, 'Could not load this'),
-    h('span', {}, msg), retry ? h('button', { class: 'btn sm', onclick: retry }, icon('refresh', 'sm'), 'Try again') : null);
+  h('div', { class: 'error-state', role: 'alert' }, h('strong', {}, 'This didn’t load'),
+    h('span', {}, msg), retry ? h('button', { class: 'btn', onclick: retry }, icon('refresh', 'sm'), 'Try again') : null);
 
-export function badge(text, tone = '', dot = false) {
-  return h('span', { class: `badge ${tone}` }, dot ? h('span', { class: 'dot', 'aria-hidden': 'true' }) : null, text);
-}
+export const badge = (text, tone = '') => h('span', { class: `badge ${tone}`.trim() }, text);
 
-export function card(headIcon, heading, sub, body, end) {
+export function section(heading, sub, body, end) {
   return h('section', { class: 'card', 'aria-label': heading },
-    h('div', { class: 'card-head' }, headIcon ? icon(headIcon) : null,
+    h('div', { class: 'card-head' },
       h('div', {}, h('h2', {}, heading), sub ? h('div', { class: 'sub' }, sub) : null),
-      end ? h('div', { class: 'end' }, end) : null),
+      end || null),
     body);
 }
 
-export function stat(tone, ic, label, value, hint) {
-  return h('div', { class: `card stat tone-${tone}` },
-    h('div', { class: 'label' }, h('span', { class: 'stat-icon' }, icon(ic)), label),
-    h('div', { class: 'value' }, value),
-    hint ? h('div', { class: 'hint' }, hint) : null);
+// The painted band at the top of a page. `set` changes its words in place.
+export function pageHead({ tone, heading, sub, art, extra }) {
+  const h1 = h('h1', {}, heading);
+  const p = h('p', {}, sub);
+  const el = h('header', { class: `page-head head-${tone}` }, art || null, h('div', { class: 'words' }, h1, p, extra || null));
+  const put = (node, text) => { if (text !== undefined && node.textContent !== text) node.textContent = text; };
+  return { el, set(head, line) { put(h1, head); put(p, line); } };
 }
 
 // ---------------------------------------------------------------- toasts
 export function toast(message, kind = '') {
-  const t = h('div', { class: `toast ${kind}` }, message);
+  const t = h('div', { class: `toast ${kind}` }, kind === 'ok' ? icon('check') : null, message);
   document.getElementById('toasts').append(t);
-  setTimeout(() => t.remove(), kind === 'error' ? 7000 : 4000);
+  setTimeout(() => {
+    t.classList.add('leaving');
+    setTimeout(() => t.remove(), 260);
+  }, kind === 'error' ? 7000 : 4000);
 }
 
 // ---------------------------------------------------------------- modal
-export function modal({ heading, body, actions, onClose, headIcon }) {
+export function modal({ heading, body, actions, onClose }) {
   const previous = document.activeElement;
   const titleId = `m-${Math.random().toString(36).slice(2)}`;
   const box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
-    h('div', { class: 'modal-head' }, headIcon ? icon(headIcon) : null, h('h2', { id: titleId }, heading)),
+    h('div', { class: 'modal-head' }, h('h2', { id: titleId }, heading)),
     h('div', { class: 'modal-body' }, body),
     h('div', { class: 'modal-foot' }, actions));
   const backdrop = h('div', { class: 'modal-backdrop' }, box);
@@ -127,11 +155,11 @@ export function confirmDialog({ heading, text, confirmLabel = 'Confirm', danger 
   return new Promise((resolve) => {
     let done = false;
     const m = modal({
-      heading, headIcon: danger ? 'sos' : 'check',
-      body: h('p', { class: 'muted' }, text),
+      heading,
+      body: h('p', {}, text),
       actions: [
         h('button', { class: 'btn ghost', onclick: () => { done = true; m.close(); resolve(false); } }, 'Cancel'),
-        h('button', { class: `btn ${danger ? 'danger' : 'primary'}`, onclick: () => { done = true; m.close(); resolve(true); } },
+        h('button', { class: `btn ${danger ? 'danger-solid' : 'primary'}`, onclick: () => { done = true; m.close(); resolve(true); } },
           confirmLabel),
       ],
       onClose: () => { if (!done) resolve(false); },
@@ -140,7 +168,7 @@ export function confirmDialog({ heading, text, confirmLabel = 'Confirm', danger 
 }
 
 // An <img> for a protected photo: same-origin, cookie-authenticated; a broken
-// or missing photo falls back to a neutral placeholder.
+// or missing photo leaves a plain square.
 export function photo(url, alt) {
   const wrap = h('div', { class: 'person-photo' }, icon('image', 'lg'));
   if (!url) return wrap;

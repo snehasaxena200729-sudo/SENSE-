@@ -356,7 +356,7 @@ class SensePortalHandler(http.server.BaseHTTPRequestHandler):
             if not upi_store.phone_token_ok(conn, match.group(1)):
                 self.limiter.failed(addr)
                 return self.send_err(HTTPStatus.NOT_FOUND, "This phone link is not valid. Make a new one in "
-                                     "the SENSE dashboard: Settings, Phone for UPI payments.")
+                                     "the Sense dashboard: Settings, Payments on their phone.")
             if route.kind == "html":
                 return self.send_file(os.path.join(TEMPLATES_DIR, "pay.html"), ctype="text/html")
             body = {}
@@ -409,7 +409,7 @@ class SensePortalHandler(http.server.BaseHTTPRequestHandler):
         if auth.has_accounts(conn):
             return self.send_err(HTTPStatus.FORBIDDEN, "A guardian account already exists. Please sign in.")
         if not self._is_local():
-            return self.send_err(HTTPStatus.FORBIDDEN, "Create the first account on the SENSE computer itself "
+            return self.send_err(HTTPStatus.FORBIDDEN, "Create the first account on the Sense computer itself "
                                  "(open http://localhost:8000 there), or run: python -m portal.auth set-password <name>")
         body = self._body()
         auth.set_password(conn, str(body.get("username") or ""), str(body.get("password") or ""))
