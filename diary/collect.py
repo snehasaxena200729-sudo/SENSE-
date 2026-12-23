@@ -28,7 +28,6 @@ VISIT_GAP_S = 45 * 60        # seen again within 45 minutes = the same visit
 MAX_VISITS = 3               # more separate visits than this in a day: "on and off"
 STRANGER_GROUP_S = 3600      # unfamiliar people within an hour are said together
 PAY_MATCH_S = 20 * 60        # a "paid" message this long after a payment was opened on the phone
-ARRIVALS = ("APPEARED", "RETURNED")
 PAY_KINDS = ("paid", "received", "refund", "failed", "request")
 
 

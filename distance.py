@@ -206,8 +206,3 @@ def phrase(est):
 def feet_or_none(est):
     """Single number for the database (None when unknown)."""
     return est.metres * M_TO_FT if est.metres is not None else None
-
-
-def is_close(est, metres=1.5):
-    """True if the object could plausibly be nearer than `metres`."""
-    return est.known and (est.low if est.low is not None else 0.0) < metres

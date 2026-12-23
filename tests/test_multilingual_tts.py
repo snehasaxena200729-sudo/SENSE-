@@ -651,6 +651,10 @@ class SenseMasterHooks(unittest.TestCase):
 
         class FakeAudio:
             @staticmethod
+            def start_speech(argv, popen_fn):
+                return popen_fn(argv)
+
+            @staticmethod
             def stop_speech():
                 stopped.append(platform)
 

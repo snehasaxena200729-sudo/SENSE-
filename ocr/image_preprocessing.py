@@ -40,10 +40,6 @@ def sharpness(gray):
     return float(cv2.Laplacian(gray, cv2.CV_64F).var())
 
 
-def is_blurry(gray, threshold):
-    return sharpness(gray) < threshold
-
-
 def resize_for_ocr(gray, min_width, max_width):
     h, w = gray.shape[:2]
     if w < min_width:

@@ -4,8 +4,9 @@ SENSE is an offline assistive companion. A camera watches the user's surrounding
 **remembers** what it saw, **notices** what changed, and **answers questions** about it by voice.
 It says how sure it is, and it only speaks up when something matters.
 
-Everything runs locally: YOLOv8 + ByteTrack, OpenCV, SQLite, Whisper and macOS `say`. The app uses
-at most **two Python threads**: the main loop, plus a short-lived voice listener.
+Everything runs locally: YOLO + ByteTrack, OpenCV, SQLite, Whisper and the computer's own voice.
+On a computer with an NVIDIA card SENSE picks bigger, more accurate models by itself (`hardware.py`,
+[docs/WINDOWS.md](docs/WINDOWS.md)).
 
 ## Run it
 
@@ -118,6 +119,9 @@ SENSE also speaks **on its own**:
 | `multilingual_commands.py` | **Hindi / Hinglish questions** → the English command SENSE already understands (one execution path; English passes through unchanged) |
 | `multilingual_tts.py` | **Hindi / Hinglish answers** with the macOS voice Lekha. Anything it cannot translate, and everything when Lekha is missing, is spoken in English |
 | `language_config.py` | The `voice_language` setting (english / hindi / hinglish) and the Whisper model for Hindi |
+| `hardware.py` | **Uses the computer it is on:** bigger models and every-frame detection with an NVIDIA card, the small models without one |
+| `latest_frame.py` | **Newest picture first.** Reads a live camera on its own thread, so SENSE never works through a queue of old pictures |
+| `speech_worker.py` | **Windows voice kept ready,** so a sentence starts about 25 ms after SENSE decides to say it instead of 300 ms |
 | `spatial.py` | **World-anchored directions** (stored angle + heading), turn instructions, nearby-object relations |
 | `answers.py` | **Intents, fuzzy name matching, confidence scoring** (confirmed / likely / uncertain) and wording |
 | `hazards.py` | **Sudden-obstacle warnings:** time-to-contact from optical-flow divergence (any textured object) and box-growth checks for every YOLO class |
@@ -139,17 +143,18 @@ SENSE also speaks **on its own**:
 | `tools/stress_detection.py` | 11,194 detection cases: real YOLO on COCO photos under 16 conditions (dark, blur, tilt, hand over it, far away ...), two-model merge, tracking on a moving camera, colour, distance, announcing, scene descriptions. Results and failure patterns: `docs/DETECTION_STRESS.md` |
 | `tools/stress_logic.py` | 10,000 randomised iterations of the continuity, naming, notifier and database logic with invariant checks |
 
-The other `.py` files in the root are earlier learning prototypes and are not used by the app.
-Note that `voice_sense.py` and `test_mic.py` use Google's *online* speech API.
 
 ### Threads
 
 | Thread | Purpose |
 | --- | --- |
 | Main thread | Camera loop, all memory, database writes, answers and alerts |
+| Camera reader | Live cameras only: keeps the newest picture (`latest_frame.py`) |
+| Voice output reader | Windows only: hears from the voice program when a sentence starts and ends (`speech_worker.py`) |
+| Depth | Only with `SENSE_DEPTH=on`: computes the depth picture (`depth_cue.py`) |
 | Voice listener | Started by the space key; records and transcribes only, then hands the text over through a `queue.Queue` |
 
-Speech output is a separate `say` *process*, not a thread. SOS alerts are sent by a separate
+The voice itself is a separate *process* (`say` on a Mac, PowerShell on Windows). SOS alerts are sent by a separate
 short-lived `python -m sos.dispatch` *process*, and the guardian dashboard is its own process. Threads that libraries create
 internally (PyTorch, OpenCV, PortAudio) are not managed by the app.
 
@@ -186,7 +191,8 @@ internally (PyTorch, OpenCV, PortAudio) are not managed by the app.
   directions are only given for things seen in the current run.
 - Distance is a rough single-camera estimate.
 - Two identical objects (same class and colour) that are never seen together may be treated as one.
-- Doors and stairs come from a second small model (`yolov8n-oiv7.pt`, Open Images, about 7 MB),
+- Doors and stairs come from a second model (`yolov8n-oiv7.pt`, Open Images, about 7 MB; with an
+  NVIDIA card `yolov8m-oiv7.pt`, 50 MB, which found 42% instead of 13% of stairs in test photos),
   downloaded once on the first run. It runs every 5th frame to keep SENSE fast, so a door warning can
   come up to a few tenths of a second later than other warnings. Without the model SENSE still runs,
   just without door/stairs warnings.

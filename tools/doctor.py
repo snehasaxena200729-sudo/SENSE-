@@ -117,16 +117,16 @@ def check_packages(importer=importlib.import_module, platform_name=None):
 
 def check_models(home=os.path.expanduser("~")):
     out = []
-    yolo = [p for p in (os.path.join(ROOT, "yolov8s.pt"), os.path.join(os.getcwd(), "yolov8s.pt"))
-            if os.path.exists(p)]
-    out.append(Result("model YOLO (yolov8s.pt)", PASS if yolo else WARN,
-                      "on disk" if yolo else "not found: downloaded on the first run (needs internet once)",
-                      "" if yolo else "Run SENSE once with internet, from the SENSE folder."))
-    scene = [p for p in (os.path.join(ROOT, "yolov8n-oiv7.pt"), os.path.join(os.getcwd(), "yolov8n-oiv7.pt"))
-             if os.path.exists(p)]
-    out.append(Result("model doors/stairs (yolov8n-oiv7.pt)", PASS if scene else WARN,
-                      "on disk" if scene else "not found: downloaded on the first run (needs internet once)",
-                      "" if scene else "Run SENSE once with internet, from the SENSE folder."))
+    import hardware
+    free = hardware.gpu_free_mb()
+    names = hardware.LARGE if hardware.use_large_models(free) else hardware.SMALL
+    out.append(Result("graphics card", PASS, f"NVIDIA, {free} MB free" if free else
+                      "no NVIDIA card (or PyTorch without CUDA): using the small models"))
+    for label, name in (("YOLO", names["objects"]), ("doors/stairs", names["scene"])):
+        there = any(os.path.exists(os.path.join(d, name)) for d in (ROOT, os.getcwd()))
+        out.append(Result(f"model {label} ({name})", PASS if there else WARN,
+                          "on disk" if there else "not found: downloaded on the first run (needs internet once)",
+                          "" if there else "Run SENSE once with internet, from the SENSE folder."))
     wdir = os.path.join(home, ".cache", "whisper")
     have = sorted(f[:-3] for f in os.listdir(wdir) if f.endswith(".pt")) if os.path.isdir(wdir) else []
     if "tiny" in have:
@@ -139,7 +139,7 @@ def check_models(home=os.path.expanduser("~")):
     except Exception:              # noqa: BLE001
         DEFAULT_HINDI_MODEL = "medium"
     hindi = os.environ.get("SENSE_WHISPER_MODEL_HINDI", DEFAULT_HINDI_MODEL)
-    if hindi in have:
+    if hindi in have or (hindi == "turbo" and "large-v3-turbo" in have):
         out.append(Result(f"model Whisper (Hindi: {hindi})", PASS, "cached"))
     else:
         out.append(Result(f"model Whisper (Hindi: {hindi})", WARN,

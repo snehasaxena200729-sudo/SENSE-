@@ -57,9 +57,6 @@ class Confirmation:
     amount: str = ""
     party: str = ""        # shop / person name or UPI ID, as said
 
-    def as_dict(self):
-        return {"kind": self.kind, "amount": self.amount, "party": self.party}
-
 
 def _amount(text):
     m = _AMOUNT.search(text)

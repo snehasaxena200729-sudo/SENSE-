@@ -71,7 +71,7 @@ class EnglishModeListensInEnglish(unittest.TestCase):
     def test_english_call_names_the_language(self):
         src = open(os.path.join(ROOT, "sense_master.py"), encoding="utf-8").read()
         call = src[src.index("result = recognizer.recognize_whisper("):]
-        call = call[:call.index("\n            )")]
+        call = call[:call.index("\n                )")]
         self.assertTrue(re.search(r'language="english"', call), call)
 
 

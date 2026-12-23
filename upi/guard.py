@@ -138,10 +138,6 @@ class Verdict:
         self.reasons = [r for _, r in pairs]
         return self
 
-    def as_dict(self):
-        return {"level": self.level, "codes": list(self.codes), "reasons": list(self.reasons),
-                "known_as": self.known_as, "times_paid": self.times_paid}
-
 
 # ------------------------------------------------------------------ helpers
 def _letters(s):

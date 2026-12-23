@@ -5,7 +5,8 @@ tools/stress_detection.py measured it failing most (18 Dec): motion blur
 Both are off by default.
 
 SharpPicker  (SENSE_SHARP_PICK=on)
-    While the camera moves, SENSE runs YOLO on every 3rd frame (frame_count % 3),
+    Without an NVIDIA card (hardware.py; with one, YOLO looks at every frame),
+    SENSE runs YOLO on every 3rd frame (frame_count % 3) while the camera moves,
     whatever that frame looks like. Walking makes the blur change from frame to
     frame (head bob, steps), so a fixed choice often lands on the most blurred
     one. SharpPicker keeps the same budget - one run per 3 frames - but within
@@ -51,8 +52,9 @@ class SharpPicker:
     WINDOW = 3
     HISTORY = 9
 
-    def __init__(self, enabled=None):
+    def __init__(self, enabled=None, every_frame=False):
         self.enabled = _on("SENSE_SHARP_PICK") if enabled is None else enabled
+        self.every_frame = every_frame    # an NVIDIA card is fast enough to look at all of them
         self.hist = deque(maxlen=self.HISTORY)
         self.pos = 0              # place in the current group of WINDOW frames
         self.ran = False          # YOLO already ran in this group
@@ -61,7 +63,7 @@ class SharpPicker:
     def should_run(self, gray, frame_count, stable):
         """True when YOLO should run on this frame. Disabled: SENSE's old rule."""
         if not self.enabled:
-            return stable or frame_count % self.WINDOW == 0
+            return stable or self.every_frame or frame_count % self.WINDOW == 0
         s = sharpness(gray)
         self.last = s
         if stable:
