@@ -51,7 +51,7 @@ export function createStage(el, art, stops, { still = false } = {}) {
     clouds.push(layer('cloud', x, 3.6 + (i % 3) * 0.9, -8 + (i % 2) * 2, 7 + (i % 3), 2));
   }
   layer('village', 6.5, 0.2, -6, 6.5, 3);
-  layer('village', 49, 0.1, -6, 5.5, 3);
+  layer('village', 63, 0.1, -6, 5.5, 3);
   for (let x = -12; x < last + 16; x += 15.6) layer('ground', x, -3.3, -1.5, 16, 4);
   // A second band below, so tall screens never show where the snow ends.
   for (let x = -12; x < last + 16; x += 15.6) layer('ground', x + 7, -5.9, -1.2, 16, 4);
@@ -60,7 +60,8 @@ export function createStage(el, art, stops, { still = false } = {}) {
     if (stops.some((s) => Math.abs(x - s.x) < 3.4)) continue;
     layer('tree', x, -0.6 + (i % 2) * 0.35, -3 - (i % 3), 2.4 + (i % 3) * 0.35, 5, 3 + (i % 4));
   }
-  const props = { remembers: ['keys', 4.2, -0.9], notices: ['chair', 4.2, -0.6], guides: ['doorway', 4.4, -0.2],
+  const props = { remembers: ['keys', 4.2, -0.9], notices: ['chair', 4.2, -0.6], knows: ['person', 3.8, -0.3],
+    guides: ['doorway', 4.5, -0.55],
     help: ['phone', 4.4, -0.5], home: ['home', 6.4, -0.3] };
   for (const s of stops) {
     const p = props[s.id];

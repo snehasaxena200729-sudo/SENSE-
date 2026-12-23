@@ -37,7 +37,8 @@ The guide dog (`dog_sit`) is done. Attach that picture as a style reference for 
 | `village` | 3:2 | A small hillside village with a bell tower, cypress trees, warm lit windows and gold roof lines. |
 | `keys` | 5:4 | A small wooden side table with an old brass key on top, a warm glow around the key. |
 | `chair` | square | A wooden chair, with a very faint copy of the same chair a little to its left to show it has moved, short gold dashes on the floor between them. |
-| `doorway` | 5:6 tall | An open doorway spilling warm light, a kitchen table and a steaming pot inside, a few footprints leading in. |
+| `doorway` | square | A warm kitchen seen through a wide arched doorway: a window, a shelf of jars, hanging copper pans, a pendant lamp, a counter with a steaming kettle and a bowl of fruit, gold linework. |
+| `person` | 5:6 tall | A smiling woman waving hello, head to knees, soft simple features, four small gold corner marks around her face as if being recognised. |
 | `phone` | square | A phone showing a simple rose-colored heart, with curved gold signal lines on both sides. |
 | `home` | 6:5 | A cozy house at evening with two lit windows, an open door and one gold star above the roof. |
 | `tag` | 2:3 tall | A cream ticket-shaped card with a gold border and a paw print in the middle. |
