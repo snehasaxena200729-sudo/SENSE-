@@ -656,6 +656,15 @@ class SnehasTwentiethDecTests(unittest.TestCase):
                          "Okay. Walk straight about 3 steps, to the hall sofa. Then turn right.")
         self.assertEqual(self.nav.control("next"), "Good. Now walk about 10 steps. Then turn right.")
 
+    def test_progress_tells_the_dashboard_the_words_and_the_steps(self):
+        self.nav.go(self.plan.find("my room"), self.plan.find("parents' room"))
+        self.nav.control("ready")
+        said = self.nav.control("next")
+        p = self.nav.progress()
+        self.assertTrue(said.endswith(p["say"]), (said, p["say"]))
+        self.assertEqual(p["legs"][:2], [3, 10])
+        self.assertEqual(p["steps_left"], sum(p["legs"][p["leg"]:]))
+
     def test_spoken_correction(self):
         self.nav.go(self.plan.find("my room"), self.plan.find("parents' room"))
         self.nav.control("ready")

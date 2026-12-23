@@ -1,19 +1,23 @@
 // Home map: the floor plan as a 3D model the guardian can look around, and a 2D
-// editor to fix room sizes and where things stand. SENSE uses the same shapes to
+// editor to fix room sizes and where things stand. Sense uses the same shapes to
 // answer "what is in the kitchen?" and "how big is this room?". The walking routes
 // (home_plan.json) never change here, so directions keep working whatever is drawn.
 import * as api from '../api.js';
-import { h, icon, mount, loading, errorState, card, badge, toast, modal, ago, dateTime, confirmDialog } from '../ui.js';
+import { h, icon, mount, loading, errorState, section, badge, toast, modal, ago, dateTime, confirmDialog } from '../ui.js';
+import { forGuardian, many } from '../words.js';
+import { ROOM_COLOURS as COLOURS } from './homemap_colours.js';
 import { openImport } from './homemap_import.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const SNAP = 0.5;
-const COLOURS = ['#3fa7a0', '#f5b94a', '#8b7cf6', '#22d3ee', '#34d399', '#f472b6', '#a3e635', '#fb923c'];
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const snap = (v, q = SNAP) => Math.round(v / q) * q;
 const cap = (s) => String(s || '').replace(/^\w/, (c) => c.toUpperCase());
+const theRoom = (n) => (/^my /i.test(n) ? n : `the ${n}`);
 const stepsWord = (n) => `${n} step${n === 1 ? '' : 's'}`;
+// "the middle of the hall" stands alone; "by the kitchen sink" needs a noun.
+const spotName = (label) => (/^the /i.test(label) ? label : `the spot ${label}`);
 const metres = (steps, s) => `${(Math.round(steps * s * 10) / 10).toFixed(1)} m`;
 
 function svg(tag, attrs, ...kids) {
@@ -182,10 +186,10 @@ function warningsFor(data, layout) {
   return out;
 }
 
-export default function homemap(el) {
+export default function homemap(el, startMode = 'view') {
   let data = null;
   let draft = null;
-  let mode = 'view';
+  let mode = startMode;            // 'view' (3D) | 'edit' (the plan from above)
   let viewer = null;
   let viewerLoading = null;
   let selected = null;           // { kind: 'room'|'item', key }
@@ -196,10 +200,10 @@ export default function homemap(el) {
   let showPaths = false;         // 3D view: walking paths on the floor
   let dragState = null;          // what a 3D drag started from
   let dead = false;
-  let live = { nav: null, objects: [], running: false };   // polled: directions now, things SENSE saw
+  let live = { nav: null, objects: [], running: false };   // polled: directions now, things Sense saw
   let lastLiveKey = '';
   let testRoute = null;          // "Test a route": { lines, route, steps }
-  let showObjects = true;        // 3D: where SENSE last saw things
+  let showObjects = true;        // 3D: where Sense last saw things
   let moveBg = false;            // 2D: dragging the floor plan picture
   let undoStack = [];            // earlier drafts (JSON), newest last
   let redoStack = [];
@@ -213,7 +217,7 @@ export default function homemap(el) {
     return r ? r.key : null;
   };
 
-  mount(el, loading('Loading the home map…'));
+  mount(el, loading('Opening the map…'));
 
   async function load() {
     try { data = await api.get('/api/homemap'); } catch (e) { mount(el, errorState(e.message, load)); return; }
@@ -252,11 +256,11 @@ export default function homemap(el) {
     }
     const cur = roomKeyOf(data.current_room);
     const room = cur && data.rooms.find((r) => r.key === cur);
-    if (room && draft.rooms[cur]) return { x: room.stand[0], y: room.stand[1], label: 'Here, as SENSE last knew' };
+    if (room && draft.rooms[cur]) return { x: room.stand[0], y: room.stand[1], label: 'Last known place' };
     return null;
   }
 
-  // Things SENSE remembers seeing: next to a matching thing on the map, otherwise spread
+  // Things Sense remembers seeing: next to a matching thing on the map, otherwise spread
   // around the middle of their room.
   function objectSpots() {
     const out = [];
@@ -274,7 +278,7 @@ export default function homemap(el) {
         const a = k * 2.4, rad = Math.min(r.w, r.h) * 0.22 * (1 + (k % 3) * 0.35);
         x = r.x + r.w / 2 + Math.cos(a) * rad; y = r.y + r.h / 2 + Math.sin(a) * rad;
       }
-      out.push({ x, y, key: o.name, label: `${cap(o.name)} · ${ago(o.last_seen)}` });
+      out.push({ x, y, key: o.name, label: `${cap(o.name)}, ${ago(o.last_seen)}` });
     }
     return out;
   }
@@ -364,7 +368,7 @@ export default function homemap(el) {
       live = { nav: data.nav || null, objects: data.objects || [], running: !!data.running };
       record();
       try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
-      toast('Home map saved. SENSE uses it from now on.', 'ok');
+      toast('Map saved. Sense uses it from now on.', 'ok');
       changed(true);
     } catch (ex) { toast(`Not saved: ${ex.message}`, 'error'); if (btn) btn.disabled = false; }
   }
@@ -373,19 +377,16 @@ export default function homemap(el) {
   const colourOf = (key) => COLOURS[Math.max(0, data.rooms.findIndex((r) => r.key === key)) % COLOURS.length];
 
   // ---------------------------------------------------------------- page
-  let stage, side, status, hint;
+  let stage, side, below, status, hint;
   const setHint = () => { if (hint) hint.textContent = hintText(); };
   function render() {
     stage = h('div', { class: 'homemap-stage', id: 'homemap-stage' });
-    side = h('div', { class: 'stack' });
+    side = h('div', { class: 'stack loose' });
     status = h('div', { class: 'row' });
-    const seg = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Map view' },
-      h('button', { type: 'button', 'aria-pressed': String(mode === 'view'), onclick: () => setMode('view') }, '3D view'),
-      h('button', { type: 'button', 'aria-pressed': String(mode === 'edit'), onclick: () => setMode('edit') }, 'Edit in 2D'));
     const names = h('button', { class: 'chip', type: 'button', 'aria-pressed': String(showNames), onclick: () => {
       showNames = !showNames; names.setAttribute('aria-pressed', String(showNames));
       if (viewer) viewer.setLabels(showNames); if (mode === 'edit') drawEditor();
-    } }, 'Show names');
+    } }, 'Names');
     const tools = h('div', { class: 'segmented', role: 'group', 'aria-label': 'What dragging does' },
       [['', 'Look around'], ['items', 'Move things'], ['rooms', 'Move rooms'], ['walls', 'Move walls'], ['doors', 'Move doors'], ['hazards', 'Mark hazards']].map(([m, t]) =>
         h('button', { type: 'button', 'aria-pressed': String(editMode === m), onclick: (ev) => {
@@ -401,21 +402,25 @@ export default function homemap(el) {
         } }, t)));
     const objChip = h('button', { class: 'chip', type: 'button', 'aria-pressed': String(showObjects), onclick: () => {
       showObjects = !showObjects; objChip.setAttribute('aria-pressed', String(showObjects)); drawOverlay();
-    } }, 'Show objects');
+    } }, 'Things');
     const pathsChip = h('button', { class: 'chip', type: 'button', 'aria-pressed': String(showPaths), onclick: () => {
       showPaths = !showPaths; pathsChip.setAttribute('aria-pressed', String(showPaths)); draw3d();
-    } }, 'Show paths');
-    const addBtn = h('button', { class: 'btn sm', type: 'button', onclick: () => askAdd(null) }, icon('box', 'sm'), 'Add object');
-    hint = h('p', { class: 'muted small homemap-hint' }, hintText());
+    } }, 'Paths');
+    const addBtn = h('button', { class: 'btn sm', type: 'button', onclick: () => askAdd(null) }, icon('box', 'sm'), 'Add a thing');
+    hint = h('p', { class: 'muted homemap-hint' }, hintText());
     const recentre = h('button', { class: 'btn ghost sm', type: 'button', onclick: () => {
       if (viewer) { viewer.resetView(); draw3d(); }
     } }, icon('refresh', 'sm'), 'Reset view');
-    mount(el, h('div', { class: 'stack' },
-      h('div', { class: 'row between' }, h('div', { class: 'row' }, seg, mode === 'view' ? tools : editTools, addBtn, names, mode === 'view' ? pathsChip : null, mode === 'view' ? objChip : null,
-        mode === 'view' ? recentre : null), status),
+    below = h('div', { class: 'homemap-below' });
+    mount(el, h('div', { class: 'stack loose' },
       h('div', { class: 'grid wide-left' },
-        h('section', { class: 'card homemap-card', 'aria-label': 'Home map' }, stage, hint),
-        side)));
+        h('div', { class: 'stack' },
+          h('div', { class: 'row between' }, mode === 'view' ? tools : editTools, status),
+          h('section', { class: 'homemap-card', 'aria-label': 'Map of the home' }, stage,
+            h('div', { class: 'row homemap-tools' }, names, mode === 'view' ? [pathsChip, objChip] : null, addBtn, mode === 'view' ? recentre : null)),
+          hint),
+        side),
+      below));
     renderStatus();
     renderSide();
     if (mode === 'view') draw3d(); else drawEditor();
@@ -429,12 +434,12 @@ export default function homemap(el) {
     }
     if (mode === 'edit') {
       return 'Drag a room to move it (its things move with it), drag a wall or corner to resize, drag a thing or a door to move it. '
-        + 'Walls snap to the next room. Dots are SENSE’s walking spots: keep each one inside its room.';
+        + 'Walls snap to the next room. Dots are Sense’s walking spots: keep each one inside its room.';
     }
-    if (editMode === 'items') return 'Drag a thing across the floor to move it. SENSE then asks a few questions so its directions stay right.';
+    if (editMode === 'items') return 'Drag a thing across the floor to move it. Sense then asks a few questions so its directions stay right.';
     if (editMode === 'rooms') return 'Drag a room’s floor to move the whole room with its things. It snaps to the walls of the rooms next to it.';
-    if (editMode === 'hazards') return 'Tap the floor where something is dangerous (stairs, a wet floor, a low shelf). Drag a marker to move it. SENSE warns about it on any route that passes close by.';
-    if (editMode === 'doors') return 'Drag a door along its wall, or onto another wall of the same room. SENSE then asks how to walk through it.';
+    if (editMode === 'hazards') return 'Tap the floor where something is dangerous (stairs, a wet floor, a low shelf). Drag a marker to move it. Sense warns about it on any route that passes close by.';
+    if (editMode === 'doors') return 'Drag a door along its wall, or onto another wall of the same room. Sense then asks how to walk through it.';
     if (editMode === 'walls') return 'Drag a wall to make its room bigger or smaller. It snaps to the next room’s wall; then choose one shared wall or two side by side.';
     return 'Drag to turn the house, scroll or pinch to zoom, right-drag to move. Tap a room or a thing to see it. '
       + 'Pick Move things, Move rooms, Move walls or Move doors to change the map.';
@@ -445,7 +450,7 @@ export default function homemap(el) {
     mode = m;
     vbFixed = null;
     if (viewer) { viewer.dispose(); viewer = null; }
-    render();
+    if (data) render();
   }
 
   function renderStatus() {
@@ -457,11 +462,9 @@ export default function homemap(el) {
         title: 'Undo (Ctrl+Z)', onclick: () => undoRedo(true) }, 'Undo'),
       h('button', { class: 'btn ghost sm', type: 'button', disabled: !redoStack.length, title: 'Redo (Ctrl+Y)',
         onclick: () => undoRedo(false) }, 'Redo'));
-    const upload = h('button', { class: 'btn sm', type: 'button', id: 'hm-upload-plan-top', onclick: startImport,
-      title: 'Upload a floor plan picture and SENSE makes a new 2D and 3D map from it' }, icon('image', 'sm'), 'Upload floor plan');
-    status.replaceChildren(upload, ur,
-      cur ? badge(`SENSE: in ${data.rooms.find((r) => r.key === cur).name}`, 'ok', true) : badge('Room not known right now', ''),
-      dirty() ? badge('Unsaved changes', 'amber') : badge(data.saved ? 'Saved' : 'Worked out from the floor plan', ''),
+    status.replaceChildren(ur,
+      cur ? badge(`Now in ${theRoom(data.rooms.find((r) => r.key === cur).name)}`, 'ok') : '',
+      dirty() ? badge('Not saved yet', 'amber') : badge(data.saved ? 'Saved' : 'Drawn from the floor plan'),
       save || '');
   }
 
@@ -473,7 +476,7 @@ export default function homemap(el) {
       }
       let mod;
       try { mod = await viewerLoading; } catch (e) {
-        mount(stage, errorState('The 3D view could not start in this browser. Use Edit in 2D.', null));
+        mount(stage, errorState('The 3D view could not start in this browser. Use “Change the map” instead.', null));
         return;
       }
       if (dead || mode !== 'view' || !stage.isConnected) return;
@@ -485,7 +488,7 @@ export default function homemap(el) {
         });
         viewer.setEditMode(editMode);
       } catch (e) {
-        mount(stage, errorState('This browser can’t show 3D (WebGL is off). Use Edit in 2D.', null));
+        mount(stage, errorState('This browser can’t show 3D (WebGL is off). Use “Change the map” instead.', null));
         return;
       }
       viewer.setLabels(showNames);
@@ -616,12 +619,12 @@ export default function homemap(el) {
     const two = h('input', { type: 'radio', name: 'hm-join', id: 'hm-join-side' });
     let done = false;
     const m = modal({
-      heading: `The ${name(p.a)} and the ${name(p.b)} now meet`.replace('the my', 'my'), headIcon: 'home',
+      heading: `The ${name(p.a)} and the ${name(p.b)} now meet`.replace('the my', 'my'),
       body: h('fieldset', { class: 'homemap-radios' },
         h('legend', {}, 'What is between them?'),
         h('label', { for: 'hm-join-shared' }, one, ' One wall, shared by both rooms'),
         h('label', { for: 'hm-join-side' }, two, ' Two walls, side by side (a thicker wall)'),
-        h('p', { class: 'muted small' }, 'You can change this later under Walls between rooms.')),
+        h('p', { class: 'muted small' }, 'You can change this later under Where rooms meet.')),
       actions: [h('button', { class: 'btn primary', type: 'button', onclick: () => {
         done = true;
         draft.joins = draft.joins || {};
@@ -783,7 +786,7 @@ export default function homemap(el) {
       svgEl.append(g);
     }
     if (pathMode) svgEl.append(paths);
-    // a route being tested, and the directions SENSE is giving now
+    // a route being tested, and the directions Sense is giving now
     const line2d = (pts, cls) => {
       if (pts.length < 2) return;
       svgEl.append(svg('polyline', { points: pts.map((p) => `${p.x},${-p.y}`).join(' '), class: cls }));
@@ -976,13 +979,13 @@ export default function homemap(el) {
       placeholder: 'e.g. two steps down, shoe rack' });
     const preview = h('p', { class: 'homemap-preview small' });
     const err = h('p', { class: 'small homemap-note', role: 'alert' });
-    const say = () => { preview.textContent = `On a route that passes close by, SENSE will say: “Careful: ${hazardWords({ kind: kind.value, note: note.value.trim() })} on the way.”`; };
+    const say = () => { preview.textContent = `On a route that passes close by, Sense will say: “Careful: ${hazardWords({ kind: kind.value, note: note.value.trim() })} on the way.”`; };
     kind.addEventListener('change', say);
     note.addEventListener('input', say);
     say();
     const room = data.rooms.find((r) => r.key === rk);
     const m = modal({
-      heading: old ? 'Change this hazard' : `Mark a hazard in the ${room.name}`.replace('the my', 'my'), headIcon: 'shield',
+      heading: old ? 'Change this hazard' : `Mark a hazard in the ${room.name}`.replace('the my', 'my'),
       body: [
         h('div', { class: 'field' }, h('label', { for: 'hm-hz-kind' }, 'What is it?'), kind),
         h('div', { class: 'field' }, h('label', { for: 'hm-hz-note' }, 'A few words (optional)'), note,
@@ -999,7 +1002,7 @@ export default function homemap(el) {
           if (old) draft.hazards[index] = next; else { draft.hazards.push(next); selected = { kind: 'hazard', key: draft.hazards.length - 1 }; }
           m.close();
           changed();
-          if (!old) toast('Hazard marked. Save the map and SENSE will warn about it.', 'ok');
+          if (!old) toast('Hazard marked. Save the map and Sense will warn about it.', 'ok');
         } }, old ? 'Save' : 'Mark it')],
     });
   }
@@ -1018,7 +1021,7 @@ export default function homemap(el) {
 
   function hazardsCard() {
     const list = draft.hazards || [];
-    return card('shield', 'Hazards', list.length ? `${list.length} marked · SENSE warns on the way` : 'Stairs, wet floors, low shelves',
+    return section('Hazards', list.length ? 'Sense warns about these on the way' : 'Stairs, wet floors, low shelves',
       h('div', { class: 'stack' },
         list.length ? h('div', { class: 'list' }, list.map((hz, i) => h('div', { class: 'list-item' },
           h('div', { class: 'main-text' }, h('div', { class: 'title' }, hazardLabel(hz)),
@@ -1060,7 +1063,7 @@ export default function homemap(el) {
         h('div', { class: 'row' }, play, clear)].filter(Boolean));
       if (mode === 'view') drawOverlay(); else drawEditor();
     });
-    return card('map', 'Test a route', 'The exact words SENSE would say, without walking it',
+    return section('Try a route', 'Hear the exact words Sense would say',
       h('div', { class: 'stack' },
         h('div', { class: 'grid cols-2 homemap-fields' },
           h('div', { class: 'field' }, h('label', { for: 'hm-test-from' }, 'From'), from),
@@ -1073,30 +1076,30 @@ export default function homemap(el) {
     if (!liveCardEl) return;
     const nav = live.nav;
     const body = [];
-    if (!live.running) body.push(h('p', { class: 'muted small' }, 'SENSE is not running now. The map shows where it last knew.'));
+    if (!live.running) body.push(h('p', { class: 'muted small' }, 'The map shows where they were last.'));
     else if (nav && nav.state === 'guiding') {
       body.push(h('p', { class: 'small' }, h('strong', {}, `Guiding to the ${nav.goal}`.replace('the my ', 'my ')),
-        nav.started ? `: about ${nav.steps_left} steps left. The green line is the way still to go.` : ': waiting for the user to say ready.'));
-    } else if (nav) body.push(h('p', { class: 'small' }, `Asking where the user is, on the way to the ${nav.goal || 'place they asked for'}.`));
+        nav.started ? `: about ${nav.steps_left} steps left. The green line is the way still to go.` : ': waiting for them to say ready.'));
+    } else if (nav) body.push(h('p', { class: 'small' }, `Asking where they are, on the way to the ${nav.goal || 'place they asked for'}.`));
     else body.push(h('p', { class: 'small' }, data.current_room ? `In the ${data.current_room}. No directions right now.`.replace('the my', 'my').replace('the My', 'my') : 'Room not known right now.'));
     const objs = (live.objects || []).slice(0, 6);
     body.push(objs.length ? h('div', { class: 'list' }, objs.map((o) => h('button', { class: 'list-item homemap-room', type: 'button',
       onclick: () => { selected = { kind: 'object', key: o.name }; renderSide(); } },
       h('div', { class: 'main-text' }, h('div', { class: 'title' }, cap(o.name)),
-        h('div', { class: 'meta' }, `${o.room === 'Unassigned' ? 'Room not known' : o.room} · ${ago(o.last_seen)}`)))))
+        h('div', { class: 'meta' }, `${o.room === 'Unassigned' ? 'Room not known' : o.room}, ${ago(o.last_seen)}`)))))
       : h('p', { class: 'muted small' }, 'No things seen yet.'));
-    liveCardEl.replaceChildren(card('activity', 'Live', live.running ? 'Updates every few seconds' : 'SENSE is off', h('div', { class: 'stack' }, body)));
+    liveCardEl.replaceChildren(section('Live', live.running ? 'Updates every few seconds' : 'Sense is off', h('div', { class: 'stack' }, body)));
   }
 
   function objectCard() {
     const o = (live.objects || []).find((x) => x.name === selected.key);
     if (!o) { selected = null; return selectedCard(); }
-    return card('eye', cap(o.name), `Last seen ${ago(o.last_seen)}${o.room !== 'Unassigned' ? ` in the ${o.room}` : ''}`,
+    return section(cap(o.name), `Last seen ${ago(o.last_seen)}${o.room !== 'Unassigned' ? ` in the ${o.room}` : ''}`,
       h('div', { class: 'stack' },
         o.history && o.history.length ? h('ul', { class: 'homemap-history small' }, o.history.map((e) => h('li', {},
-          `${dateTime(e.ts)}: ${String(e.event || 'seen').toLowerCase().replace(/_/g, ' ')}${e.zone ? `, ${e.zone}` : ''}`)))
+          `${dateTime(e.ts)}: ${String(e.event || 'seen').toLowerCase().replace(/_/g, ' ')}${e.zone ? `, ${forGuardian(e.zone)}` : ''}`)))
           : h('p', { class: 'muted small' }, 'No earlier sightings saved.'),
-        h('p', { class: 'muted small' }, 'Pink dots on the 3D map show where SENSE last saw things. Turn them off with Show objects.')));
+        h('p', { class: 'muted small' }, 'Orange dots on the house show where Sense last saw things. The Things button hides them.')));
   }
 
   // ---------------------------------------------------------------- a whole new plan (from a picture)
@@ -1121,11 +1124,11 @@ export default function homemap(el) {
 
   function plansCard() {
     const ps = data.plans || [];
-    return card('map', 'Floor plans', data.plan_from_picture ? 'In use: made from a picture' : 'In use: the original floor plan',
+    return section('Floor plans', data.plan_from_picture ? 'In use: made from a picture' : 'In use: the original floor plan',
       h('div', { class: 'stack' },
-        h('p', { class: 'muted small' }, 'Upload a picture of a floor plan and SENSE makes the rooms, doors and walking routes from it.'),
+        h('p', { class: 'muted small' }, 'Sense finds the rooms, doors and walking routes in a photo or scan.'),
         h('div', { class: 'row' }, h('button', { class: 'btn sm', type: 'button', id: 'hm-new-from-picture', onclick: startImport },
-          icon('image', 'sm'), 'New map from a picture')),
+          icon('image', 'sm'), 'Upload a floor plan')),
         ps.length ? h('div', { class: 'list' }, ps.slice(0, 5).map((p) => h('div', { class: 'list-item' },
           h('div', { class: 'main-text' }, h('div', { class: 'title' }, p.original ? 'The original floor plan' : 'A plan from a picture'),
             h('div', { class: 'meta' }, `In use until ${dateTime(p.at)}`)),
@@ -1134,7 +1137,7 @@ export default function homemap(el) {
 
   async function restorePlan(p) {
     const ok = await confirmDialog({ heading: 'Go back to this floor plan?',
-      text: 'SENSE will use this plan and its map again. The one in use now is kept here too.', confirmLabel: 'Go back' });
+      text: 'Sense will use this plan and its map again. The one in use now is kept here too.', confirmLabel: 'Go back' });
     if (!ok) return;
     let fresh;
     try { fresh = await api.post('/api/homemap/plan_restore', { id: p.id }); } catch (e) { toast(e.message, 'error'); return; }
@@ -1145,7 +1148,7 @@ export default function homemap(el) {
   // ---------------------------------------------------------------- earlier maps
   function versionsCard() {
     const vs = data.versions || [];
-    return card('history', 'Earlier maps', 'Each save keeps the map before it',
+    return section('Earlier maps', 'Each save keeps the map before it',
       vs.length ? h('div', { class: 'list' }, vs.slice(0, 8).map((v) => h('div', { class: 'list-item' },
         h('div', { class: 'main-text' }, h('div', { class: 'title' }, dateTime(v.at)), h('div', { class: 'meta' }, ago(v.at))),
         h('button', { class: 'btn ghost sm', type: 'button', onclick: () => openVersion(v) }, icon('history', 'sm'), 'Open'))))
@@ -1169,10 +1172,10 @@ export default function homemap(el) {
     const file = h('input', { type: 'file', accept: 'image/*', id: 'hm-bg-file', class: 'hidden' });
     file.addEventListener('change', () => { if (file.files[0]) uploadBg(file.files[0]); });
     const pick = h('button', { class: 'btn sm', type: 'button', onclick: () => file.click() }, icon('image', 'sm'),
-      bg ? 'Change picture' : 'Upload a floor plan picture');
+      bg ? 'Change picture' : 'Add a picture');
     if (!bg) {
-      return card('image', 'Floor plan picture', 'Trace over a photo or scan', h('div', { class: 'stack' },
-        h('p', { class: 'muted small' }, 'Upload a photo of a drawn floor plan. It goes under the map so you can line the rooms up on it.'),
+      return section('Picture to trace', 'Lies under the map while you draw', h('div', { class: 'stack' },
+        h('p', { class: 'muted small' }, 'Add a photo of a floor plan and line the rooms up on it.'),
         file, h('div', { class: 'row' }, pick)));
     }
     const aspect = bg.h / bg.w;
@@ -1184,7 +1187,7 @@ export default function homemap(el) {
     const move = h('button', { class: 'chip', type: 'button', 'aria-pressed': String(moveBg), onclick: () => { moveBg = !moveBg; drawEditor(); renderSide(); } },
       moveBg ? 'Done moving' : 'Move picture');
     const remove = h('button', { class: 'btn ghost sm', type: 'button', onclick: removeBg }, icon('trash', 'sm'), 'Remove');
-    return card('image', 'Floor plan picture', 'Under the 2D map', h('div', { class: 'stack' },
+    return section('Picture to trace', 'Lies under the map while you draw', h('div', { class: 'stack' },
       h('div', { class: 'grid cols-2 homemap-fields' },
         h('div', { class: 'field' }, h('label', { for: 'hm-bg-op' }, 'How see-through'), opacity),
         h('div', { class: 'field' }, h('label', { for: 'hm-bg-w' }, 'Width (steps)'), size)),
@@ -1229,7 +1232,7 @@ export default function homemap(el) {
   }
 
   function onKey(e) {
-    if (!selected) return;
+    if (!selected || !['room', 'item', 'hazard'].includes(selected.kind)) return;
     const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
     if (!d) return;
     e.preventDefault();
@@ -1242,6 +1245,10 @@ export default function homemap(el) {
           draft.items[i.key].x += d[0] * q; draft.items[i.key].y += d[1] * q;
         }
       }
+    } else if (selected.kind === 'hazard') {
+      const hz = draft.hazards[selected.key];
+      const x = hz.x + d[0] * 0.25, y = hz.y + d[1] * 0.25;
+      if (roomAt(draft, x, y)) { hz.x = x; hz.y = y; }
     } else {
       const it = draft.items[selected.key];
       if (e.shiftKey) { it.w = Math.max(0.25, it.w + d[0] * 0.25); it.d = Math.max(0.25, it.d + d[1] * 0.25); } else {
@@ -1282,12 +1289,12 @@ export default function homemap(el) {
     const err = h('p', { class: 'small homemap-note', role: 'alert' });
     const crossing = !A.door && !(B && B.door) && toRoom && A.room_key && toRoom !== A.room_key;
     if (!toRoom) err.textContent = 'That point is outside every room. Draw paths inside the home.';
-    else if (crossing) err.textContent = 'This path goes from one room into another without a door. Start or end it at a door (the white marks in the walls).';
+    else if (crossing) err.textContent = 'This path goes from one room into another without a door. Start or end it at a door (the dark marks in the walls).';
     else if ((draft.paths || []).some((p) => [p.from, p.to].sort().join('|') === [fromId, B ? B.id : ''].sort().join('|'))
       || (B && data.walks.some((w) => w.key === [fromId, B.id].sort().join('|')))) err.textContent = 'There is already a path between these two spots. Click it to change its steps.';
     const say = () => {
       const n = parseFloat(steps.value) || 0;
-      preview.textContent = `SENSE can now guide the user from the spot ${A.label} ${n} step${n === 1 ? '' : 's'} ${DIR_WORDS[dir.value]} to ${toName}, and back the same way.`;
+      preview.textContent = `Sense can now guide them from ${spotName(A.label)} ${n} step${n === 1 ? '' : 's'} ${DIR_WORDS[dir.value]} to ${toName}, and back the same way.`;
     };
     dir.addEventListener('change', say);
     steps.addEventListener('input', say);
@@ -1299,16 +1306,16 @@ export default function homemap(el) {
       selected = { kind: 'walk', key: [fromId, draft.paths[draft.paths.length - 1].to].sort().join('|') };
       m.close();
       changed();
-      toast('Path added. Save the map and SENSE uses it for directions.', 'ok');
+      toast('Path added. Save the map and Sense uses it for directions.', 'ok');
     } }, 'Add path');
     const m = modal({
-      heading: 'New walking path', headIcon: 'activity',
+      heading: 'New walking path',
       body: [
-        h('p', { class: 'small' }, `From the spot ${A.label} to ${toName}.`),
+        h('p', { class: 'small' }, `From ${spotName(A.label)} to ${toName}.`),
         h('div', { class: 'grid cols-2 homemap-fields' },
           h('div', { class: 'field' }, h('label', { for: 'hm-path-dir' }, 'Which way?'), dir),
-          h('div', { class: 'field' }, h('label', { for: 'hm-path-steps' }, 'How many of the user’s steps?'), steps)),
-        h('p', { class: 'muted small' }, 'Walk it and count the user’s steps if you can. Directions are said in these steps.'),
+          h('div', { class: 'field' }, h('label', { for: 'hm-path-steps' }, 'How many of their steps?'), steps)),
+        h('p', { class: 'muted small' }, 'Walk it and count their steps if you can. Directions are said in these steps.'),
         preview, err],
       actions: [h('button', { class: 'btn ghost', type: 'button', onclick: () => m.close() }, 'Cancel'), ok],
     });
@@ -1337,11 +1344,11 @@ export default function homemap(el) {
       changed();
     };
     const changedSteps = w.source !== 'drawn' && (draft.steps || {})[w.key] !== undefined;
-    return card('activity', 'Walking path', `${cap(A ? A.label : w.a)} → ${B ? B.label : w.b}`,
+    return section('Walking path', `From ${A ? A.label : w.a} to ${B ? B.label : w.b}`,
       h('div', { class: 'stack' },
         h('p', { class: 'small' }, `${stepsWord(w.steps)} ${DIR_WORDS[w.dir]}, and back the same way.`,
           w.source === 'drawn' ? ' You drew this path.' : w.source === 'thing' ? ' To a moved or added thing.' : ' From the floor plan.'),
-        numberField('hm-walk-steps', 'Steps (the user’s own)', w.steps, onSteps, 0.5, 0.5),
+        numberField('hm-walk-steps', 'Steps (their own)', w.steps, onSteps, 0.5, 0.5),
         h('div', { class: 'row' },
           changedSteps ? h('button', { class: 'btn sm', type: 'button', onclick: () => { delete draft.steps[w.key]; changed(); } },
             icon('refresh', 'sm'), `Back to ${stepsWord(w.plan_steps)}`) : null,
@@ -1353,7 +1360,7 @@ export default function homemap(el) {
   // A moved thing on the map is only a drawing until we know how to walk to it. These
   // questions turn it into directions: from which walking spot, which way, how many steps.
   // The walking questions: from which spot, which way, how many steps. Filled in from the map.
-  // Points steps can be measured from, besides SENSE's walking spots: the room's corners,
+  // Points steps can be measured from, besides Sense's walking spots: the room's corners,
   // its doors (a little inside), and its centre. "0 steps" then means right at that point.
   function roomPoints(rk) {
     const r = draft.rooms[rk];
@@ -1393,11 +1400,11 @@ export default function homemap(el) {
       rk = k;
       const dist = (p) => Math.hypot(p.x - it.x, p.y - it.y);
       const spots = data.spots.filter((sp) => sp.room_key === k && !sp.door && !sp.moved)
-        .map((sp) => ({ id: sp.id, kind: 'spot', x: sp.x, y: sp.y, label: `the spot ${sp.label}` }));
+        .map((sp) => ({ id: sp.id, kind: 'spot', x: sp.x, y: sp.y, label: spotName(sp.label) }));
       list = [...spots, ...(spots.length ? roomPoints(k) : [])].map((p) => ({ ...p, d: dist(p) }));
-      const opt = (p) => h('option', { value: p.id }, `${cap(p.label)} (${Math.round(p.d * 2) / 2} steps away)`);
+      const opt = (p) => h('option', { value: p.id }, `${cap(p.label)} (${stepsWord(Math.round(p.d * 2) / 2)} away)`);
       from.replaceChildren(
-        h('optgroup', { label: 'SENSE’s walking spots' }, list.filter((p) => p.kind === 'spot').sort((x, y) => x.d - y.d).map(opt)),
+        h('optgroup', { label: 'Sense’s walking spots' }, list.filter((p) => p.kind === 'spot').sort((x, y) => x.d - y.d).map(opt)),
         h('optgroup', { label: 'Corners, doors and the centre' }, list.filter((p) => p.kind === 'point').map(opt)));
       if (spots.length) { from.value = list.filter((p) => p.kind === 'spot').sort((x, y) => x.d - y.d)[0].id; fill(); }
       return spots.length > 0;
@@ -1414,10 +1421,10 @@ export default function homemap(el) {
       const n = parseFloat(steps.value) || 0;
       const nm = typeof name === 'function' ? name() : name;
       preview.textContent = n > 0
-        ? `SENSE will guide the user to ${r.label}, then ${n} step${n === 1 ? '' : 's'} ${DIR_WORDS[dir.value]}, `
+        ? `Sense will guide them to ${r.label}, then ${n} step${n === 1 ? '' : 's'} ${DIR_WORDS[dir.value]}, `
           + `and say the ${nm} is in front of them.`
-        : `SENSE will guide the user to ${r.label} and say the ${nm} is right there, ${DIR_WORDS[dir.value]} of them on the map.`;
-      if (r.kind === 'point') preview.textContent += ' SENSE adds a short walking path to that point for this.';
+        : `Sense will guide them to ${r.label} and say the ${nm} is right there, ${DIR_WORDS[dir.value]} of them on the map.`;
+      if (r.kind === 'point') preview.textContent += ' Sense adds a short walking path to that point for this.';
     }
     from.addEventListener('change', fill);
     dir.addEventListener('change', say);
@@ -1427,8 +1434,8 @@ export default function homemap(el) {
         h('span', { class: 'help' }, 'A walking spot, a corner of the room, a door, or the centre.')),
       h('div', { class: 'grid cols-2 homemap-fields' },
         h('div', { class: 'field' }, h('label', { for: 'hm-dir' }, 'Which way from there?'), dir),
-        h('div', { class: 'field' }, h('label', { for: 'hm-steps' }, 'How many of the user’s steps?'), steps)),
-      h('p', { class: 'muted small' }, 'Count the steps if you can: SENSE gives directions in the user’s own steps. ',
+        h('div', { class: 'field' }, h('label', { for: 'hm-steps' }, 'How many of their steps?'), steps)),
+      h('p', { class: 'muted small' }, 'Count the steps if you can: Sense gives directions in their own steps. ',
         '0 means it is within reach of the place you count from.'),
       preview);
     setRoom(roomKey);
@@ -1481,7 +1488,7 @@ export default function homemap(el) {
       return;
     }
     const room = data.rooms.find((r) => r.key === roomKey);
-    if (!hasSpots(roomKey)) { toast(`SENSE has no walking spot in ${room.name} yet.`, 'error'); putBack(); return; }
+    if (!hasSpots(roomKey)) { toast(`Sense has no walking spot in ${room.name} yet.`, 'error'); putBack(); return; }
     const isAdded = !!(draft.added || {})[key];
     let answered = false;
     const yes = h('input', { type: 'radio', name: 'hm-moved', id: 'hm-moved-yes', value: 'yes', checked: true });
@@ -1495,7 +1502,7 @@ export default function homemap(el) {
     const roomNote = roomKey !== meta.room_key
       ? h('p', { class: 'small homemap-note' }, `It is now in ${room.name} (it was in ${meta.room}).`) : null;
     const m = modal({
-      heading: `You moved the ${name}`, headIcon: 'pin',
+      heading: `You moved the ${name}`,
       body: [roomNote, radios, form.el],
       actions: [
         h('button', { class: 'btn ghost', type: 'button', onclick: () => { answered = true; m.close(); putBack(); } }, 'Put it back'),
@@ -1508,7 +1515,7 @@ export default function homemap(el) {
             else { draft.moved = draft.moved || {}; draft.moved[key] = walk; }
             meta.room_key = roomKey; meta.room = room.name;
             placeBySteps(it, v);
-            toast(`Got it. Save the map and SENSE will guide the user to the ${name} there.`, 'ok');
+            toast(`Got it. Save the map and Sense will guide them to the ${name} there.`, 'ok');
           }
           m.close();
           changed();
@@ -1519,8 +1526,8 @@ export default function homemap(el) {
   }
 
   // ---------------------------------------------------------------- "did the door really move?"
-  // An outside door (main gate, balcony) is only drawn: SENSE's way to it stays as it is.
-  // A room's door is how SENSE walks into the room, so a real move needs the new walk in
+  // An outside door (main gate, balcony) is only drawn: Sense's way to it stays as it is.
+  // A room's door is how Sense walks into the room, so a real move needs the new walk in
   // (from a spot outside the room to the door) and out (from the door to a spot inside).
   function askDoor(name, prev) {
     const d = doorsFor(data, draft).find((x) => x.name === name);
@@ -1532,7 +1539,7 @@ export default function homemap(el) {
     };
     if (!d) return;
     if (d.outside || !d.door_spot) {
-      toast(`Moved the ${name} on the drawing. SENSE’s directions to it stay the same.`, 'ok');
+      toast(`Moved the ${name} on the drawing. Sense’s directions to it stay the same.`, 'ok');
       return;
     }
     const r = draft.rooms[d.room_key];
@@ -1545,7 +1552,7 @@ export default function homemap(el) {
     if (!outside.length) outside = data.spots.filter((sp) => free(sp) && sp.room_key !== d.room_key);
     const insideSpots = data.spots.filter((sp) => free(sp) && sp.room_key === d.room_key);
     if (!outside.length || !insideSpots.length) {
-      toast(`SENSE has no walking spots on both sides of the ${name}, so it was put back.`, 'error');
+      toast(`Sense has no walking spots on both sides of the ${name}, so it was put back.`, 'error');
       putBack();
       return;
     }
@@ -1585,11 +1592,11 @@ export default function homemap(el) {
     const yes = h('input', { type: 'radio', name: 'hm-door-moved', id: 'hm-door-yes', checked: true });
     const no = h('input', { type: 'radio', name: 'hm-door-moved', id: 'hm-door-no' });
     const walks = h('div', { class: 'stack' }, legIn.el, legOut.el,
-      h('p', { class: 'muted small' }, 'Filled in from the map. Count the user’s steps if you can.'));
+      h('p', { class: 'muted small' }, 'Filled in from the map. Count their steps if you can.'));
     for (const x of [yes, no]) x.addEventListener('change', () => walks.classList.toggle('hidden', no.checked));
     let answered = false;
     const m = modal({
-      heading: `You moved the ${name}`, headIcon: 'home',
+      heading: `You moved the ${name}`,
       body: [h('fieldset', { class: 'homemap-radios' },
         h('legend', {}, `Is the ${name} really in a new place?`),
         h('label', { for: 'hm-door-yes' }, yes, ' Yes, the door is there now'),
@@ -1603,7 +1610,7 @@ export default function homemap(el) {
             draft.door_walks = draft.door_walks || {};
             draft.door_walks[d.room_key] = { in: { from: a.spot, dir: a.dir, steps: a.steps },
               out: { to: b.spot, dir: b.dir, steps: b.steps } };
-            toast(`Got it. Save the map and SENSE will walk the user through the ${name} in its new place.`, 'ok');
+            toast(`Got it. Save the map and Sense will walk them through the ${name} in its new place.`, 'ok');
           }
           m.close();
           changed();
@@ -1618,7 +1625,7 @@ export default function homemap(el) {
     if (!moved.length) return null;
     const all = doorsFor(data, draft);
     const label = (id) => (data.spots.find((sp) => sp.id === id) || { label: id }).label;
-    return card('home', 'Moved doors', 'Where the doors are now',
+    return section('Moved doors', 'Where the doors are now',
       h('div', { class: 'list' }, moved.map((k) => {
         const d = all.find((x) => doorKey(x.name) === k);
         const dw = d && (draft.door_walks || {})[d.room_key];
@@ -1681,15 +1688,15 @@ export default function homemap(el) {
       sizeFromKind();
       centre();
     }
-    const label = () => keyOf(nameIn.value) || 'new object';
+    const label = () => keyOf(nameIn.value) || 'new thing';
     const form = walkForm(it, roomSel.value, label);
     roomSel.addEventListener('change', () => { centre(); form.setRoom(roomSel.value); });
     const err = h('p', { class: 'small homemap-note', role: 'alert' });
     const m = modal({
-      heading: src ? `Add another ${src.name}` : 'Add an object', headIcon: 'box',
+      heading: src ? `Add another ${src.name}` : 'Add a thing',
       body: [
         h('div', { class: 'field' }, h('label', { for: 'hm-add-name' }, 'What is it called?'), nameIn,
-          h('span', { class: 'help' }, 'The name the user will say, like “take me to the guest sofa”.')),
+          h('span', { class: 'help' }, 'The name they will say, like “take me to the guest sofa”.')),
         src ? null : h('div', { class: 'grid cols-2 homemap-fields' },
           h('div', { class: 'field' }, h('label', { for: 'hm-add-kind' }, 'What kind of thing?'), kind),
           h('div', { class: 'field' }, h('label', { for: 'hm-add-room' }, 'Which room?'), roomSel)),
@@ -1713,7 +1720,7 @@ export default function homemap(el) {
           selected = { kind: 'item', key };
           m.close();
           changed();
-          toast(`Added the ${key}. Save the map and SENSE can guide the user to it.`, 'ok');
+          toast(`Added the ${key}. Save the map and Sense can guide them to it.`, 'ok');
         } }, src ? 'Add copy' : 'Add'),
       ],
     });
@@ -1733,7 +1740,7 @@ export default function homemap(el) {
     const pairs = touchingPairs(draft).filter((p) => { const k = joinKey(p.a, p.b); if (seen.has(k)) return false; seen.add(k); return true; });
     if (!pairs.length) return null;
     const name = (k) => cap(data.rooms.find((r) => r.key === k).name);
-    return card('home', 'Walls between rooms', 'Where two rooms meet',
+    return section('Where rooms meet', 'One wall between them, or two side by side',
       h('div', { class: 'list' }, pairs.map((p) => {
         const k = joinKey(p.a, p.b);
         const cur = (draft.joins || {})[k] || 'shared';
@@ -1751,12 +1758,12 @@ export default function homemap(el) {
     const added = Object.entries(draft.added || {});
     if (!added.length) return null;
     const label = (id) => (spotsFor(data, draft).find((sp) => sp.id === id) || { label: id }).label;
-    return card('box', 'Added objects', 'SENSE can guide the user to these by name',
+    return section('Things you added', 'They can ask Sense for these by name',
       h('div', { class: 'list' }, added.map(([key, a]) => h('div', { class: 'list-item' },
         h('div', { class: 'main-text' }, h('div', { class: 'title' }, cap(key)),
-          h('div', { class: 'meta' }, (a.like ? `A copy of the ${a.like} · ` : '') + (a.steps > 0
-            ? `from the spot ${label(a.from)}, ${stepsWord(a.steps)} ${DIR_WORDS[a.dir]}`
-            : `within reach of the spot ${label(a.from)}`))),
+          h('div', { class: 'meta' }, (a.like ? `A copy of the ${a.like}, ` : '') + (a.steps > 0
+            ? `from ${spotName(label(a.from))}, ${stepsWord(a.steps)} ${DIR_WORDS[a.dir]}`
+            : `within reach of ${spotName(label(a.from))}`))),
         h('button', { class: 'btn ghost sm', type: 'button', 'aria-label': `Remove the ${key}`, onclick: () => removeAdded(key) },
           icon('trash', 'sm'), 'Remove')))));
   }
@@ -1765,14 +1772,14 @@ export default function homemap(el) {
     const moved = Object.entries(draft.moved || {});
     if (!moved.length) return null;
     const label = (id) => (spotsFor(data, draft).find((sp) => sp.id === id) || { label: id }).label;
-    return card('pin', 'Moved things', 'SENSE’s directions go to the new places',
+    return section('Moved things', 'Sense’s directions go to the new places',
       h('div', { class: 'list' }, moved.map(([key, mv]) => {
         const meta = data.items.find((i) => i.key === key);
         return h('div', { class: 'list-item' },
           h('div', { class: 'main-text' }, h('div', { class: 'title' }, cap(meta ? meta.name : key)),
             h('div', { class: 'meta' }, mv.steps > 0
-              ? `From the spot ${label(mv.from)}, ${stepsWord(mv.steps)} ${DIR_WORDS[mv.dir]}`
-              : `Within reach of the spot ${label(mv.from)}`)),
+              ? `From ${spotName(label(mv.from))}, ${stepsWord(mv.steps)} ${DIR_WORDS[mv.dir]}`
+              : `Within reach of ${spotName(label(mv.from))}`)),
           h('button', { class: 'btn ghost sm', type: 'button', 'aria-label': `Forget the move of the ${meta ? meta.name : key}`,
             onclick: () => { delete draft.moved[key]; changed(); } }, icon('x', 'sm'), 'Undo'));
       })));
@@ -1803,22 +1810,22 @@ export default function homemap(el) {
     if (selected && selected.kind === 'hazard') {
       const hz = (draft.hazards || [])[selected.key];
       if (!hz) { selected = null; return selectedCard(); }
-      return card('shield', hazardLabel(hz), 'Hazard', h('div', { class: 'stack' },
-        h('p', { class: 'small' }, `SENSE says “Careful: ${hazardWords(hz)} on the way.” on routes that pass close by.`),
+      return section(hazardLabel(hz), 'Hazard', h('div', { class: 'stack' },
+        h('p', { class: 'small' }, `Sense says “Careful: ${hazardWords(hz)} on the way.” on routes that pass close by.`),
         h('div', { class: 'row' },
           h('button', { class: 'btn sm', type: 'button', onclick: () => askHazard(selected.key) }, icon('edit', 'sm'), 'Change'),
           h('button', { class: 'btn danger sm', type: 'button', onclick: () => removeHazard(selected.key) }, icon('trash', 'sm'), 'Remove'))));
     }
     if (!selected) {
-      return card('pin', 'Nothing selected', null,
-        h('p', { class: 'muted small' }, mode === 'view' ? 'Tap a room or a thing in the 3D view.' : 'Click a room or a thing on the plan.'));
+      return section('Nothing selected', null,
+        h('p', { class: 'muted small' }, mode === 'view' ? 'Tap a room or a thing in the house.' : 'Click a room or a thing on the plan.'));
     }
     const s = draft.step_m;
     if (selected.kind === 'room') {
       const meta = data.rooms.find((r) => r.key === selected.key);
       const r = draft.rooms[selected.key];
       const things = data.items.filter((i) => i.room_key === selected.key).map((i) => i.name);
-      return card('home', cap(meta.name), `${metres(r.w, s)} × ${metres(r.h, s)} · ${Math.round(r.w)} × ${Math.round(r.h)} steps`,
+      return section(cap(meta.name), `${metres(r.w, s)} × ${metres(r.h, s)}, or ${Math.round(r.w)} × ${Math.round(r.h)} steps`,
         h('div', { class: 'stack' },
           mode === 'edit' ? h('div', { class: 'grid cols-2 homemap-fields' },
             numberField('hm-w', 'Width (steps)', r.w, (v) => { r.w = Math.max(1, v); changed(); }, 0.5, 1),
@@ -1837,20 +1844,20 @@ export default function homemap(el) {
       mode === 'edit' ? h('button', { class: 'btn sm', type: 'button', onclick: () => { [it.w, it.d] = [it.d, it.w]; changed(); } },
         icon('refresh', 'sm'), 'Turn 90°') : null,
       isAdded ? h('button', { class: 'btn danger sm', type: 'button', onclick: () => removeAdded(meta.key) }, icon('trash', 'sm'), 'Remove') : null);
-    return card('box', cap(meta.name), `In ${meta.room} · ${metres(it.w, s)} × ${metres(it.d, s)}, ${it.h_m} m tall`,
+    return section(cap(meta.name), `In ${theRoom(meta.room)}, ${metres(it.w, s)} × ${metres(it.d, s)}, ${it.h_m} m tall`,
       h('div', { class: 'stack' },
         mode === 'edit' ? h('div', { class: 'grid cols-2 homemap-fields' },
           numberField('hm-iw', 'Width (steps)', it.w, (v) => { it.w = Math.max(0.2, v); changed(); }, 0.25, 0.2),
           numberField('hm-id', 'Depth (steps)', it.d, (v) => { it.d = Math.max(0.2, v); changed(); }, 0.25, 0.2),
           numberField('hm-ih', 'Height (metres)', it.h_m, (v) => { it.h_m = Math.min(5, Math.max(0.1, v)); changed(); }, 0.1, 0.1))
-          : h('p', { class: 'muted small' }, 'Pick Move things to drag it, or use Edit in 2D to resize it.'),
+          : h('p', { class: 'muted small' }, 'Pick Move things to drag it, or open Change the map to resize it.'),
         actions));
   }
 
   // A real size from a depth sensor (home_model.record_room_size): shown, applied only on a tap.
   function measuredNote(key, r) {
     const ms = (draft.measured || {})[key];
-    if (!ms) return h('p', { class: 'muted small' }, 'Real size: not measured yet. When a depth sensor is connected, SENSE fills it in here.');
+    if (!ms) return h('p', { class: 'muted small' }, 'Not measured yet. A depth sensor, once connected, fills in the real size.');
     const s = draft.step_m;
     const w = Math.round((ms.w_m / s) * 2) / 2, d = Math.round((ms.h_m / s) * 2) / 2;
     const same = Math.abs(w - r.w) < 0.5 && Math.abs(d - r.h) < 0.5;
@@ -1882,46 +1889,46 @@ export default function homemap(el) {
     } }, icon('refresh', 'sm'), 'Rebuild from the floor plan');
     if (!testCardEl) testCardEl = buildTestCard();
     if (!liveCardEl) { liveCardEl = h('div', {}); renderLiveCard(); }
-    side.replaceChildren(
-      selectedCard(),
-      liveCardEl,
-      testCardEl,
+    side.replaceChildren(selectedCard(), liveCardEl, testCardEl);
+    below.replaceChildren(
       hazardsCard(),
-      mode === 'edit' ? backgroundCard() : '',
-      addedCard() || '',
       movedCard() || '',
+      addedCard() || '',
       doorsCard() || '',
       wallsCard() || '',
+      mode === 'edit' ? backgroundCard() : '',
       versionsCard(),
       plansCard(),
-      card('home', 'Rooms', 'Tap a room to select it', h('div', { class: 'list' }, data.rooms.map((meta) => {
+      section('Rooms', 'Tap a room to select it', h('div', { class: 'list' }, data.rooms.map((meta) => {
         const r = draft.rooms[meta.key];
         const n = data.items.filter((i) => i.room_key === meta.key).length;
         return h('button', { class: 'list-item homemap-room', type: 'button', 'aria-pressed': String(!!(selected && selected.key === meta.key)),
           onclick: () => { selected = { kind: 'room', key: meta.key }; changed(); } },
           h('span', { class: 'homemap-swatch', dataset: { c: String(data.rooms.indexOf(meta) % COLOURS.length) } }),
           h('div', { class: 'main-text' }, h('div', { class: 'title' }, cap(meta.name)),
-            h('div', { class: 'meta' }, `${metres(r.w, draft.step_m)} × ${metres(r.h, draft.step_m)} · ${n} thing${n === 1 ? '' : 's'}`)));
+            h('div', { class: 'meta' }, `${metres(r.w, draft.step_m)} × ${metres(r.h, draft.step_m)}, ${many(n, 'thing')}`)));
       }))),
-      card('shield', 'Check', warns.length ? `${warns.length} to look at` : 'Everything fits',
+      section('Check', warns.length ? `${warns.length} to look at` : 'Everything fits',
         warns.length ? h('ul', { class: 'homemap-warn small' }, warns.slice(0, 8).map((w) => h('li', {}, w)))
           : h('p', { class: 'muted small' }, 'Rooms don’t overlap and every walking spot is inside its room.')),
-      card('settings', 'Size', 'How long one of the user’s steps is',
+      section('Step and wall size', 'How long one of their steps is',
         h('div', { class: 'stack' },
           h('div', { class: 'grid cols-2 homemap-fields' },
             numberField('hm-step', 'One step (metres)', draft.step_m, (v) => { draft.step_m = Math.min(1.2, Math.max(0.3, v)); changed(); renderStatus(); }, 0.05, 0.3),
             numberField('hm-wall', 'Wall height (metres)', draft.wall_height_m, (v) => { draft.wall_height_m = Math.min(5, Math.max(2, v)); changed(); renderStatus(); }, 0.1, 2)),
           h('div', { class: 'row' }, saveBtn, undo),
           rebuild,
-          h('p', { class: 'muted small' }, 'Moved things, new objects, walking paths, steps and doors change SENSE’s directions once saved. ',
-            'Ask SENSE “what is in the kitchen?” or “how big is this room?” to hear it use the map.'))),
-      h('p', { class: 'muted small' }, 'Tip: Ctrl+Z undoes and Ctrl+Y redoes a change.'));
+          h('p', { class: 'muted small' }, 'Changes reach Sense’s directions once you save. ',
+            'Ask Sense “what is in the kitchen?” or “how big is this room?” to hear it use the map.'))),
+    );
   }
 
   load();
   const onLeave = (e) => { keepDraft(); if (dirty()) { e.preventDefault(); e.returnValue = ''; } };
   window.addEventListener('beforeunload', onLeave);
-  return () => {
+  return { setMode, stop: stopMap };
+
+  function stopMap() {
     keepDraft();
     dead = true;
     if (poll) clearInterval(poll);
@@ -1930,5 +1937,5 @@ export default function homemap(el) {
     window.removeEventListener('beforeunload', onLeave);
     if (viewer) viewer.dispose();
     viewer = null;
-  };
+  }
 }

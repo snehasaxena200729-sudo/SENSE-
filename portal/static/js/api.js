@@ -1,4 +1,4 @@
-// Talking to the SENSE dashboard server. Every state-changing call sends the
+// Talking to the Sense dashboard server. Every state-changing call sends the
 // session's CSRF token; a 401 sends the guardian back to the sign-in screen.
 
 let csrf = null;
@@ -22,7 +22,7 @@ async function request(method, url, body) {
   try {
     res = await fetch(url, opts);
   } catch (e) {
-    throw new ApiError('Cannot reach the SENSE dashboard. Is it still running?', 0);
+    throw new ApiError('Cannot reach the Sense dashboard. Is it still running?', 0);
   }
   let data = {};
   try { data = await res.json(); } catch (e) { data = {}; }

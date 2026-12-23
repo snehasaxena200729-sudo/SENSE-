@@ -357,9 +357,9 @@ def sos_snapshot_delete(ctx, aid):
     if not a:
         _bad("That alert does not exist.", 404)
     if not a["snapshot_file"]:
-        _bad("This alert has no snapshot.", 404)
+        _bad("This alert has no photo.", 404)
     if a["delivery_status"] in (sos_store.PENDING, sos_store.SENDING):
-        _bad("This snapshot is being sent right now. Try again in a moment.", 409)
+        _bad("This photo is being sent right now. Try again in a moment.", 409)
     path = paths.resolve(paths.SOS_SNAPSHOTS, a["snapshot_file"], ctx.base)
     if path and os.path.exists(path):
         os.remove(path)
@@ -396,7 +396,7 @@ def sos_test(ctx):
         _bad("Set up Telegram or SMS first.", 409)
     results = {}
     for p in provs:
-        ok, msg = p.send("✅ SENSE test message: emergency alerts from SENSE will arrive here.")
+        ok, msg = p.send("✅ Test message from Sense: emergency alerts will arrive here.")
         results[p.name] = {"ok": ok, "message": msg}
     return {"results": results, "ok": all(r["ok"] for r in results.values())}
 
@@ -422,7 +422,7 @@ def settings_get(ctx):
             "voice_languages": list(language_config.LANGUAGES),
             "username": ctx.username,
             "sos": sos_config.masked(sos_config.load(ctx.base), sos_config.from_env()),
-            "privacy": {"photos": counts, "stored_on": "this computer only"}}
+            "privacy": {"photos": counts, "stored_on": "the Sense computer only"}}
 
 
 def set_speed(ctx):
@@ -483,7 +483,7 @@ def review_name(ctx):
     if not name:
         _bad("Name cannot be empty")
     if item_type == "person":
-        _bad("People are now named in People & Identity > Unknown People, which teaches SENSE their face. "
+        _bad("People are now named on the People page, which teaches Sense their face. "
              "This older snapshot has no face data; dismiss it.", 409)
     c = ctx.conn
     c.execute("""CREATE TABLE IF NOT EXISTS custom_object_profiles (
@@ -720,13 +720,13 @@ def homemap_route(ctx):
     src, dst = str(ctx.body.get("from") or "")[:80], str(ctx.body.get("to") or "")[:80]
     a, b = plan.find(src), plan.find(dst)
     if a is None or b is None:
-        raise ApiError(f"SENSE doesn't know '{src if a is None else dst}'. Pick a place from the list.")
+        raise ApiError(f"Sense doesn't know '{src if a is None else dst}'. Pick a place from the list.")
     if a.kind == "ambiguous" or b.kind == "ambiguous":
         raise ApiError("That name fits more than one place. Pick a place from the list.")
     nav = Navigator(plan, model.hazard_walks())
     first = nav.go(b, start=a)
     if nav.state != "guiding":
-        hint = first if nav.state is None else (f"From {a.name}, SENSE needs a place to start, like a door or a thing "
+        hint = first if nav.state is None else (f"From {a.name}, Sense needs a place to start, like a door or a thing "
                                                  f"in it. Pick one of those instead.")
         return {"lines": [hint], "route": [], "steps": 0}
     lines = [first] + [st.text for st in nav.steps[1:]]

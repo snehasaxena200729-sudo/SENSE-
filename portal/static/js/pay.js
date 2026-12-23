@@ -1,4 +1,4 @@
-// SENSE Pay: the user's phone page. SENSE scans a shop's UPI QR code; the payment
+// SENSE Pay: the user's phone page. Sense scans a shop's UPI QR code; the payment
 // appears here with one big Pay button that opens the phone's UPI app with
 // everything filled in. The UPI app asks for the PIN, as always. This page never
 // sends money and never sees a PIN. Built for TalkBack / VoiceOver: the new payment
@@ -21,7 +21,7 @@ async function call(method, path, body) {
   const res = await fetch(base + path, opts);
   let data = {};
   try { data = await res.json(); } catch (e) { data = {}; }
-  if (!res.ok) throw Object.assign(new Error(data.error || 'SENSE could not be reached.'), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Sense could not be reached.'), { status: res.status });
   return data;
 }
 
@@ -33,7 +33,7 @@ function show(p, quiet) {
   $('pay-title').textContent = `Pay ${who}`;
   $('pay-vpa').textContent = p.vpa;
   $('pay-amount').textContent = amount;
-  const warn = $('pay-warning');               // SENSE's scam guard (upi/guard.py) had a doubt
+  const warn = $('pay-warning');               // Sense's scam guard (upi/guard.py) had a doubt
   warn.textContent = p.warning || '';
   warn.hidden = !p.warning;
   const label = `Pay ${who}${p.amount_words ? ', ' + p.amount_words : ''}, in your UPI app`;
@@ -87,12 +87,12 @@ async function poll() {
     failures = 0;
     const p = d.payment;
     if (p && p.id !== shownId) { shownId = p.id; show(p, p.opened); }
-    else if (!p && shownId !== null) hide('No payment waiting. Scan a QR code with SENSE to pay.');
-    else if (!p && /Connecting|could not/.test($('status').textContent)) say('Ready. Scan a QR code with SENSE and it will appear here.');
+    else if (!p && shownId !== null) hide('No payment waiting. Scan a QR code with Sense to pay.');
+    else if (!p && /Connecting|could not/.test($('status').textContent)) say('Ready. Scan a QR code with Sense and it will appear here.');
   } catch (e) {
     failures += 1;
     if (e.status === 404 || e.status === 429) { stopped = true; hide(); say(e.message); return; }   // link replaced: stop asking
-    if (failures === 2) say('SENSE could not be reached. Is the SENSE computer on the same Wi-Fi?');
+    if (failures === 2) say('Sense could not be reached. Is the Sense computer on the same Wi-Fi?');
   }
   timer = setTimeout(poll, document.hidden ? POLL_MS * 4 : POLL_MS);
 }
@@ -111,7 +111,7 @@ $('msg-form').addEventListener('submit', async (e) => {
   if (!text) { say('Paste the message first.'); return; }
   try {
     const r = await call('POST', '/message', { text });
-    say(r.understood ? 'Sent. SENSE will read it out.' : 'SENSE could not find a payment in that message.');
+    say(r.understood ? 'Sent. Sense will read it out.' : 'Sense could not find a payment in that message.');
     if (r.understood) $('msg-text').value = '';
   } catch (err) { say(err.message); }
 });

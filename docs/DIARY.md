@@ -42,7 +42,7 @@ The diary only **reads** what SENSE already keeps, so nothing new is recorded ab
   the diary in the hour before, and not more than 3 hours late.
 * Hindi and Hinglish: every diary sentence has a translation (`diary/hindi.py`), so the whole reply is
   said with the Hindi voice; names, tasks and notes stay as you said them.
-* Dashboard: **Daily Diary** page with the timeline for any of the last 60 days, the words SENSE says,
+* Dashboard: **Diary** page with the timeline for any of the last 60 days, the words SENSE says,
   a guardian note ("your guardian noted: ..."), and the nightly setting.
 
 ## Checks
