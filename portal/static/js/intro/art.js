@@ -1,0 +1,337 @@
+// Placeholder paintings, drawn in code: soft watercolour washes with gold
+// linework. Any of them can be replaced by a real painting: put the file in
+// /static/intro/art/ and name it in manifest.json (see docs/INTRO_ART.md).
+
+const GOLD = '#b8963f';
+const INK = '#6f6253';
+
+// A small repeatable random generator, so the paintings look the same each visit.
+function rng(seed) {
+  let s = seed >>> 0 || 1;
+  return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; };
+}
+
+function canvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return [c, c.getContext('2d')];
+}
+
+// One watercolour shape: several faint, jittered copies laid over each other.
+function wash(ctx, r, points, colour, alpha = 0.16, jitter = 14, layers = 6) {
+  ctx.fillStyle = colour;
+  for (let l = 0; l < layers; l += 1) {
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    points.forEach(([x, y], i) => {
+      const px = x + (r() - 0.5) * jitter * 2;
+      const py = y + (r() - 0.5) * jitter * 2;
+      if (i === 0) ctx.moveTo(px, py);
+      else {
+        const [ax, ay] = points[i - 1];
+        ctx.quadraticCurveTo((ax + x) / 2 + (r() - 0.5) * jitter * 3, (ay + y) / 2 + (r() - 0.5) * jitter * 3, px, py);
+      }
+    });
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function ring(cx, cy, rx, ry, n = 18) {
+  return Array.from({ length: n }, (_, i) => {
+    const a = (i / n) * Math.PI * 2;
+    return [cx + Math.cos(a) * rx, cy + Math.sin(a) * ry];
+  });
+}
+
+function gold(ctx, r, points, width = 3, jitter = 3) {
+  ctx.strokeStyle = GOLD;
+  ctx.lineWidth = width;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  points.forEach(([x, y], i) => {
+    const px = x + (r() - 0.5) * jitter;
+    const py = y + (r() - 0.5) * jitter;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  ctx.stroke();
+}
+
+function star(ctx, x, y, s, width = 2.5) {
+  ctx.strokeStyle = GOLD;
+  ctx.lineWidth = width;
+  for (let i = 0; i < 4; i += 1) {
+    const a = (i * Math.PI) / 4;
+    const len = i % 2 ? s * 0.55 : s;
+    ctx.beginPath();
+    ctx.moveTo(x - Math.cos(a) * len, y - Math.sin(a) * len);
+    ctx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
+    ctx.stroke();
+  }
+}
+
+function glow(ctx, x, y, radius, colour = '255, 208, 120') {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, radius);
+  g.addColorStop(0, `rgba(${colour}, 0.85)`);
+  g.addColorStop(1, `rgba(${colour}, 0)`);
+  ctx.fillStyle = g;
+  ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+}
+
+const painters = {
+  moon() {
+    const [c, ctx] = canvas(512, 512);
+    const r = rng(2);
+    glow(ctx, 256, 256, 250, '245, 214, 160');
+    wash(ctx, r, ring(256, 256, 160, 160, 24), '#eecfa0', 0.2, 5);
+    gold(ctx, r, [...ring(256, 256, 162, 162, 60)].slice(8, 44), 4, 2);
+    return c;
+  },
+  hills() {
+    const [c, ctx] = canvas(2048, 640);
+    const r = rng(7);
+    const ridge = [[0, 430], [220, 300], [470, 390], [760, 190], [1060, 380], [1330, 260], [1620, 400], [1840, 280], [2048, 430]];
+    wash(ctx, r, [...ridge, [2048, 640], [0, 640]], '#d9ccbc', 0.13, 26);
+    wash(ctx, r, [[0, 520], [500, 440], [1100, 520], [1600, 450], [2048, 520], [2048, 640], [0, 640]], '#cbbba8', 0.1, 30);
+    gold(ctx, r, [[640, 262], [700, 228], [760, 192], [812, 232], [880, 268]], 4);
+    gold(ctx, r, [[110, 372], [220, 302], [300, 326]], 3);
+    gold(ctx, r, [[1760, 332], [1840, 282], [1930, 338]], 3);
+    return c;
+  },
+  cloud() {
+    const [c, ctx] = canvas(1024, 384);
+    const r = rng(11);
+    for (let i = 0; i < 7; i += 1) {
+      wash(ctx, r, ring(190 + r() * 640, 190 + r() * 40, 110 + r() * 90, 40 + r() * 30), '#dcd2c4', 0.07, 26);
+    }
+    return c;
+  },
+  ground() {
+    const [c, ctx] = canvas(2048, 512);
+    const r = rng(13);
+    wash(ctx, r, [[0, 110], [420, 70], [900, 130], [1450, 80], [2048, 120], [2048, 512], [0, 512]], '#efe7dc', 0.3, 20);
+    wash(ctx, r, [[0, 210], [600, 170], [1300, 230], [2048, 190], [2048, 280], [0, 300]], '#d8cbb9', 0.09, 34);
+    gold(ctx, r, Array.from({ length: 40 }, (_, i) => [i * 53, 168 + Math.sin(i / 3) * 8]), 2.5, 4);
+    return c;
+  },
+  tree(seed = 3) {
+    const [c, ctx] = canvas(384, 640);
+    const r = rng(seed);
+    for (let i = 0; i < 7; i += 1) {
+      const y = 70 + i * 74;
+      const w = 34 + i * 21;
+      wash(ctx, r, [[192, y - 62], [192 + w, y + 46], [192 + w * 0.35, y + 26], [192, y + 56], [192 - w * 0.35, y + 26], [192 - w, y + 46]],
+        i % 2 ? '#b9a78b' : '#c9b99f', 0.14, 13);
+      gold(ctx, r, [[192 - w * 0.8, y + 40], [192 - w * 0.3, y + 14], [192, y - 6]], 2, 7);
+    }
+    gold(ctx, r, [[192, 40], [192, 610]], 2.5, 5);
+    for (let i = 0; i < 22; i += 1) glow(ctx, 192 + (r() - 0.5) * (80 + r() * 190), 120 + r() * 440, 8 + r() * 7);
+    return c;
+  },
+  village() {
+    const [c, ctx] = canvas(768, 512);
+    const r = rng(17);
+    wash(ctx, r, ring(384, 420, 340, 80), '#e6dbcb', 0.16, 30);
+    const house = (x, y, w, h) => {
+      wash(ctx, r, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], '#cdbb9f', 0.17, 6);
+      wash(ctx, r, [[x - 8, y], [x + w / 2, y - h * 0.55], [x + w + 8, y]], '#a9906e', 0.17, 6);
+      gold(ctx, r, [[x - 8, y], [x + w / 2, y - h * 0.55], [x + w + 8, y]], 2.5);
+      glow(ctx, x + w * 0.35, y + h * 0.45, 13);
+      glow(ctx, x + w * 0.7, y + h * 0.45, 13);
+    };
+    house(130, 330, 100, 90); house(220, 300, 80, 110); house(470, 320, 110, 95); house(560, 350, 90, 70);
+    house(330, 250, 90, 170);
+    gold(ctx, r, [[345, 250], [375, 120], [405, 250]], 3);
+    for (const x of [100, 300, 455, 660]) wash(ctx, r, ring(x, 340, 17, 85), '#8f8061', 0.15, 6);
+    return c;
+  },
+  keys() {
+    const [c, ctx] = canvas(640, 512);
+    const r = rng(19);
+    wash(ctx, r, [[90, 270], [550, 270], [565, 310], [75, 310]], '#b9a283', 0.2, 6);
+    for (const x of [130, 505]) wash(ctx, r, [[x - 16, 305], [x + 16, 305], [x + 10, 490], [x - 10, 490]], '#b9a283', 0.2, 5);
+    gold(ctx, r, [[80, 270], [560, 270]], 4);
+    glow(ctx, 320, 220, 130);
+    gold(ctx, r, ring(285, 232, 30, 30, 30).concat([[315, 232]]), 9, 1);
+    gold(ctx, r, [[315, 240], [400, 256], [398, 272]], 9, 1);
+    gold(ctx, r, [[372, 252], [368, 270]], 9, 1);
+    star(ctx, 420, 150, 30);
+    return c;
+  },
+  chair() {
+    const [c, ctx] = canvas(640, 640);
+    const r = rng(23);
+    const draw = (dx, alpha) => {
+      wash(ctx, r, [[190 + dx, 90], [250 + dx, 80], [268 + dx, 390], [215 + dx, 392]], '#b9a283', alpha, 7);
+      wash(ctx, r, [[205 + dx, 360], [455 + dx, 360], [465 + dx, 412], [205 + dx, 415]], '#cbb796', alpha, 7);
+      for (const x of [230, 440]) wash(ctx, r, [[x + dx - 14, 405], [x + dx + 14, 405], [x + dx + 8, 590], [x + dx - 8, 590]], '#a9906e', alpha, 5);
+    };
+    draw(-105, 0.05);
+    draw(40, 0.2);
+    gold(ctx, r, [[232, 90], [290, 85], [308, 360], [495, 362], [503, 408]], 4);
+    for (let i = 0; i < 6; i += 1) gold(ctx, r, [[86 + i * 24, 614], [98 + i * 24, 614]], 4, 1);
+    return c;
+  },
+  doorway() {
+    const [c, ctx] = canvas(640, 768);
+    const r = rng(29);
+    wash(ctx, r, [[120, 80], [520, 80], [530, 720], [110, 720]], '#dccfbd', 0.15, 10);
+    glow(ctx, 320, 440, 270);
+    wash(ctx, r, [[215, 200], [425, 200], [425, 720], [215, 720]], '#f3d49c', 0.2, 6);
+    gold(ctx, r, [[212, 720], [212, 196], [428, 196], [428, 720]], 5);
+    wash(ctx, r, [[250, 520], [390, 520], [390, 545], [250, 545]], '#a9906e', 0.2, 4);
+    wash(ctx, r, ring(318, 494, 34, 24), '#a9906e', 0.2, 4);
+    gold(ctx, r, [[318, 466], [330, 440], [316, 420], [328, 396]], 2.5);
+    for (let i = 0; i < 5; i += 1) wash(ctx, r, ring(320 + (i % 2 ? 26 : -26), 752 - i * 9, 12, 6), '#a9906e', 0.3, 2);
+    return c;
+  },
+  phone() {
+    const [c, ctx] = canvas(640, 640);
+    const r = rng(31);
+    glow(ctx, 320, 320, 260, '232, 160, 120');
+    wash(ctx, r, [[225, 130], [415, 130], [420, 510], [220, 510]], '#cbb796', 0.2, 7);
+    wash(ctx, r, [[245, 170], [395, 170], [397, 455], [243, 455]], '#fbf4ea', 0.4, 4);
+    gold(ctx, r, [[222, 128], [418, 128], [422, 512], [218, 512], [222, 128]], 4);
+    wash(ctx, r, [[320, 370], [250, 300], [258, 252], [295, 246], [320, 275], [345, 246], [382, 252], [390, 300]], '#c98f72', 0.2, 4);
+    for (const k of [1, 2]) {
+      gold(ctx, r, ring(320, 320, 140 + k * 55, 140 + k * 55, 60).slice(52, 60).concat([[320 + 140 + k * 55, 320]]), 4, 1);
+      gold(ctx, r, ring(320, 320, 140 + k * 55, 140 + k * 55, 60).slice(22, 39), 4, 1);
+    }
+    return c;
+  },
+  home() {
+    const [c, ctx] = canvas(768, 640);
+    const r = rng(37);
+    wash(ctx, r, ring(384, 560, 330, 60), '#e6dbcb', 0.18, 24);
+    wash(ctx, r, [[200, 300], [568, 300], [570, 560], [198, 560]], '#dbc9ab', 0.2, 8);
+    wash(ctx, r, [[160, 305], [384, 130], [608, 305]], '#a9906e', 0.22, 9);
+    gold(ctx, r, [[160, 305], [384, 130], [608, 305]], 5);
+    gold(ctx, r, [[200, 305], [198, 560], [570, 560], [568, 305]], 3);
+    for (const x of [275, 493]) { glow(ctx, x, 400, 90); gold(ctx, r, [[x - 30, 370], [x + 30, 370], [x + 30, 440], [x - 30, 440], [x - 30, 370]], 3, 1); }
+    wash(ctx, r, [[345, 430], [423, 430], [423, 560], [345, 560]], '#8f7656', 0.22, 4);
+    star(ctx, 384, 85, 34, 3);
+    return c;
+  },
+  // The card that bursts across the screen between the title and chapter one.
+  tag() {
+    const [c, ctx] = canvas(256, 384);
+    const r = rng(41);
+    wash(ctx, r, [[20, 30], [236, 26], [232, 356], [24, 360]], '#e9e2d8', 0.5, 5);
+    gold(ctx, r, [[38, 46], [218, 44], [214, 338], [40, 342], [38, 46]], 4);
+    wash(ctx, r, ring(128, 224, 44, 36), INK, 0.12, 4);
+    for (const [x, y] of [[76, 176], [108, 142], [150, 142], [182, 176]]) wash(ctx, r, ring(x, y, 17, 20), INK, 0.12, 3);
+    return c;
+  },
+};
+
+// ---------------------------------------------------------------- guide dog
+export const WALK_FRAMES = 8;
+export const DOG_CELL = 384;
+
+function limb(ctx, r, points, width, colour) {
+  ctx.strokeStyle = colour;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = width;
+  ctx.globalAlpha = 0.9;
+  ctx.beginPath();
+  points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+// Draws a golden guide dog facing right, feet on y = 340, in a 384px cell.
+function drawDog(ctx, ox, phase, sitting) {
+  const r = rng(5);        // same seed for every frame, so the paint does not flicker
+  ctx.save();
+  ctx.translate(ox, 0);
+  const far = '#b99460';
+  const coat = '#d2ae78';
+  const step = (p) => {
+    const a = phase * Math.PI * 2 + p;
+    return [Math.sin(a) * 30, Math.max(0, Math.cos(a)) * 20];   // [reach, lift]
+  };
+  const leg = (hx, hy, p, colour, hind) => {
+    const [dx, lift] = step(p);
+    limb(ctx, r, [[hx, hy], [hx + dx * 0.4 + (hind ? -14 : 4), (hy + 340) / 2 - lift * 0.5], [hx + dx, 334 - lift]], 22, colour);
+  };
+  const bob = sitting ? 0 : Math.abs(Math.sin(phase * Math.PI * 2)) * 6;
+  if (sitting) {
+    limb(ctx, r, [[232, 236], [236, 334]], 22, far);
+    limb(ctx, r, [[104, 290], [56, 326], [30, 318]], 17, coat);
+    wash(ctx, r, [[120, 320], [104, 278], [150, 216], [226, 166], [268, 196], [262, 262], [214, 322]], coat, 0.3, 5);
+    wash(ctx, r, ring(136, 292, 46, 40), coat, 0.28, 4);
+    limb(ctx, r, [[150, 318], [200, 334]], 24, coat);
+    limb(ctx, r, [[250, 232], [262, 334]], 23, coat);
+  } else {
+    leg(228, 244 - bob, Math.PI, far, false);
+    leg(120, 248 - bob, Math.PI * 0.5, far, true);
+    limb(ctx, r, [[104, 222 - bob], [62, 196 - bob], [44, 158 - bob + Math.sin(phase * Math.PI * 4) * 8]], 18, coat);
+    wash(ctx, r, ring(174, 232 - bob, 90, 50), coat, 0.3, 5);
+    leg(246, 248 - bob, 0, coat, false);
+    leg(108, 252 - bob, Math.PI * 1.5, coat, true);
+    wash(ctx, r, [[218, 236 - bob], [232, 168 - bob], [276, 158 - bob], [268, 232 - bob]], coat, 0.3, 4);
+  }
+  const hx = sitting ? 262 : 270;
+  const hy = sitting ? 144 : 150 - bob;
+  wash(ctx, r, ring(hx, hy, 40, 36), coat, 0.34, 3);
+  wash(ctx, r, ring(hx + 38, hy + 12, 30, 18), coat, 0.34, 3);
+  wash(ctx, r, [[hx - 18, hy - 26], [hx + 8, hy - 16], [hx - 2, hy + 40], [hx - 26, hy + 26]], '#a77f4e', 0.32, 3);
+  ctx.fillStyle = '#3f342a';
+  ctx.beginPath(); ctx.arc(hx + 16, hy - 6, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(hx + 64, hy + 8, 8, 0, Math.PI * 2); ctx.fill();
+  gold(ctx, r, [[hx - 10, hy - 36], [hx + 22, hy - 30], [hx + 40, hy - 4], [hx + 66, hy + 2]], 2.5, 2);
+  // harness and handle: what marks a guide dog
+  const by = sitting ? 214 : 196 - bob;
+  const bx = sitting ? 214 : 196;
+  limb(ctx, r, [[bx + 26, by - 8], [bx + 34, by + 66]], 11, '#8a6a2c');
+  limb(ctx, r, [[bx + 30, by], [bx - 34, by - 54], [bx - 70, by - 50]], 8, GOLD);
+  ctx.restore();
+}
+
+function dogWalk() {
+  const [c, ctx] = canvas(DOG_CELL * WALK_FRAMES, DOG_CELL);
+  for (let i = 0; i < WALK_FRAMES; i += 1) drawDog(ctx, i * DOG_CELL, i / WALK_FRAMES, false);
+  return c;
+}
+
+function dogSit() {
+  const [c, ctx] = canvas(DOG_CELL, DOG_CELL);
+  drawDog(ctx, 0, 0, true);
+  return c;
+}
+
+painters.dog_walk = dogWalk;
+painters.dog_sit = dogSit;
+
+function loadImage(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(`could not load ${url}`));
+    img.src = url;
+  });
+}
+
+// Returns a function giving each painting by name: the real file when
+// manifest.json lists one, otherwise the placeholder drawn above.
+export async function loadArt() {
+  let files = {};
+  try {
+    const res = await fetch('/static/intro/art/manifest.json');
+    if (res.ok) files = await res.json();
+  } catch (e) { /* placeholders */ }
+  const real = {};
+  await Promise.all(Object.entries(files).map(async ([name, file]) => {
+    try { real[name] = await loadImage(`/static/intro/art/${encodeURIComponent(file)}`); } catch (e) { /* placeholder */ }
+  }));
+  const made = {};
+  return (name, seed) => {
+    if (real[name]) return real[name];
+    const key = seed ? `${name}:${seed}` : name;
+    if (!made[key]) made[key] = painters[name](seed);
+    return made[key];
+  };
+}
