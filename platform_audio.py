@@ -9,7 +9,8 @@ single module so the rest of SENSE stays platform-neutral.
   PowerShell `-EncodedCommand` process (with UTF-8 Base64-encoded text/voice so
   no shell injection or Unicode mangling is possible), tracked so
   `stop_speech()` ends only SENSE's speech process, and non-blocking `winsound`
-  earcons. No threads are added.
+  earcons. SENSE itself keeps one such process ready (speech_worker.py) and
+  start_speech() uses it when it can.
 """
 
 import base64
@@ -22,6 +23,12 @@ MAC_LISTEN_EARCON = "/System/Library/Sounds/Tink.aiff"
 MAC_ALERT_EARCON = "/System/Library/Sounds/Ping.aiff"
 
 _speech_proc = None
+_worker = None                   # speech_worker.SpeechWorker, Windows only
+
+
+class SpeechArgv(list):
+    """The one-sentence speech command, plus what it says (for the ready voice)."""
+    sentence = None              # {"text", "sapi_rate", "winrt_rate", "voice"}
 
 
 def current_platform(platform=None):
@@ -90,6 +97,34 @@ def stop_speech(platform=None, run_fn=subprocess.run):
         return False
 
 
+def keep_voice_ready(platform=None):
+    """Windows: start the voice once, in the background, so sentences begin at once."""
+    global _worker
+    if is_windows(platform) and _worker is None:
+        from speech_worker import SpeechWorker
+        _worker = SpeechWorker(exe=_windows_powershell())
+        _worker.start()
+    return _worker is not None
+
+
+def close_voice():
+    global _worker
+    worker, _worker = _worker, None
+    if worker is not None:
+        worker.close()
+
+
+def start_speech(argv, popen_fn=subprocess.Popen):
+    """Start saying a speak_command(). Uses the ready voice when there is one,
+    otherwise a new process. Returns something with poll() and terminate()."""
+    sentence = getattr(argv, "sentence", None)
+    if _worker is not None and sentence:
+        handle = _worker.say(fallback=lambda: popen_fn(argv), **sentence)
+        if handle is not None:
+            return handle
+    return popen_fn(argv)
+
+
 def speak_command(text, rate_wpm, voice=None, platform=None):
     """Build the argv list to speak `text` at `rate_wpm` in a separate process."""
     msg = "" if text is None else str(text)
@@ -132,7 +167,7 @@ def speak_command(text, rate_wpm, voice=None, platform=None):
             )
         script = "; ".join(parts)
         encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-        return [
+        argv = SpeechArgv([
             _windows_powershell(),
             "-NoProfile",
             "-NonInteractive",
@@ -140,7 +175,9 @@ def speak_command(text, rate_wpm, voice=None, platform=None):
             "Hidden",
             "-EncodedCommand",
             encoded,
-        ]
+        ])
+        argv.sentence = {"text": msg, "sapi_rate": sapi_rate, "winrt_rate": winrt_rate, "voice": voice}
+        return argv
     return ["say"] + (["-v", voice] if voice else []) + ["-r", str(rate_wpm), msg]
 
 

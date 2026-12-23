@@ -132,10 +132,6 @@ class OllamaLLM:
         return {"model": self.model, "prompt": "", "stream": False, "keep_alive": C.LLM_KEEP_ALIVE,
                 "options": opts}
 
-    @property
-    def warming(self):
-        return self._warm is not None
-
     def ask(self, system, prompt):
         try:
             return self._curl("/api/generate", {

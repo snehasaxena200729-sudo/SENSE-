@@ -96,13 +96,14 @@ class OCRController:
         self.focus = None                # None | EXPIRY
         self.focus_words = []            # every word list read for an expiry question
         self.money_votes = None          # money.MoneyVotes while a note is being read
-        self.money_frame = None
-        self.money_scale = 1.0
         self.money_i = 0
         self.money_base = None           # the way up a note was read (money.way_up), None = searching
-        self.money_angle = 0
         self.held_box = None             # (box, time): a flat thing held up (sense_master), for notes
         self.engine = engine if engine is not None else TesseractEngine(self.config, clock=clock)
+        # the engines a note check may use at the same time, and what each one is reading
+        self.money_engines = [self.engine] + ([] if engine is not None else [
+            TesseractEngine(self.config, clock=clock) for _ in range(self.config.money_parallel - 1)])
+        self.money_reads = {}
         # Text detection ("where is the text?"). Never downloads here: create()
         # fetches the model once at SENSE start-up; without it the classic
         # detector is used.
@@ -210,8 +211,13 @@ class OCRController:
         return ("Reading mode off. Reading once. Hold it steady." if was_continuous
                 else "Reading. Hold it steady.")
 
+    def _cancel_reads(self):
+        for e in self.money_engines:
+            e.cancel()
+        self.money_reads = {}
+
     def _begin(self, mode, now):
-        self.engine.cancel()
+        self._cancel_reads()
         self.mode = mode
         self.state = WAITING
         self.wait_started = now
@@ -225,19 +231,17 @@ class OCRController:
         self.focus = None
         self.focus_words = []
         self.money_votes = None
-        self.money_frame = None
         self.money_i = 0
         self.money_base = None
         if mode == CONTINUOUS:
             self.repeats.clear()
 
     def stop(self):
-        self.engine.cancel()
+        self._cancel_reads()
         self.state = OFF
         self.mode = None
         self.focus = None
         self.money_votes = None
-        self.money_frame = None
         self.best_blurry = None
         self.pending = None
         self.target = None
@@ -246,6 +250,9 @@ class OCRController:
     # ------------------------------------------------------------- per frame
     def feed(self, frame, now, camera_moving=False):
         """Offer the current frame. Cheap no-op unless OCR is waiting for a frame."""
+        if self.mode == MONEY and self.state == READING:
+            self._feed_money(frame, now, camera_moving)      # another read can start beside this one
+            return
         if self.state != WAITING or now < self.next_read_at:
             return
         if self.mode == MONEY:
@@ -577,10 +584,10 @@ class OCRController:
         self.pending, self.pending_since = OCRMessage(reply, True, "ocr:answer"), now
         self.state, self.mode, self.focus = OFF, None, None
         self.image = None
-        self.money_votes, self.money_frame = None, None
+        self.money_votes = None
 
     # ------------------------------------------------ "how much is this note?"
-    # Read a few frames (one Tesseract process at a time, sparse-text mode, at
+    # Read a few frames (money_parallel Tesseract processes at a time, sparse-text mode, at
     # two sizes because the big numeral and the small print want different
     # scales), count the note values found (money.MoneyVotes), answer once one
     # value was read in two frames, or when money_wait_s runs out.
@@ -617,46 +624,56 @@ class OCRController:
     def _feed_money(self, frame, now, camera_moving):
         cfg = self.config
         waited = now - self.wait_started
-        if self.engine.busy:
+        engine = next((e for e in self.money_engines if not e.busy), None)     # one new read per frame
+        if engine is None:
             return
         if self._money_time_up(now):
-            self._answer_money(now)
+            if not self.money_reads:
+                self._answer_money(now)
             return
         if camera_moving and waited < cfg.money_moving_grace_s:
             return
         # a different picture each time: straight and turned both ways (a note in the hand is tilted)
-        self.money_angle = money.view_angle(self.money_i, self.money_base)[0]
-        image, self.money_scale, turned = money.view_image(self._money_source(frame, now), self.money_i,
+        angle = money.view_angle(self.money_i, self.money_base)[0]
+        image, scale, turned = money.view_image(self._money_source(frame, now), self.money_i,
                                                            self.money_base)
         self.money_i += 1
         try:
-            self.engine.start(image, 11)
-            self.money_frame = turned.copy() if turned.ndim == 3 else None
+            engine.start(image, 11)
+            self.money_reads[engine] = (turned.copy() if turned.ndim == 3 else None, scale, angle,
+                                        self.money_colour)
             self.state = READING
         except Exception as e:
             self.log(f"📖 Money: OCR could not start: {e}")
             self._answer(now, "Sorry, I could not check the note.")
 
     def _poll_money(self, now):
-        result = self.engine.poll()
-        if result is None:
-            return
+        for engine in list(self.money_reads):
+            result = engine.poll()
+            if result is not None and self._count_money_read(self.money_reads.pop(engine), result, now):
+                return
+
+    def _count_money_read(self, read, result, now):
+        """Add one finished read to the votes. True when the question was answered."""
+        turned, scale, angle, colour = read
         votes, cfg = self.money_votes, self.config
         if result.ok:
             words_before = len(votes.note_words)
-            found = votes.add(result.words, self.money_frame, cfg.money_min_conf, self.money_scale,
-                              colour=getattr(self, "money_colour", False))
+            found = votes.add(result.words, turned, cfg.money_min_conf, scale, colour=colour)
             if self.money_base is None and (found or len(votes.note_words) > words_before):
-                self.money_base = money.way_up(self.money_angle)    # keep to this way up
+                self.money_base = money.way_up(angle)    # keep to this way up
                 self.log(f"📖 Money: the note is read turned {self.money_base} degrees")
-            self.log(f"📖 Money read {votes.reads} ({result.seconds:.2f}s, scale {self.money_scale:.2f}): "
+            self.log(f"📖 Money read {votes.reads} ({result.seconds:.2f}s, scale {scale:.2f}): "
                      f"values {found}, note words {sorted(votes.note_words)}")
         else:
             self.log(f"📖 Money read failed: {result.error}")
-        self.money_frame = None
-        self.state = WAITING
+        if not self.money_reads:
+            self.state = WAITING
         if (votes.reads >= cfg.money_min_reads and votes.confident()) or self._money_time_up(now):
+            self._cancel_reads()
             self._answer_money(now)
+            return True
+        return False
 
     def _answer_money(self, now):
         reply = self.money_votes.answer() if self.money_votes is not None else "Sorry, I could not check the note."
@@ -665,7 +682,8 @@ class OCRController:
 
     def close(self):
         self.stop()
-        try:
-            self.engine.close()
-        except Exception:
-            pass
+        for e in self.money_engines:
+            try:
+                e.close()
+            except Exception:
+                pass

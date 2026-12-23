@@ -289,9 +289,3 @@ def paid_history(conn, since=0.0):
     rows = conn.execute("SELECT " + ", ".join(_PAID_COLS) + " FROM upi_paid WHERE at >= ? ORDER BY at",
                         (float(since),)).fetchall()
     return [dict(zip(_PAID_COLS, r)) for r in rows]
-
-
-def forget_history(conn, vpa):
-    cur = conn.execute("DELETE FROM upi_paid WHERE vpa = ?", ((vpa or "").strip().lower(),))
-    conn.commit()
-    return cur.rowcount

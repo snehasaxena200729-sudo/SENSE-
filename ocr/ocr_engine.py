@@ -123,12 +123,12 @@ class TesseractEngine:
         return self._workdir
 
     def start(self, image, psm=None):
-        """Write the image to a temp PNG and launch tesseract. Returns at once."""
+        """Write the image to a temp file and launch tesseract. Returns at once."""
         if not self.available:
             raise RuntimeError("tesseract is not installed")
         if self.busy:
             raise RuntimeError("a read is already running")
-        img_path = os.path.join(self._dir(), "frame.png")
+        img_path = os.path.join(self._dir(), "frame.bmp")   # not compressed: PNG held up the camera loop
         self._out_base = os.path.join(self._dir(), "result")
         try:
             os.remove(self._out_base + ".tsv")     # never read a previous result

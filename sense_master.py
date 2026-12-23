@@ -1,5 +1,9 @@
-import ssl
-ssl._create_default_https_context = ssl._create_unverified_context
+import os
+try:      # certificates for the one-time model downloads (a fresh Python on a Mac has none)
+    import certifi
+    os.environ.setdefault("SSL_CERT_FILE", certifi.where())
+except ImportError:
+    pass
 import cv2
 import numpy as np
 import time
@@ -8,7 +12,6 @@ import subprocess
 import threading
 import queue
 import argparse
-import os
 import re
 from collections import defaultdict, Counter
 import speech_recognition as sr
@@ -28,7 +31,7 @@ from guidance import FindGuide
 import spatial_audio
 import whereabouts
 import personal
-from heading_fusion import TurnEstimator
+from heading_fusion import TurnEstimator, pick_points
 import door_distance
 import held as held_items      # things held up to the camera (held.py)
 # Hindi / Hinglish voice (separate modules; English behaviour is unchanged)
@@ -37,7 +40,9 @@ import multilingual_commands
 import multilingual_tts
 import platform_audio
 platform_audio.ensure_utf8_console()
-from depth_cue import DepthOverlay, depth_enabled
+from depth_cue import BackgroundCue, DepthCue, DepthOverlay, depth_enabled
+import hardware
+from latest_frame import open_live
 
 # =====================================================================
 # 1. INITIALIZATION & SETUP
@@ -47,8 +52,9 @@ from depth_cue import DepthOverlay, depth_enabled
 parser = argparse.ArgumentParser(description="SENSE Master Assistive System")
 parser.add_argument("--source", default="0",
                     help="Camera index (e.g. 0) or path to a video file for repeatable testing")
-parser.add_argument("--scene-model", default="yolov8n-oiv7.pt",
-                    help="door/stairs model; try yolov8s-oiv7.pt if tools/check_doors.py shows it sees your door better")
+parser.add_argument("--scene-model", default=None,
+                    help="door/stairs model (default: yolov8m-oiv7.pt with an NVIDIA card, else yolov8n-oiv7.pt; "
+                         "compare them on your own doors with tools/check_doors.py)")
 parser.add_argument("--household-model", default=None,
                     help="your own Roboflow/YOLO weights (.pt), run beside the COCO model "
                          "(default: models/household.pt in the sense folder, if it is there; "
@@ -58,7 +64,14 @@ video_source = int(args.source) if args.source.isdigit() else args.source
 
 memory_db.init_database()
 print("Starting SENSE Master Spatial Intelligence System (Dual-Tier Object Re-ID)...")
-model = YOLO("yolov8s.pt")
+platform_audio.keep_voice_ready()
+tuned = hardware.tune_process(cv2)
+_gpu_free = hardware.gpu_free_mb()
+large_models = hardware.use_large_models(_gpu_free)      # hardware.py: bigger models with an NVIDIA card
+detector_options = hardware.detector_options(large_models)
+model = hardware.load_detector("objects", large_models, YOLO)
+print(f"⚙️ Objects: {os.path.basename(str(model.ckpt_path))}, NVIDIA card memory free: {_gpu_free} MB"
+      + (f", tuned: {', '.join(tuned)}" if tuned else ""))
 
 # ByteTrack returns its Kalman-FILTERED box, not the detection itself. For a new
 # track the filter starts small and "grows" into the real box over ~1 s - which
@@ -84,7 +97,7 @@ print(_household_msg)
 detector_report = household.FrameReport()
 household_merger = household.Merger(lambda n: ALLOWED_ITEMS.get(n))   # one steady id per thing
 import frame_pick
-sharp_picker = frame_pick.SharpPicker()       # SENSE_SHARP_PICK=on
+sharp_picker = frame_pick.SharpPicker(every_frame=large_models)       # SENSE_SHARP_PICK=on
 low_light = frame_pick.LowLight()             # SENSE_LOWLIGHT=on
 if sharp_picker.enabled or low_light.enabled:
     print(f"🔎 Detector frames: sharpest-of-3 while moving {'on' if sharp_picker.enabled else 'off'}, "
@@ -113,16 +126,17 @@ def raw_detection_box(tracked_box, conf, cls_id):
 # Doors / stairs: COCO has no such classes, so a small Open Images model is used
 # (downloaded once on the first run, then offline). SENSE still works without it.
 try:
-    scene_hazards = SceneHazardDetector(YOLO(args.scene_model))
+    scene_hazards = SceneHazardDetector(
+        YOLO(args.scene_model) if args.scene_model else hardware.load_detector("scene", large_models, YOLO),
+        detector_options)
     if not scene_hazards.class_ids:
         raise ValueError("model has no door/stairs classes")
     print(f"🚪 Door/stairs detection on: {sorted(set(scene_hazards.class_ids.values()))}")
 except Exception as e:
     scene_hazards = None
-    print(f"🚪 Door/stairs detection off ({e}). Connect to the internet once to download {args.scene_model}.")
+    print(f"🚪 Door/stairs detection off ({e}). Connect to the internet once to download it.")
 from camera_guard import (
     CameraGuard,
-    configure_capture,
     is_live_source,
     is_network_source,
     stream_drop_count,
@@ -130,31 +144,39 @@ from camera_guard import (
 is_live = is_live_source(video_source)
 is_network = is_network_source(video_source)
 stream_drop = stream_drop_count() if is_network else 0
-camera = platform_audio.open_video_capture(video_source, cv2)
-configure_capture(camera, is_network)
+
+
+def open_camera():
+    """The video source. A live camera is read on its own thread (latest_frame.py), so
+    SENSE always works on the newest picture; a video file is read frame by frame."""
+    return open_live(video_source, cv2) if is_live else platform_audio.open_video_capture(video_source, cv2)
+
+
+if large_models:                 # the first run on the card is slow: do it before the first picture
+    hardware.warm_up([model, scene_hazards.model if scene_hazards is not None else None], detector_options)
+camera = open_camera()
 
 recognizer = sr.Recognizer()
 recognizer.pause_threshold = 1.0   # silence that ends a question (was 1.3 s)
 recognizer.energy_threshold = 300
 
 # High-Speed Optical Flow Parameters (winSize 31x31, Level 3)
-feature_params = dict(maxCorners=150, qualityLevel=0.25, minDistance=12, blockSize=7)
 lk_params = dict(winSize=(31, 31), maxLevel=3,
                  criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 15, 0.03))
 
-ret, old_frame = camera.read()
+ret, old_frame = camera.wait_first(15.0) if is_live else camera.read()
 if not ret:
     raise SystemExit(f"Could not read from video source: {args.source}")
 camera_guard = CameraGuard(
     camera,
-    lambda: platform_audio.open_video_capture(video_source, cv2),
+    open_camera,
     live=is_live,
     stream_drop=stream_drop,
     network=is_network,
 )
 print(f"📷 Source {args.source!r}: live={is_live}, drop_stale_frames={stream_drop}")
 old_gray = cv2.cvtColor(old_frame, cv2.COLOR_BGR2GRAY)
-p0 = cv2.goodFeaturesToTrack(old_gray, mask=None, **feature_params)
+p0 = pick_points(old_gray, None)
 
 # Load Permanent People & Custom Objects from SQLite!
 # Audit fix 1: the saved "people profiles" are colour histograms of a SHIRT,
@@ -170,7 +192,7 @@ face_ident = FaceID.create()
 enrolment = None             # an active "this is Sneha" face-sample collection
 face_eye_px = {}             # track id -> (time, eye distance in px) for distance
 FACE_EVERY_N = 3             # identity check on every 3rd frame per person (CPU budget)
-depth_overlay = DepthOverlay() if depth_enabled() else None
+depth_overlay = DepthOverlay(cue=BackgroundCue(DepthCue())) if depth_enabled() else None
 if depth_overlay is not None:
     print(f"🧭 Depth debug overlay ON (every {depth_overlay.every} steady frames; no speech)")
     depth_overlay.warmup()
@@ -350,7 +372,7 @@ CONTINUITY_MIN_CREATE_CONF = 0.35    # weaker boxes may only continue an existin
 speech_process = None
 
 def speak(message):
-    global speech_process, speech_rate
+    global speech_process
     # Read speech mode preference (dashboard sync):
     try:
         portal_mode = memory_db.get_setting("speech_mode", None)
@@ -374,7 +396,7 @@ def speak(message):
     platform_audio.stop_speech()
     print(f"\n🔊 SENSE: '{spoken}'")
     try:
-        speech_process = platform_audio.track_process(subprocess.Popen(argv))
+        speech_process = platform_audio.track_process(platform_audio.start_speech(argv, subprocess.Popen))
     except Exception:  # noqa: BLE001  (never lose a sentence: fall back to the English command)
         speech_process = platform_audio.track_process(
             subprocess.Popen(multilingual_tts.english_command(message, effective_rate)))
@@ -546,24 +568,6 @@ def get_spatial_zone_from_x(x_coordinate, frame_width=640):
     else:
         return "on your right"
 
-def calculate_world_relative_direction(original_zone, camera_heading_degrees):
-    zone_angles = {
-        "on your left": -30.0,
-        "in front of you": 0.0,
-        "on your right": 30.0
-    }
-    original_angle = zone_angles.get(original_zone, 0.0)
-    raw_relative_angle = original_angle - camera_heading_degrees
-    normalized_angle = ((raw_relative_angle + 180.0) % 360.0) - 180.0
-
-    if abs(normalized_angle) > 135.0:
-        return "behind you"
-    elif normalized_angle > 45.0:
-        return "on your right"
-    elif normalized_angle < -45.0:
-        return "on your left"
-    else:
-        return "in front of you"
 
 def format_time_ago(seconds):
     seconds = int(seconds)
@@ -684,7 +688,6 @@ def finish_enrolment(now):
 
 def learn_custom_object(custom_name):
     """Voice trainer: strictly locks object category based on what you said."""
-    global active_object_crops
     if not active_object_crops:
         speak("I don't see any familiar object in front of the camera to name.")
         return
@@ -1364,9 +1367,6 @@ def answer_who(current_time):
     if not seen:
         speak("I have not recognised anyone by face today.")
         return
-    if not seen:
-        speak("I have not recognised anyone I know today.")
-        return
     parts = []
     for r in seen:
         age = current_time - r["last_seen"]
@@ -1692,7 +1692,6 @@ def handle_event(ev):
 # Whisper hint words (whisper_prompt) come from refresh_people(): names are only
 # included for people SENSE can verify, so Whisper is not nudged into hearing a
 # name that was never said.
-EARCON = "/System/Library/Sounds/Tink.aiff"   # short macOS sound: "speak now"
 WHISPER_JUNK = {"", "listening", "you", "thank you", "thanks for watching", "bye"}
 LISTEN_START_TIMEOUT_S = 5.0     # time to START speaking (as before PR #3: 4.5)
 LISTEN_MAX_PHRASE_S = 5.0        # longest question (as before PR #3). Noise can keep the
@@ -1740,21 +1739,23 @@ def listen_in_background(whisper_opts=None):
         # Microphone is released before the (slower) transcription
         opts = whisper_opts or {"model": "tiny"}
         if "language" not in opts:            # English mode
-            language_config.release_other_models(recognizer, opts["model"])   # after Hindi mode
-            hindi_whisper.clear()
             # English mode means English: without a language Whisper guessed the language
             # itself, and on Sneha's Mac (16 Dec) it wrote English speech in Devanagari
             # ("किषन, काब है?"). Hindi is only listened for in Hindi / Hinglish mode.
             # One pass at temperature 0 (no random retries, which invent sentences
             # from noise), and the per-segment scores to judge the result by.
-            result = recognizer.recognize_whisper(
-                audio,
-                model=opts["model"],
-                language="english",
-                initial_prompt=whisper_prompt,
-                show_dict=True,
-                **language_config.TRANSCRIBE_OPTIONS
-            )
+            result = hindi_whisper.transcribe_english(audio, whisper_prompt)   # on an NVIDIA card
+            if result is None:
+                language_config.release_other_models(recognizer, opts["model"])   # after Hindi mode
+                hindi_whisper.clear()
+                result = recognizer.recognize_whisper(
+                    audio,
+                    model=opts["model"],
+                    language="english",
+                    initial_prompt=whisper_prompt,
+                    show_dict=True,
+                    **language_config.TRANSCRIBE_OPTIONS
+                )
             text = (result.get("text", "") if isinstance(result, dict) else str(result)).strip()
             doubt = language_config.transcript_doubt(result)
         else:                                 # Hindi / Hinglish (language_config.py)
@@ -1809,7 +1810,7 @@ def nothing_heard(audio, opts, text):
 
 ear_errors = EarErrors()   # mic vs speech-recognition failures, with guidance
 
-hindi_whisper = language_config.WhisperCache()   # one model, loaded once (listener thread only)
+hindi_whisper = language_config.WhisperCache()   # one model, loaded once; on an NVIDIA card English uses it too
 
 
 def transcribe_hindi(audio, opts):
@@ -1871,22 +1872,23 @@ elif unverifiable_people():
 # earlier run stays on after a restart (Mac, 18 Dec) and must not be a surprise.
 _voice_lang = language_config.current(memory_db.get_setting)
 _listen = language_config.whisper_options(_voice_lang, memory_db.get_setting)
-_hindi_model = language_config.runnable_model(_listen["model"], language_config.mlx_usable())
+_hindi_model = hindi_whisper.backend_for(_listen["model"]) if "language" in _listen else \
+    ((hindi_whisper.gpu_name(), "cuda") if hindi_whisper.gpu_name() else (_listen["model"], "torch"))
 print(f"🌐 Voice language: {_voice_lang} (Whisper '{_listen['model']}'"
-      + (f" running as '{_hindi_model[0]}' on {'the Mac GPU (MLX)' if _hindi_model[1] == 'mlx' else 'the CPU'}"
-         if "language" in _listen else "") + ", "
+      + f" running as '{_hindi_model[0]}' on "
+      + {"mlx": "the Mac GPU (MLX)", "cuda": "the NVIDIA card"}.get(_hindi_model[1], "the CPU") + ", "
       + ("English only)" if "language" not in _listen else
          "Hindi unless clearly English)" if _listen["language"] == language_config.HINDI_FIRST else
          "English or Hindi per question)")
       + (". Say 'English mode' to switch." if _voice_lang != language_config.ENGLISH else ""))
 if language_config.startup_note(_voice_lang):
     startup += " " + language_config.startup_note(_voice_lang)
-    # Hindi mode saved from an earlier run: load its Whisper model now (once, ~2 s for
-    # large-v3-turbo on MLX) so the first Hindi question is not the slow one. No extra
-    # thread: SENSE keeps to the main loop + one listener.
+# Hindi mode saved from an earlier run, or an NVIDIA card: load the Whisper model now
+# (a few seconds, once) so the first question is not the slow one.
+if "language" in _listen or _hindi_model[1] == "cuda":
     _t_warm = time.time()
-    if hindi_whisper.warm(_listen["model"]):
-        print(f"🌐 Hindi Whisper ready in {time.time() - _t_warm:.1f}s.")
+    if hindi_whisper.warm(_listen["model"] if "language" in _listen else _hindi_model[0]):
+        print(f"🌐 Whisper ready in {time.time() - _t_warm:.1f}s.")
 missed_reminder = routine.startup()
 if missed_reminder:
     startup += " " + missed_reminder
@@ -1968,17 +1970,17 @@ try:
                     lk_points = len(good_new)
 
                     if len(good_new) < 60:
-                        fresh_pts = cv2.goodFeaturesToTrack(frame_gray, mask=bg_mask, **feature_params)
+                        fresh_pts = pick_points(frame_gray, bg_mask)
                         if fresh_pts is not None:
                             good_new = np.vstack((good_new.reshape(-1, 1, 2), fresh_pts))
 
                     p0 = good_new.reshape(-1, 1, 2)
                 else:
-                    p0 = cv2.goodFeaturesToTrack(frame_gray, mask=bg_mask, **feature_params)
+                    p0 = pick_points(frame_gray, bg_mask)
             else:
-                p0 = cv2.goodFeaturesToTrack(frame_gray, mask=bg_mask, **feature_params)
+                p0 = pick_points(frame_gray, bg_mask)
         else:
-            p0 = cv2.goodFeaturesToTrack(frame_gray, mask=bg_mask, **feature_params)
+            p0 = pick_points(frame_gray, bg_mask)
 
         old_gray = frame_gray.copy()
         # Heading: LK as before, phase correlation when a quick turn defeats LK (heading_fusion.py)
@@ -2035,7 +2037,8 @@ try:
             # tracks alive with LOW-score boxes (0.1-0.25) during blur or partial
             # occlusion; filtering them out before tracking broke tracks. SENSE's
             # own per-class confidence gates below still decide what is announced.
-            results = model.track(det_frame, persist=True, conf=0.10, tracker=TRACKER_CFG, verbose=False)
+            results = model.track(det_frame, persist=True, conf=0.10, tracker=TRACKER_CFG, verbose=False,
+                                  **detector_options)
             boxes = results[0].boxes
             detections = household.from_boxes(boxes, model.names)
             house_dets, house_ms = None, 0.0
@@ -2533,6 +2536,7 @@ except KeyboardInterrupt:
     print("\nShutting down SENSE...")
 finally:
     platform_audio.stop_speech()
+    platform_audio.close_voice()
     # Save the learned appearance of every named object identity, then close the DB
     for eid, ent in resolver.entities.items():
         if ent.get("name"):

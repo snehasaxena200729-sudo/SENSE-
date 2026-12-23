@@ -50,6 +50,11 @@ sense_memory.db-shm
 # Door/stairs model, downloaded automatically on first run
 yolov8n-oiv7.pt
 yolov8s-oiv7.pt
+yolov8m-oiv7.pt
+
+# Bigger object model for NVIDIA cards, downloaded automatically (hardware.py)
+yolo26m.pt
+*.torchscript
 
 # Face recognition models, downloaded automatically on first run (face_id.py)
 models/

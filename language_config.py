@@ -29,6 +29,10 @@ Listening (Whisper)
   On an Apple-silicon Mac with mlx-whisper installed, turbo and medium run on the
   Mac's GPU (MLX): turbo answers in well under a second. Without MLX, turbo would
   be several seconds on the CPU, so "small" is used instead, exactly as before.
+  On a computer with an NVIDIA card, one model on the card answers in every language
+  (see gpu_model()): "turbo" if there is room for it, else "small". Test with 60
+  spoken English commands in loud noise (24 Dec, RTX 5050): tiny got 51 exactly
+  right, small 57, turbo 60, all within 0.4 s.
 Only one Whisper model is kept in memory: see release_other_models().
 """
 
@@ -75,6 +79,53 @@ def mlx_downloaded(name):
         return isinstance(hit, str) and os.path.exists(hit)
     except Exception:   # noqa: BLE001
         return False
+
+
+# Free memory (MB) the NVIDIA card needs before each model is put on it
+GPU_NEEDS_MB = (("turbo", 2300), ("small", 1000))
+_WHISPER_FILES = {"turbo": "large-v3-turbo.pt"}
+
+
+def whisper_file(name):
+    return os.path.join(os.path.expanduser("~"), ".cache", "whisper", _WHISPER_FILES.get(name, name + ".pt"))
+
+
+def gpu_model(free_mb, have=lambda n: os.path.exists(whisper_file(n)), env=None):
+    """The best Whisper model that is downloaded and fits on the NVIDIA card, or None."""
+    env = os.environ if env is None else env
+    if str(env.get(BACKEND_ENV, "")).strip().lower() in ("torch", "cpu"):
+        return None
+    for name, needs in GPU_NEEDS_MB:
+        if free_mb >= needs and have(name):
+            return name
+    return None
+
+
+def load_on_gpu(name):
+    """whisper.load_model(name) in half precision, straight from the file to the card.
+    load_model() first builds a full-precision copy: 5.2 GB on the card for turbo."""
+    import torch
+    from whisper.model import AudioEncoder, LayerNorm, ModelDimensions, TextDecoder, Whisper
+    saved = torch.load(whisper_file(name), map_location="cpu", mmap=True, weights_only=True)
+    dims = ModelDimensions(**saved["dims"])
+    model = Whisper.__new__(Whisper)       # Whisper(dims) without filling 3 GB of memory first
+    torch.nn.Module.__init__(model)
+    model.dims = dims
+    with torch.device("meta"):
+        model.encoder = AudioEncoder(dims.n_mels, dims.n_audio_ctx, dims.n_audio_state,
+                                     dims.n_audio_head, dims.n_audio_layer)
+        model.decoder = TextDecoder(dims.n_vocab, dims.n_text_ctx, dims.n_text_state,
+                                    dims.n_text_head, dims.n_text_layer)
+    model.load_state_dict({k: v.half() for k, v in saved["model_state_dict"].items()}, assign=True)
+    # two tables that are computed, not saved in the file
+    model.decoder.register_buffer("mask", torch.full((dims.n_text_ctx, dims.n_text_ctx), float("-inf")).triu_(1),
+                                  persistent=False)
+    model.register_buffer("alignment_heads", torch.ones(1, 1, dtype=torch.bool).to_sparse(), persistent=False)
+    model = model.eval().to("cuda")
+    for m in model.modules():
+        if isinstance(m, LayerNorm):       # whisper computes these in full precision
+            m.float()
+    return model
 
 
 def runnable_model(name, mlx_ok):
@@ -179,6 +230,7 @@ class WhisperCache:
         self.model = None
         self.last_info = {}          # why the last question came back empty (printed by SENSE)
         self.mlx_ok = None if loader is None else False   # tests with a fake loader use torch
+        self.gpu = None if loader is None else False      # model name for the NVIDIA card, False = none
         self._noted = set()
         import threading
         self._lock = threading.RLock()     # warm() may load on another thread
@@ -190,6 +242,10 @@ class WhisperCache:
             with self._lock:
                 used, backend = self.backend_for(name)
                 self.get(used, backend)
+                if backend == "cuda":      # the first run on the card takes seconds, later ones 0.2 s
+                    import numpy as np
+                    self.model.transcribe(np.zeros(16000, np.float32), language="english",
+                                          **dict(TRANSCRIBE_OPTIONS, fp16=True))
             return used, backend
         except Exception as e:  # noqa: BLE001  the question itself falls back later
             print(f"🌐 Could not preload Whisper '{name}': {e}")
@@ -209,9 +265,12 @@ class WhisperCache:
                 import mlx.core as mx
                 from mlx_whisper.load_models import load_model
                 loader = lambda n: load_model(MLX_REPOS[n], mx.float16)   # noqa: E731
+            elif loader is None and backend == "cuda":
+                loader = load_on_gpu
             elif loader is None:
                 import whisper
-                loader = whisper.load_model
+                # the processor: a model that fits on the card gets there through load_on_gpu
+                loader = lambda n: whisper.load_model(n, device="cpu")   # noqa: E731
             self.model = loader(name)
             self.name, self.backend = name, backend
         return self.model
@@ -221,14 +280,50 @@ class WhisperCache:
         If MLX failed once (no download, ...), the CPU fallback is used from then on."""
         if self.mlx_ok is None:
             self.mlx_ok = mlx_usable()
+        if not self.mlx_ok and self.gpu_name() and name not in ("tiny", "base"):     # those two only when chosen by hand
+            return self.gpu, "cuda"
         ready = self.mlx_ok and (self._loader is not None or name not in MLX_REPOS or mlx_downloaded(name))
         used, backend = runnable_model(name, ready)
         if used != name and name not in self._noted:
             self._noted.add(name)
             why = ("is not downloaded yet. To download it once: python -m language_config prepare"
-                   if self.mlx_ok else "needs mlx-whisper on an Apple-silicon Mac. To get it: pip install mlx-whisper")
+                   if self.mlx_ok else "needs mlx-whisper on an Apple-silicon Mac (pip install mlx-whisper) or an NVIDIA card "
+                   "with enough free memory (python -m language_config prepare downloads it)")
             print(f"🌐 Whisper '{name}' {why}. Using '{used}' until then.")
         return used, backend
+
+    def gpu_name(self):
+        """The model to run on the NVIDIA card, or False. Decided once, because
+        the memory it needs is no longer free after it has been loaded."""
+        if self.gpu is None:
+            import hardware
+            self.gpu = gpu_model(hardware.gpu_free_mb()) or False
+        return self.gpu
+
+    def _gpu_failed(self, error):
+        print(f"🌐 Whisper on the NVIDIA card failed ({error}); using the processor from now on.")
+        self.gpu = False
+        self.clear()
+        try:
+            import torch
+            torch.cuda.empty_cache()
+        except Exception:   # noqa: BLE001
+            pass
+
+    def transcribe_english(self, audio_data, prompt=""):
+        """An English question on the NVIDIA card: the same result (show_dict=True) and
+        options as recognize_whisper(). None = no card, use recognize_whisper()."""
+        if not self.gpu_name():
+            return None
+        try:
+            samples = to_16k_float(audio_data.get_raw_data(), audio_data.sample_rate, audio_data.sample_width)
+            with self._lock:
+                return self.get(self.gpu, "cuda").transcribe(
+                    samples, language="english", initial_prompt=prompt or None,
+                    **dict(TRANSCRIBE_OPTIONS, fp16=True))
+        except Exception as e:  # noqa: BLE001  never lose the question
+            self._gpu_failed(e)
+            return None
 
     def transcribe(self, audio_data, name, language, prompt="", english_prompt=""):
         """audio_data: a speech_recognition.AudioData. Returns the text, or "" when
@@ -247,6 +342,7 @@ class WhisperCache:
             return self._transcribe_samples(samples, name, language, prompt, english_prompt)
 
     def _transcribe_samples(self, samples, name, language, prompt, english_prompt):
+        asked = name
         name, backend = self.backend_for(name)
         if backend == "mlx":
             try:
@@ -256,10 +352,20 @@ class WhisperCache:
                 self.mlx_ok = False
                 self.clear()
                 name, backend = self.backend_for(name)
+        if backend == "cuda":
+            try:
+                return self._transcribe_torch(samples, name, backend, language, prompt, english_prompt)
+            except Exception as e:  # noqa: BLE001  (never lose the question)
+                self._gpu_failed(e)
+                name, backend = self.backend_for(asked)
+        return self._transcribe_torch(samples, name, backend, language, prompt, english_prompt)
+
+    def _transcribe_torch(self, samples, name, backend, language, prompt, english_prompt):
         import torch
         import whisper
-        model = self.get(name)
-        self.last_info = {"model": name}
+        model = self.get(name, backend)
+        fp16 = backend == "cuda"
+        self.last_info = {"model": f"{name} (NVIDIA)" if fp16 else name}
         before = torch.get_num_threads()
         try:
             # Whisper and the camera's YOLO share one PyTorch thread pool; using all
@@ -267,10 +373,10 @@ class WhisperCache:
             torch.set_num_threads(max(1, before // 2))
             with torch.no_grad():
                 mel = whisper.log_mel_spectrogram(whisper.pad_or_trim(samples), model.dims.n_mels).to(model.device)
-                features = model.encoder(mel.unsqueeze(0))
+                features = model.encoder((mel.half() if fp16 else mel).unsqueeze(0))
                 result, why = self._decide_and_decode(
                     lambda: model.detect_language(features)[1][0],
-                    lambda code, hint: self._decode(whisper, model, features, code, hint),
+                    lambda code, hint: self._decode(whisper, model, features, code, hint, fp16),
                     language, prompt, english_prompt)
         finally:
             torch.set_num_threads(before)
@@ -316,9 +422,9 @@ class WhisperCache:
             language, prompt, english_prompt)
         return "" if why else result.text.strip()
 
-    def _decode(self, whisper, model, features, code, hint):
+    def _decode(self, whisper, model, features, code, hint, fp16=False):
         options = whisper.DecodingOptions(language=code, without_timestamps=True, prompt=hint,
-                                          **DECODE_OPTIONS)
+                                          **dict(DECODE_OPTIONS, fp16=fp16))
         return whisper.decode(model, features, options)[0]
 
 
@@ -360,11 +466,6 @@ def rejection(result):
     if not (getattr(result, "text", "") or "").strip():
         return "empty"
     return None
-
-
-def accept(result):
-    """False for Whisper output that is a hallucination, not speech."""
-    return rejection(result) is None
 
 
 def audio_level(samples):
@@ -477,8 +578,13 @@ def prepare(name):
         print(f"Downloading Whisper '{name}' for the Mac GPU (about 1.6 GB for turbo, once) ...")
         from huggingface_hub import snapshot_download
         snapshot_download(repo_id=MLX_REPOS[name])
+    import hardware
+    if name in CPU_FALLBACK and hardware.gpu_free_mb() and not os.path.exists(whisper_file(name)):
+        print(f"Downloading Whisper '{name}' for the NVIDIA card (about 1.6 GB for turbo, once) ...")
+        import whisper
+        whisper._download(whisper._MODELS[name], os.path.dirname(whisper_file(name)), False)
     used, backend = cache.backend_for(name)
-    print(f"Loading Whisper '{used}' ({'Mac GPU, MLX' if backend == 'mlx' else 'CPU'}) ...")
+    print(f"Loading Whisper '{used}' ({ {'mlx': 'Mac GPU, MLX', 'cuda': 'NVIDIA card'}.get(backend, 'CPU')}) ...")
     t = time.time()
     try:
         cache.transcribe_samples(np.zeros(16000 * 3, np.float32), name, HINDI_FIRST)

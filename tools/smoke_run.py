@@ -20,6 +20,7 @@ second run can test what SENSE remembers after a restart.
 clip's frame rate, like a camera: SENSE's timing logic (gaps, trends, cooldowns)
 works in seconds, and an unpaced run squeezes a 2 s gap into a fraction of that.
 """
+import asyncio  # noqa: F401  before subprocess.Popen is replaced below: on Windows asyncio subclasses it
 import json
 import os
 import runpy

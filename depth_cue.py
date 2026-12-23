@@ -6,6 +6,7 @@ Fails safely (logs one line and returns None) if dependencies or weights are mis
 """
 
 import os
+import threading
 import time
 
 import cv2
@@ -180,6 +181,40 @@ class DepthCue:
         ok = self.estimate(dummy) is not None
         self.last_cost_ms = 0.0
         return ok
+
+
+class BackgroundCue:
+    """Runs a DepthCue on its own thread, so a depth picture never delays a warning.
+    estimate() hands over the newest frame and returns the last finished map (or None)."""
+
+    def __init__(self, cue):
+        self.cue = cue
+        self.last_cost_ms = 0.0
+        self._wake = threading.Event()
+        self._frame = None
+        self._map = None
+        threading.Thread(target=self._run, name="depth", daemon=True).start()
+
+    @property
+    def device(self):
+        return self.cue.device
+
+    def warmup(self):
+        return self.cue.warmup()
+
+    def estimate(self, frame):
+        self._frame = frame
+        self._wake.set()
+        return self._map
+
+    def _run(self):
+        while True:
+            self._wake.wait()
+            self._wake.clear()
+            result = self.cue.estimate(self._frame)
+            self.last_cost_ms = self.cue.last_cost_ms
+            if result is not None:
+                self._map = result
 
 
 class DepthOverlay:

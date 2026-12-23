@@ -212,17 +212,3 @@ NO_EXPIRY_REPLY = ("I can read some text, but I can't find an expiry date on thi
                    "printed on the back or along the edge of a strip, after EXP. Turn it over and ask again.")
 NO_TEXT_EXPIRY_REPLY = ("I can't read any text yet. Hold the strip or box about 20 centimetres from the "
                         "camera, printed side facing it, in good light, and ask again.")
-
-
-def add_to_reply(reply, words, config, today):
-    """A normal 'read this' answer, plus the expiry date when the label has one.
-    An expired medicine is said first; otherwise the date comes after the text."""
-    try:
-        sentence, expired = expiry_sentence(find_dates(words, config), today)
-    except Exception:          # noqa: BLE001  (a date bug must never lose the reading)
-        return reply
-    if not sentence or sentence.startswith("I can see the manufacturing"):
-        return reply
-    if expired:
-        return sentence + " " + reply
-    return reply.rstrip(" .") + ". " + sentence
