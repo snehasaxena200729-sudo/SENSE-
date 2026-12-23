@@ -136,7 +136,7 @@ class AuthTests(PortalBase):
         server_limiter.fails.clear()
         c = self.client()
         st, data = c.login("nobody", "whatever-password")
-        self.assertEqual((st, data["error"]), (401, "Wrong username or password."))
+        self.assertEqual((st, data["error"]), (401, "That name or password is wrong."))
         st2, data2 = c.login("guardian", "wrong-password-1")
         self.assertEqual(data2["error"], data["error"])
         for _ in range(4):
@@ -223,6 +223,109 @@ class WorkflowTests(PortalBase):
         self.assertEqual(d["recent"][0]["state"], "cancelled")
         self.assertEqual(self.c.req("POST", "/api/reminders/99999/cancel", {})[0], 404)
 
+    def test_home_map_view_and_save(self):
+        from unittest import mock
+        layout_file = os.path.join(self.tmp, "home_layout.json")
+        with mock.patch.dict(os.environ, {"SENSE_HOME_LAYOUT": layout_file}):
+            st, d, _ = self.c.req("GET", "/api/homemap")
+            self.assertEqual(st, 200)
+            self.assertFalse(d["saved"])
+            self.assertIn("kitchen", d["layout"]["rooms"])
+            self.assertIn("stove", d["layout"]["items"])
+            self.assertTrue(any(x["name"] == "main gate" for x in d["doors"]))
+            lay = d["layout"]
+            lay["rooms"]["kitchen"]["w"] = 11
+            st, d2, _ = self.c.req("POST", "/api/homemap/save", {"layout": lay})
+            self.assertEqual(st, 200)
+            self.assertTrue(d2["saved"])
+            self.assertEqual(d2["layout"]["rooms"]["kitchen"]["w"], 11)
+            self.assertTrue(os.path.isfile(layout_file))
+            for bad in ({"layout": {"rooms": {"garage": {"x": 0, "y": 0, "w": 2, "h": 2}}}},
+                        {"layout": {"step_m": "long"}}, {"layout": []}, {}):
+                self.assertEqual(self.c.req("POST", "/api/homemap/save", bad)[0], 400, bad)
+            self.assertEqual(self.c.req("GET", "/api/homemap")[1]["layout"]["rooms"]["kitchen"]["w"], 11)
+        anon = self.client()
+        self.assertEqual(anon.req("GET", "/api/homemap")[0], 401)
+        self.assertEqual(anon.req("POST", "/api/homemap/save", {"layout": {}})[0], 401)
+
+    def test_home_map_route_versions_and_picture(self):
+        import base64
+        from unittest import mock
+        os.makedirs(os.path.join(self.tmp, "routes"), exist_ok=True)
+        layout_file = os.path.join(self.tmp, "routes", "home_layout.json")
+        with mock.patch.dict(os.environ, {"SENSE_HOME_LAYOUT": layout_file}):
+            d = self.c.req("GET", "/api/homemap")[1]
+            kitchen_w = d["layout"]["rooms"]["kitchen"]["w"]
+            self.assertIn("main gate", d["places"])
+            self.assertEqual(d["versions"], [])
+            st, r, _ = self.c.req("POST", "/api/homemap/route", {"from": "main gate", "to": "stove"})
+            self.assertEqual(st, 200)
+            self.assertEqual(r["route"][0], "gate")
+            self.assertTrue(r["lines"][0].startswith("Okay, the stove"))
+            self.assertEqual(self.c.req("POST", "/api/homemap/route", {"from": "garage", "to": "stove"})[0], 400)
+            # a hazard by the gate-pillar walk is spoken in the test route
+            lay = d["layout"]
+            lay["hazards"] = [{"kind": "stairs", "x": 0.3, "y": 2.0, "note": "two steps down"}]
+            self.assertEqual(self.c.req("POST", "/api/homemap/save", {"layout": lay})[0], 200)
+            r = self.c.req("POST", "/api/homemap/route", {"from": "main gate", "to": "stove"})[1]
+            self.assertIn("Careful: stairs (two steps down) on the way.", r["lines"][1])
+            lay["rooms"]["kitchen"]["w"] = 11
+            d2 = self.c.req("POST", "/api/homemap/save", {"layout": lay})[1]
+            self.assertEqual(len(d2["versions"]), 1)              # the map before the second save
+            st, v, _ = self.c.req("GET", "/api/homemap/versions?id=" + d2["versions"][0]["id"])
+            self.assertEqual((st, v["layout"]["rooms"]["kitchen"]["w"]), (200, kitchen_w))
+            self.assertEqual(self.c.req("GET", "/api/homemap/versions?id=../x")[0], 404)
+            # the floor plan picture
+            jpeg = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0" + b"0" * 100).decode()
+            self.assertEqual(self.c.req("POST", "/api/homemap/background", {"image": jpeg})[0], 200)
+            self.assertTrue(self.c.req("GET", "/api/homemap")[1]["has_background"])
+            self.assertEqual(self.c.req("POST", "/api/homemap/background", {"image": "data:image/png;base64,AAAA"})[0], 400)
+            self.assertEqual(self.c.req("POST", "/api/homemap/background", {"image": None})[0], 200)
+            self.assertFalse(self.c.req("GET", "/api/homemap")[1]["has_background"])
+            live = self.c.req("GET", "/api/homemap/live")[1]
+            self.assertIsNone(live["nav"])
+        anon = self.client()
+        self.assertEqual(anon.req("GET", "/api/homemap/live")[0], 401)
+        self.assertEqual(anon.req("POST", "/api/homemap/route", {"from": "main gate", "to": "stove"})[0], 401)
+
+    def test_home_map_from_a_picture(self):
+        import base64
+        from unittest import mock
+        try:
+            from mapping.tests.test_plan_from_image import floor_plan_jpeg
+            jpeg = floor_plan_jpeg()
+        except Exception:                                  # noqa: BLE001  no OpenCV here
+            self.skipTest("needs OpenCV")
+        os.makedirs(os.path.join(self.tmp, "picture"), exist_ok=True)
+        layout_file = os.path.join(self.tmp, "picture", "home_layout.json")
+        with mock.patch.dict(os.environ, {"SENSE_HOME_LAYOUT": layout_file}):
+            st, found, _ = self.c.req("POST", "/api/homemap/detect",
+                                      {"image": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()})
+            self.assertEqual(st, 200)
+            self.assertEqual(len(found["rooms"]), 4)
+            names = []
+            for r in found["rooms"]:
+                cx, cy = r["x"] + r["w"] / 2, r["y"] + r["h"] / 2
+                names.append("bathroom" if r["w"] < 200 else "hall" if cx < 500 else "kitchen" if cy < 350 else "bedroom")
+            spec = {"width": found["width"], "height": found["height"], "steps_per_px": 0.025,
+                    "rooms": [dict(r, name=n) for r, n in zip(found["rooms"], names)], "doors": found["doors"],
+                    "gate": next(i for i, d in enumerate(found["doors"]) if d["b"] is None), "version": found["version"]}
+            st, d, _ = self.c.req("POST", "/api/homemap/from_image", {"spec": spec})
+            self.assertEqual(st, 200)
+            self.assertTrue(d["plan_from_picture"])
+            self.assertEqual({r["name"] for r in d["rooms"]}, {"hall", "kitchen", "bedroom", "bathroom"})
+            self.assertTrue(d["has_background"])
+            r = self.c.req("POST", "/api/homemap/route", {"from": "main gate", "to": "bathroom"})[1]
+            self.assertIn("through the bathroom door", " ".join(r["lines"]))
+            self.assertEqual(self.c.req("POST", "/api/homemap/from_image", {"spec": dict(spec, gate=99)})[0], 400)
+            st, d, _ = self.c.req("POST", "/api/homemap/plan_restore", {"id": d["plans"][0]["id"]})
+            self.assertEqual(st, 200)
+            self.assertFalse(d["plan_from_picture"])
+            self.assertIn("my room", {r["name"] for r in d["rooms"]})
+            self.assertEqual(self.c.req("POST", "/api/homemap/plan_restore", {"id": "nope"})[0], 404)
+        anon = self.client()
+        self.assertEqual(anon.req("POST", "/api/homemap/detect", {"image": ""})[0], 401)
+
     def test_voice_language_setting(self):
         self.assertEqual(self.c.req("GET", "/api/settings")[1]["voice_language"], "english")
         st, d, _ = self.c.req("POST", "/api/settings/language", {"language": "Hindi"})
@@ -287,6 +390,34 @@ class WorkflowTests(PortalBase):
         self.assertEqual(self.c.req("POST", "/api/sos/dismiss", {})[1]["sos_active"], False)
         self.c.req("POST", "/api/sos/config", {"telegram_bot_token": "", "telegram_chat_id": ""})
 
+    def test_delete_sos_snapshot(self):
+        from guardian import paths
+        from sos import store as sos_store
+        conn = sqlite3.connect(self.db)
+        sos_store.migrate(conn)
+        a, _ = sos_store.create(conn, "voice", "help", now=1.0)
+        folder = paths.subdir(paths.SOS_SNAPSHOTS, self.private)
+        os.makedirs(folder, exist_ok=True)
+        photo = os.path.join(folder, "snap_test.jpg")
+        with open(photo, "wb") as f:
+            f.write(b"jpg")
+        sos_store.set_snapshot(conn, a["id"], "snap_test.jpg")
+        sos_store.finish_delivery(conn, a["id"], sos_store.SENDING, {}, now=1.0)
+        url = f"/api/sos/alerts/{a['id']}/snapshot"
+        self.assertEqual(self.c.req("POST", url + "/delete", {})[0], 409)       # still being sent
+        sos_store.finish_delivery(conn, a["id"], sos_store.SENT, {}, now=2.0)
+        self.assertEqual(self.c.req("GET", url, raw=True)[0], 200)
+        self.assertEqual(self.c.req("POST", url + "/delete", {})[0], 200)
+        self.assertFalse(os.path.exists(photo))
+        self.assertEqual(self.c.req("GET", url, raw=True)[0], 404)
+        self.assertEqual(self.c.req("POST", url + "/delete", {})[0], 404)
+        alerts = self.c.req("GET", "/api/sos/alerts")[1]["alerts"]
+        row = [x for x in alerts if x["id"] == a["id"]][0]
+        self.assertFalse(row["has_snapshot"])                                   # alert itself kept
+        self.assertEqual(self.client().req("POST", url + "/delete", {})[0], 401)
+        sos_store.dismiss(conn, None, now=3.0)
+        conn.close()
+
     def test_body_limits(self):
         st, d, _ = self.c.req("POST", "/api/settings/speed", {"mode": "fast"}, headers={"Content-Type": "text/plain"})
         self.assertEqual(st, 415)
@@ -312,12 +443,11 @@ class StaticAndCSPComplianceTests(PortalBase):
         for m in re.finditer(r"<\s*script\b([^>]*)>", html, re.I):
             self.assertRegex(m.group(1), re.compile(r"\bsrc\s*=", re.I), "inline <script> forbidden")
         self.assertNotRegex(html, re.compile(r"https?://", re.I))
-        self.assertIn('/static/css/tokens.css', html)
         self.assertIn('/static/css/app.css', html)
-        self.assertIn('/static/css/intro.css', html)
 
         static_dir = os.path.join(self.PORTAL_DIR, "static")
-        for dirpath, _, files in os.walk(static_dir):
+        for dirpath, dirs, files in os.walk(static_dir):
+            dirs[:] = [d for d in dirs if d != "vendor"]      # three.js: links in its licence comments
             for name in files:
                 if not name.endswith((".js", ".css")):
                     continue
@@ -335,55 +465,24 @@ class StaticAndCSPComplianceTests(PortalBase):
                     fpath,
                 )
 
-    def test_tokens_and_bundled_fonts_exist_and_are_served(self):
+    def test_intro_art_and_fonts_exist_and_are_served(self):
         c = self.client()
-        required = [
-            "/static/css/tokens.css",
-            "/static/css/app.css",
-            "/static/css/intro.css",
-            "/static/js/intro.js",
-            "/static/fonts/OFL.txt",
-            "/static/fonts/CormorantGaramond-Light.woff2",
-            "/static/fonts/CormorantGaramond-Regular.woff2",
-            "/static/fonts/CormorantGaramond-Italic.woff2",
-            "/static/fonts/CormorantGaramond-Medium.woff2",
-            "/static/fonts/CormorantGaramond-MediumItalic.woff2",
-            "/static/fonts/CormorantGaramond-SemiBold.woff2",
-            "/static/img/story/scene1-morning.webp",
-            "/static/img/story/scene2-find.webp",
-            "/static/img/story/scene3-door.webp",
-            "/static/img/story/scene4-hallway.webp",
-            "/static/img/story/scene5-caretaker.webp",
-            "/static/img/story/sunny-sit.webp",
-            "/static/img/story/sunny-asleep.webp",
-            "/static/img/story/sunny-tilt.webp",
-            "/static/img/story/sunny-tail-a.webp",
-            "/static/img/story/sunny-tail-b.webp",
-            "/static/img/story/sunny-walk-1.webp",
-            "/static/img/story/sunny-walk-2.webp",
-            "/static/img/story/sunny-walk-3.webp",
-            "/static/img/story/sunny-walk-4.webp",
-            "/static/img/story/decor-ribbon.webp",
-            "/static/img/story/decor-sunbeam.webp",
-            "/static/img/story/decor-stars.webp",
-            "/static/img/story/decor-paws.webp",
-        ]
-        for url in required:
+        static_dir = os.path.join(self.PORTAL_DIR, "static")
+        urls = ["/static/css/app.css", "/static/css/intro.css", "/static/js/app.js", "/static/js/intro/intro.js"]
+        for sub in (("intro", "art"), ("vendor", "fonts")):
+            folder = os.path.join(static_dir, *sub)
+            urls += ["/static/" + "/".join(sub) + "/" + n for n in sorted(os.listdir(folder))
+                     if n.endswith((".webp", ".woff2"))]
+        self.assertGreater(len(urls), 8)
+        for url in urls:
             st, body, hdrs = c.req("GET", url, raw=True)
             self.assertEqual(st, 200, url)
             self.assertTrue(len(body) > 0, url)
             self.assertIn("default-src 'self'", hdrs.getheader("Content-Security-Policy", ""))
 
-    def test_story_art_webp_within_budget(self):
-        story_dir = os.path.join(self.PORTAL_DIR, "static", "img", "story")
-        webps = [f for f in os.listdir(story_dir) if f.endswith(".webp")]
-        self.assertTrue(webps)
-        total = 0
-        for name in webps:
-            sz = os.path.getsize(os.path.join(story_dir, name))
-            total += sz
-            if name.startswith("scene"):
-                self.assertLessEqual(sz, 250 * 1024, f"{name} exceeds 250 KB")
+    def test_intro_art_within_budget(self):
+        art = os.path.join(self.PORTAL_DIR, "static", "intro", "art")
+        total = sum(os.path.getsize(os.path.join(art, n)) for n in os.listdir(art))
         self.assertLessEqual(total, int(2.5 * 1024 * 1024))
 
 

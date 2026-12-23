@@ -106,6 +106,16 @@ class Nothing:
         return lambda *a, **k: None
 
 
+class FakeLanguageConfig(Nothing):
+    """The real transcript checks (pure functions), nothing else."""
+    TRANSCRIBE_OPTIONS = {}
+
+    def __init__(self):
+        import language_config
+        self.transcript_doubt = language_config.transcript_doubt
+        self.foreign_script = language_config.foreign_script
+
+
 class RealListener(unittest.TestCase):
     """listen_in_background() from sense_master.py, run with fakes."""
 
@@ -116,9 +126,9 @@ class RealListener(unittest.TestCase):
             "time": __import__("time"), "os": os, "print": lambda *a, **k: None,
             "subprocess": Nothing(), "platform_audio": Nothing(), "EARCON": "/no/such/earcon", "speech_rate": 180,
             "LISTEN_START_TIMEOUT_S": 1, "LISTEN_MAX_PHRASE_S": 1, "whisper_prompt": "",
-            "language_config": Nothing(), "hindi_whisper": Nothing(),
+            "language_config": FakeLanguageConfig(), "hindi_whisper": Nothing(),
             "WHISPER_JUNK": set(), "multilingual_commands": type("M", (), {"is_junk": staticmethod(lambda t: False)}),
-            "is_listening": False,
+            "is_listening": False, "answers": __import__("answers"),
         }
         exec(_function("listen_in_background"), ns)  # noqa: S102 - our own source
         ns["listen_in_background"]()
@@ -133,6 +143,25 @@ class RealListener(unittest.TestCase):
         # mic plugged back in: the question goes through and the count resets
         self.assertEqual(self.run_listener(FakeSR(), FakeRecognizer(), ears), ("text", "where is my phone"))
         self.assertEqual(ears.mic_failures, 0)
+
+    def test_made_up_sentence_is_not_answered(self):
+        """Mac, 18 Dec: "ready" came back as a long, low-confidence made-up sentence."""
+        class Unsure(FakeRecognizer):
+            def __init__(self, text, logprob):
+                super().__init__()
+                self.text, self.logprob = text, logprob
+
+            def recognize_whisper(self, audio, **kw):
+                assert kw.get("show_dict") is True and kw.get("language") == "english"
+                return {"text": self.text, "segments": [{"text": self.text, "avg_logprob": self.logprob,
+                                                         "no_speech_prob": 0.2, "compression_ratio": 1.3}]}
+        self.assertEqual(self.run_listener(FakeSR(), Unsure(" Ready.", -0.3), EarErrors()), ("text", "Ready."))
+        self.assertEqual(self.run_listener(FakeSR(), Unsure(" Thank you very much for currently doing", -1.5),
+                                           EarErrors()), ("unclear", "Thank you very much for currently doing"))
+        self.assertEqual(self.run_listener(FakeSR(), Unsure(" during this التي justification", -0.5),
+                                           EarErrors()), ("unclear", "during this التي justification"))
+        # an emergency is always passed on, however unsure Whisper is
+        self.assertEqual(self.run_listener(FakeSR(), Unsure(" Help me!", -1.5), EarErrors()), ("text", "Help me!"))
 
     def test_recording_error_counts_as_mic(self):
         ears = EarErrors()

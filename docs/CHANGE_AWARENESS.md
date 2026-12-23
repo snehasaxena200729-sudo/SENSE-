@@ -71,7 +71,7 @@ someone else's). It is "a phone that looks like yours". So for a taught item
 SENSE compares the look-alike's place with YOUR phone's place from before, and
 says only what it knows:
 
-> "This morning, your phone was next to the green plant. A phone that looks
+> "This morning, your phone was next to the plant. A phone that looks
 > like yours is now on the table, on your right. If it is yours, say: this is my phone."
 
 This needs exactly one taught item it looks like, and that item not in view.
@@ -126,10 +126,10 @@ TV or a chair, something that rarely moves.
 
 1. Phone on the table with a potted plant beside it (a hand's width apart or
    less). Run `python sense_master.py`, hold the camera still on them for 3 s.
-   The terminal shows a line like `📍 phone: on the table, to the left of the green plant`.
+   The terminal shows a line like `📍 phone: on the table, to the left of the plant`.
 2. Quit (q). Move the phone well away from the plant (plant still in the
    picture), or onto the bed. Start SENSE again and point at it for 3 s.
-   → "The phone was moved in the last 2 minutes: it was next to the green plant, now it is ..."
+   → "The phone was moved in the last 2 minutes: it was next to the plant, now it is ..."
    and a `🔄 CHANGED:` line in the terminal.
 3. Ask **"What changed today?"** → "Today, one thing changed: the phone was moved, ..."
 4. Quit, change nothing, start again: nothing is said about the phone (it is where it was last time).

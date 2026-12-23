@@ -156,7 +156,9 @@ TELL = _keys("batao", "bataiye", "bataye", "bata", "बताओ", "बताइ
 REMEMBER = _keys("yaad", "याद")
 DESCRIBE = _keys("kaisa", "kaisi", "kaise", "कैसा", "कैसी", "कैसे")
 SEE = _keys("dikh", "dikhta", "dikhai", "dikhayi", "dekh", "dekho", "dekhte", "दिख", "दिखता", "दिखाई", "देख", "देखो")
-AROUND = _keys("aaspaas", "aas", "paas", "aaspas", "आसपास", "आस", "पास")
+AROUND = _keys("aaspaas", "aas", "paas", "aaspas", "saamne", "samne", "saamane", "आसपास", "आस", "पास", "सामने")
+# "time kya hua hai?" / "kitne baje hain?" / "समय क्या है?" -> "what time is it"
+TIME_WORDS = _keys("time", "samay", "samaya", "baje", "baja", "टाइम", "समय", "बजे", "बजा")
 STOP = _keys("ruko", "roko", "band", "bas", "रुको", "रोको", "बंद", "बस")
 QUIET = _keys("chup", "चुप")
 READ = _keys("read", "padho", "padh", "padhna", "padhne", "padhiye", "padhke", "पढ़ो", "पढ़", "पढ़िए", "पढ़ना", "पढ़ने")
@@ -166,10 +168,14 @@ WHO = _keys("kaun", "कौन")
 CAME = _keys("aaya", "aayi", "aaye", "aya", "aye", "tha", "thi", "the", "आया", "आई", "आए", "आये", "था", "थी", "थे")
 AM_I = _keys("hoon", "hun", "hu", "हूँ", "हूं", "हू")
 IS = _keys("hai", "hain", "he", "h", "है", "हैं")
-MODE_WORDS = _keys("mode", "मोड", "bolo", "boliye", "baat", "mein", "me", "में", "बोलो", "बोलिए", "बात")
+# Field test 20 Dec: "English mode" was heard as "English mood" and nothing switched,
+# so the usual mishearings of "mode" and of the language names count too.
+MODE_WORDS = _keys("mode", "mood", "mod", "moad", "mowed", "modes", "moods", "मोड", "मूड", "मॉड", "मोड़",
+                   "bolo", "boliye", "baat", "mein", "me", "में", "बोलो", "बोलिए", "बात")
 MODE_LANGS = {
-    "hindi": _keys("hindi", "हिंदी", "हिन्दी"),
-    "english": _keys("english", "angrezi", "angreji", "इंग्लिश", "अंग्रेज़ी", "अंग्रेजी"),
+    "hindi": _keys("hindi", "hindee", "hindhi", "indi", "हिंदी", "हिन्दी", "हिंडी"),
+    "english": _keys("english", "inglish", "englis", "anglish", "angrezi", "angreji",
+                     "इंग्लिश", "इंगलिश", "इंग्लिस", "अंग्रेज़ी", "अंग्रेजी"),
     "hinglish": _keys("hinglish", "हिंग्लिश"),
 }
 # Home navigation (mapping/navigate.py): "kitchen le chalo", "मुझे मंदिर ले चलो".
@@ -189,6 +195,14 @@ PLACE_WORDS = {
     "stove": _keys("chulha", "chulhe", "gas", "चूल्हा", "चूल्हे", "गैस"),
     "pillar": _keys("pillar", "khamba", "खंभा", "खम्भा"),
 }
+# Money and medicines (ocr/money.py, ocr/medicine.py): "yeh kitne ka note hai?",
+# "इस दवाई की एक्सपायरी कब है?", "yeh kaun si dawai hai?"
+MONEY_WORDS = _keys("note", "noat", "nott", "notu", "नोट", "rupaye", "rupaiye", "rupay", "rupaye", "rupee",
+                    "rupees", "rupya", "rupaya", "rupiya", "रुपये", "रुपए", "रुपया", "रूपये", "रूपए", "रुपय",
+                    "paisa", "paise", "pese", "paise", "पैसे", "पैसा", "currency", "करेंसी")
+EXPIRY_WORDS = _keys("expiry", "expire", "expired", "expiri", "expairy", "expiration", "एक्सपायरी",
+                     "एक्सपायर", "एक्सपाइरी", "एक्सपायरि", "एक्सपायर्ड")
+WHICH = _keys("kaunsa", "kaunsi", "kaunse", "konsa", "konsi", "kaun", "kon", "कौनसा", "कौनसी", "कौन")
 AGAIN = _keys("dobara", "dubara", "phir", "fir", "दोबारा", "फिर")
 NEXT = _keys("agla", "agle", "aage", "आगे", "अगला", "अगले", "pahunch", "pahuch", "पहुंच", "पहुँच")
 
@@ -248,13 +262,16 @@ HINGLISH_MARKERS = (_keys("kahan", "kahaan", "kaha", "kidhar", "hai", "hain", "m
                           "ruko", "bachao", "yeh", "apna", "apni", "kaun", "hoon", "padho", "dheere", "khojo",
                           "rakhna", "kijiye", "chabi", "kursi", "darwaza", "botal", "bistar", "joote",
                           "chashma", "mez", "seedhi", "chalo", "jao", "pahunchao", "rasoi", "kamra", "kamre",
-                          "dobara", "agla", "hila", "hili", "khiska", "khiski", "hataya", "subah", "raat"))
+                          "dobara", "agla", "hila", "hili", "khiska", "khiski", "hataya", "subah", "raat",
+                          "chup", "raho", "saamne", "samne", "baje", "samay", "kitna",
+                          "rupaye", "rupaiye", "kaunsa", "kaunsi", "konsa", "konsi", "dawai"))
 # ('hai' is safe as a marker: Whisper writes the English greeting as "Hi".)
 
 _ALL_KNOWN = (set(OBJECT_KEYS) | PEOPLE_WORDS | MY | WHERE | FIND | HELP | SOS_ALWAYS | WHAT | THIS | HOW_MANY
               | CHANGED | MOVED | set().union(*(w for w, _, _ in SINCE_WORDS)) | TELL | REMEMBER | DESCRIBE | SEE | AROUND | STOP | QUIET | READ | SLOW | FAST | WHO
-              | CAME | AM_I | IS | FILLER | set().union(*QUALIFIERS.values())
-              | GO | ROOM_WORD | PARENTS | AGAIN | NEXT | set().union(*PLACE_WORDS.values()))
+              | CAME | AM_I | IS | FILLER | TIME_WORDS | set().union(*QUALIFIERS.values())
+              | GO | ROOM_WORD | PARENTS | AGAIN | NEXT | set().union(*PLACE_WORDS.values())
+              | MONEY_WORDS | EXPIRY_WORDS | WHICH)
 
 # Short phrases Whisper invents on silence in Hindi (like "thank you" in English).
 HINDI_JUNK = {_key(w) for w in ("धन्यवाद", "शुक्रिया", "सब्सक्राइब", "dhanyavaad", "dhanyavad", "shukriya")}
@@ -411,6 +428,16 @@ def _rewrite(raw_tokens, known_names=None):
     # 1. Emergency first: safety words never wait behind anything else.
     if has(SOS_ALWAYS):
         return "i need help"
+    # 1a. Money and medicine labels (before HELP: "note pehchanne mein madad karo" is
+    # not an emergency). "mera paisa kahan hai" stays a where-question.
+    if has(EXPIRY_WORDS) and not has(FIND) and not has(WHERE):
+        return "when does this expire"
+    if has(MONEY_WORDS) and not has(WHERE) and not has(FIND) and not has(READ):   # "note padho" = read it
+        if has(HOW_MANY) or has(WHICH) or has(WHAT) or has(THIS) or has(TELL) or has(HELP):
+            return "how much is this note"
+    if any(t in QUALIFIERS["medicine"] for t in toks) and not has(WHERE) and not has(FIND) \
+            and not has(REMEMBER) and (has(WHICH) or has(WHAT)) and (has(THIS) or len(toks) <= 4):
+        return "what medicine is this"
     if has(HELP):
         if has(READ):
             return "read this"
@@ -451,7 +478,11 @@ def _rewrite(raw_tokens, known_names=None):
     if has(READ):
         return "read this"
 
-    # 4. How many
+    # 4. The time: "kitne baje hain" is not "how many"
+    if has(TIME_WORDS) and (has(WHAT) or has(HOW_MANY) or has(TELL)) and not obj:
+        return "what time is it"
+
+    # 4b. How many
     if has(HOW_MANY):
         if obj:
             return f"how many {PLURAL.get(obj.split()[-1], obj)}"

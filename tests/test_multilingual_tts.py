@@ -346,7 +346,9 @@ class LanguageConfig(unittest.TestCase):
         self.assertEqual(lc.whisper_options(lc.ENGLISH), {"model": "tiny"})
 
     def test_whisper_hindi(self):
-        self.assertEqual(lc.whisper_options(lc.HINDI), {"model": lc.DEFAULT_HINDI_MODEL, "language": "auto"})
+        self.assertEqual(lc.whisper_options(lc.HINDI), {"model": lc.DEFAULT_HINDI_MODEL, "language": lc.HINDI_FIRST})
+        self.assertEqual(lc.whisper_options(lc.HINGLISH), {"model": lc.DEFAULT_HINDI_MODEL, "language": "auto"})
+        self.assertEqual(lc.whisper_options(lc.HINDI, lambda k, d: "large-v3-turbo")["model"], "turbo")
         self.assertEqual(lc.whisper_options(lc.HINGLISH, lambda k, d: "base")["model"], "base")
         self.assertEqual(lc.whisper_options(lc.HINDI, lambda k, d: "../../evil")["model"], lc.DEFAULT_HINDI_MODEL)
 
@@ -522,6 +524,34 @@ class LanguageConfig(unittest.TestCase):
         self.assertEqual(cache.name, "base")
         cache.clear()
         self.assertIsNone(cache.model)
+
+    def test_untrusted_english_transcripts(self):
+        seg = lambda text, lp, ns=0.1, cr=1.2: {"text": text, "avg_logprob": lp, "no_speech_prob": ns,
+                                                "compression_ratio": cr}
+        self.assertIsNone(lc.transcript_doubt({"text": " Ready.", "segments": [seg(" Ready.", -0.4)]}))
+        self.assertIsNone(lc.transcript_doubt("ready"))           # an old SpeechRecognition returns text
+        self.assertIsNone(lc.transcript_doubt({"text": "", "segments": []}))
+        self.assertIn("low confidence", lc.transcript_doubt(
+            {"text": "x", "segments": [seg(" Thank you very much for currently doing some experiments", -1.4)]}))
+        self.assertEqual(lc.transcript_doubt({"text": "x", "segments": [seg(" ready ready ready", -0.2, cr=3.0)]}),
+                         "repeated words")
+        self.assertEqual(lc.transcript_doubt({"text": "x", "segments": [seg(" you", -0.8, ns=0.9)]}), "no speech")
+        self.assertTrue(lc.foreign_script("during this التي justification"))
+        self.assertTrue(lc.foreign_script("привет"))
+        self.assertFalse(lc.foreign_script("take me to the kitchen"))
+        self.assertFalse(lc.foreign_script("रसोई कहाँ है"))
+        self.assertFalse(lc.foreign_script("café"))
+
+    def test_saved_hindi_mode_is_announced(self):
+        self.assertIsNone(lc.startup_note(lc.ENGLISH))
+        self.assertEqual(lc.not_understood_reply(lc.ENGLISH), "Sorry, I did not understand. Please say it again.")
+        for lang in (lc.HINDI, lc.HINGLISH):
+            with self.subTest(lang=lang):
+                self.assertIn("English mode", lc.startup_note(lang))
+                reply = lc.not_understood_reply(lang)
+                self.assertIn("English mode", reply)
+                self.assertIsNotNone(tts.translate(reply, tts.HINDI))
+                self.assertIsNotNone(tts.translate(reply, tts.HINGLISH))
 
     def test_pick_language(self):
         self.assertEqual(lc.pick_language({"en": 0.6, "hi": 0.3}), "english")

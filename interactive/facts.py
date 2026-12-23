@@ -38,7 +38,8 @@ def build(snap, now, hooks, max_visible=10, max_memory=8, max_events=5):
                 lines.append(f"- {who}: {where_words(i)}")
                 visible_names.add((i.person or "").lower())
                 continue
-            r = read_colour(i.crop, hooks.colour_name, i.box, snap.frame_w, snap.frame_h, snap.scene_brightness())
+            r = read_colour(i.crop, hooks.colour_name, i.box, snap.frame_w, snap.frame_h, snap.scene_brightness(),
+                           snap.colour_cast())
             colour = {"clear": f"looks {r.name}", "partial": f"partly visible, looks {r.name}",
                       "ambiguous": f"colour unsure ({r.name}{' or ' + r.alternative if r.alternative else ''})"
                       }.get(r.status, "colour unknown")

@@ -105,6 +105,9 @@ def prepare(frame, config):
 #             Good for high-contrast labels; removes faint background print.
 #   adaptive  a threshold per neighbourhood (block size ~ 1.5 letter heights),
 #             for labels with a shadow across them.
+#   plain     the gray crop as it is. Only tried when every other recipe read
+#             nothing: on rendered foil medicine strips, CLAHE made the foil's
+#             shine pattern so strong that Tesseract read nothing at all.
 #   denoise   non-local means: replaces each pixel by an average of pixels
 #             whose SURROUNDING PATCH looks similar, so letter edges survive
 #             while sensor grain (dim rooms) is smoothed. ~20-60 ms on a crop.
@@ -170,6 +173,8 @@ def apply_recipe(name, gray, letter_px):
         img = binarize(enhance_contrast(gray), "otsu")
     elif name == "adaptive":
         img = adaptive(enhance_contrast(gray), letter_px)
+    elif name == "plain":
+        img = gray          # no contrast boost: CLAHE turns a foil strip's shine pattern into "letters"
     else:
         img = enhance_contrast(gray)
     img = ensure_dark_text(img)

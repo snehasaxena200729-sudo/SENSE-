@@ -29,6 +29,19 @@ sight**. Nothing SENSE already did has changed.
 Rooms are remembered after a restart. Saying "this room is the kitchen" in a
 room it already knows just tells it where you are.
 
+### Learn every room in one go
+
+Say **"Learn every room"** (or "teach all rooms"). SENSE lists the rooms of the
+floor plan it has not learned yet and walks you through them: "Go to the middle
+of the hall, then say ready." Say **ready**, turn slowly once (about 16 pictures),
+and it tells you the next room. "Skip" moves to the next room, "stop" ends it,
+and "relearn all rooms" does every room again.
+
+With only one room learned, every room looks most like that one (20 Dec: in the
+parents' room SENSE said "you seem to be in the kitchen"). So directions now use
+the room SENSE sees only once two or more rooms are learned, and the room you
+named only for 3 minutes. Otherwise they ask where you are.
+
 ### What is stored (no photos)
 
 SENSE saves **numbers only**, never a picture of your home. For each of
@@ -190,3 +203,137 @@ a room, "You are in X" must never name the wrong room.
 5. "Your phone is in the bedroom".
 
 See the roadmap in the project thread.
+
+## The 3D home map (from the 2D floor plan)
+
+SENSE turns the floor plan (`mapping/home_plan.json`, the walks in your steps) into
+a model of the home: every room a box with walls, every door a gap in a wall, and
+every place (the stove, the beds, the mandir, the pillar) a piece of furniture with
+a size and height. `mapping/home_model.py` does this; nothing needs to be drawn by hand.
+
+**On the guardian dashboard: Home.**
+- **House map** (3D): turn the house with a drag, zoom with scroll or pinch, tap a room or a
+  thing to see its size and what is in it. The brown figure is the room SENSE last
+  placed the user in. Works without the internet (three.js is bundled in
+  `portal/static/vendor/three`, MIT licence).
+- **Change the map** (2D): drag a room to move it (its furniture moves with it), drag a corner to
+  resize it, drag a thing to move it, or type exact numbers. "Turn 90°" swaps a
+  thing's width and depth. The dots are SENSE's walking spots: keep each inside its
+  room, and the **Check** card says when one isn't. "One step" sets how long a step is
+  (0.7 m to start with). **Save map** writes `mapping/home_layout.json` (kept out of git,
+  like the household database). "Rebuild from the floor plan" starts again from the
+  automatic shapes.
+
+**Moving things (3D or 2D).** In the 3D view turn on **Move things** and drag a piece of
+furniture across the floor (in Change the map, just drag it). SENSE then asks:
+1. *Did it really move in the house, or were you only fixing the drawing?* A drawing fix
+   changes only the map.
+2. If it moved: *which walking spot is it nearest to, which way from there, and how many
+   of the user's steps?* The answers start out filled in from where you dropped it; count
+   the real steps if you can. 0 steps means it is within reach of that spot.
+A preview says what SENSE will do ("guide the user to the spot by the kitchen sink, then
+2 steps up, and say the stove is in front of them"). After **Save map** SENSE's directions
+to that thing use the new spot at once, without a restart (not in the middle of a walk).
+The moves are kept in `home_layout.json` under `"moved"`; `home_plan.json` itself is never
+rewritten, and "Undo" on the Moved things card puts a thing's directions back.
+
+**Moving rooms and walls.** In the 3D view pick **Move rooms** and drag a room's floor (its
+furniture comes along), or **Move walls** and drag a wall to make a room bigger or smaller.
+In Change the map, drag a room, a wall or a corner. A wall that comes within about half a step
+of another room's wall snaps onto it, and SENSE asks: *one wall shared by both rooms, or two
+walls side by side?* The **Walls between rooms** card lists every pair of rooms that meet
+and lets you change this at any time (saved under `"joins"`). Moving a room does not move
+SENSE's walking spots (they come from your steps); the Check card says when one ends up
+outside its room.
+
+**Adding objects.** **Add object** (or **Duplicate** on a selected thing, for a second sofa)
+asks for a name, the kind of thing (for its size) and the room, then the same walking
+questions as a move. After **Save map** SENSE knows it by name: "take me to the guest sofa",
+"what is in the hall?". Added objects are kept under `"added"` and can be removed from the
+**Added objects** card.
+
+**Walking paths and steps.** In Change the map pick **Walking paths**. Every path shows its
+number of steps. Click a path to change its steps (or go back to the floor plan's number);
+click a dot, then another dot or an empty place on the floor, to draw a new path. SENSE asks
+which way and how many of the user's steps, prefilled from the drawing. A path from one room
+into another must start or end at a door, otherwise it is refused. **Show paths** draws them in
+the 3D view (drawn paths in amber). Saved under `"paths"` and `"steps"`; SENSE uses them for
+directions at once, and `home_plan.json` stays as it is.
+
+Apart from moved and added things and paths, saving changes only the shapes. The walks, and so every spoken
+direction, stay exactly as they are in `home_plan.json`.
+
+**SENSE uses the same model.** Ask:
+- "What is in the kitchen?" / "What's in this room?"
+- "How big is my room?" / "How big is this room?"
+
+SENSE answers, for example, "The kitchen is about 7 metres by 2 metres, about 10 by 3
+of your steps. In it: the kitchen cupboard, the kitchen fridge, the stove, the kitchen
+slab and the kitchen sink." "This room" is the room SENSE recognises or the one you last
+named. A map saved on the dashboard is picked up without restarting SENSE.
+
+    python -m mapping.home_model        # print every room, its size and what is in it
+
+### Counting steps from a corner, a door or the centre
+
+When a thing is added or moved, "Count the steps from where?" lists SENSE's walking
+spots and also each corner of the room, the inside of each door and the room's centre.
+"0 steps" then means "right at that corner". For a corner, door or centre SENSE adds a
+short drawn walking path (`paths`, with a `name` like "up-right corner of the kitchen")
+from the nearest walking spot, and says "at the up-right corner of the kitchen".
+
+### Moving doors
+
+"Move doors" (3D) or dragging a door line (2D, Arrange) slides a door along its room's
+walls. `doors` in `home_layout.json` keeps where it is drawn. For the main gate and the
+balcony door only the drawing changes. For a room's door the dashboard asks whether the
+door really moved; if yes it asks the walk to the door from outside the room and the
+walk from the door into the room, saved as `door_walks`:
+
+    "door_walks": {"kitchen": {"in":  {"from": "hall_c6", "dir": "right", "steps": 3},
+                               "out": {"to": "kitchen_1", "dir": "right", "steps": 1}}}
+
+`floorplan.apply_doors` replaces the door's old walks with these two. A change that
+leaves a room unreachable, or joins it to another room without its door, is refused.
+
+### Hazards, test routes, live map, earlier maps and real sizes
+
+- **Hazards** (`hazards` in `home_layout.json`: kind stairs / step / wet / low / edge / other,
+  x, y, a short note). `HomeModel.hazard_walks()` finds every walk within 1.2 steps of a
+  hazard; `Navigator(plan, hazards)` adds "Careful: stairs (two steps down) on the way." to
+  that stretch of the directions. The manager loads them with the plan.
+- **Test a route**: `POST /api/homemap/route {from, to}` runs the same `Navigator` on the
+  saved map and returns every line SENSE would speak, plus the route's spots to draw.
+- **Live map**: `Navigator.progress()` (goal, route, the spot the user last reached, steps
+  left) goes into the dashboard heartbeat as `nav`; `GET /api/homemap/live` returns it with
+  SENSE's object memory (`environmental_memory`, `object_rooms`, last five `events`), and the
+  page polls it every 3 seconds.
+- **Floor plan picture**: uploaded once (made a JPEG of at most 1600 px in the browser) to
+  `private_data/homemap/background.jpg`; where it sits is `background` in the layout.
+- **Earlier maps**: every save first copies the old `home_layout.json` into
+  `home_layout_history/` (the newest 20 are kept, gitignored). The dashboard can open one,
+  then Save brings it back. Undo / redo (Ctrl+Z / Ctrl+Y) work inside the page.
+- **Real sizes**: `home_model.record_room_size(room, width_m, depth_m, source)` (or
+  `HomeMap.report_room_size`) is the hook for a depth sensor. It stores `measured` in the
+  layout; the dashboard shows it and resizes the room only when the guardian taps
+  "Use the measured size".
+
+### A new map from a floor plan picture
+
+Home → Floor plans → **Upload a floor plan** (`mapping/plan_from_image.py`):
+
+1. `detect(jpeg)`: dark lines long enough to be walls are kept (letters and small marks
+   dropped); wall ends that line up across a gap are joined so every room is a closed space;
+   each closed space not touching the picture's edge is a room. A gap in the wall between two
+   rooms, or in an outside wall, is a door. Room names are read when Tesseract is installed.
+2. The guardian checks it: names the rooms, draws a missed room, adds a missed door (click on
+   the wall), removes extras, picks the main gate and says how many steps wide one room is.
+3. `build(spec)`: the room with the main gate is the hall (no door); every other room is
+   reached through the door on the way from the hall. Inside a room every spot (its middle,
+   its doors, outside doors) is joined to every other, straight when that is one of the 8
+   directions, otherwise along one wall direction and then the other. The 2D/3D map gets the
+   rooms' rectangles in steps with the picture underneath.
+4. `install(...)` writes `home_plan.local.json` (next to the layout, gitignored; used instead
+   of `home_plan.json` while it exists) and the new layout, after keeping the plan and map in
+   use in `home_plan_history/`. "Go back to it" (`restore`) brings any of them back, including
+   the original `home_plan.json`. SENSE picks the new plan up between directions.

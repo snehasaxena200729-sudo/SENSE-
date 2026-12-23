@@ -93,6 +93,17 @@ Notes: "within reach" depends on the distance estimate, which is coarse until yo
 know (e.g. a person far away who is cut off by the frame) can be guided to but may never get "within
 reach"; guidance then ends after 2 minutes.
 
+## 4c. Spatial sound (wear earphones)
+
+| Test | Expected |
+| --- | --- |
+| S1 Bottle in view on your left. "Find my bottle" | After the first sentence: pings in the **left** ear. Turn left: they move to the middle and become a bright "ding-ding" |
+| S2 Walk up to it | Pings get faster and a little louder; they stop when "within reach" is said |
+| S3 Turn so it is behind you (out of view) | Slow, soft, **dull** pings; the side you'd turn to is the louder ear |
+| S4 A chair warning comes during guidance | No ping over the warning or over any spoken cue |
+| S5 Say "pings off", then "find my bottle" | Words only. "Pings on" brings them back (also after a restart) |
+| S6 Earphones out, laptop speakers | Still works, but left/right is weak: note it, not a failure |
+
 ## 5. Distance calibration (optional, recommended)
 
 ```bash

@@ -51,6 +51,8 @@ def migrate(conn):
     sos_store.migrate(conn)
     from reminders.manager import migrate as reminders_migrate
     reminders_migrate(conn)
+    from diary.store import migrate as diary_migrate
+    diary_migrate(conn)
     conn.execute("""CREATE TABLE IF NOT EXISTS pending_reviews (
         id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, category TEXT, snapshot_path TEXT,
         timestamp REAL, room TEXT, status TEXT DEFAULT 'PENDING')""")
@@ -350,6 +352,22 @@ def sos_snapshot_path(ctx, aid):
     return paths.resolve(paths.SOS_SNAPSHOTS, a["snapshot_file"], ctx.base)
 
 
+def sos_snapshot_delete(ctx, aid):
+    """Delete one alert's snapshot photo. The alert itself stays in the history."""
+    a = sos_store.get(ctx.conn, aid)
+    if not a:
+        _bad("That alert does not exist.", 404)
+    if not a["snapshot_file"]:
+        _bad("This alert has no photo.", 404)
+    if a["delivery_status"] in (sos_store.PENDING, sos_store.SENDING):
+        _bad("This photo is being sent right now. Try again in a moment.", 409)
+    path = paths.resolve(paths.SOS_SNAPSHOTS, a["snapshot_file"], ctx.base)
+    if path and os.path.exists(path):
+        os.remove(path)
+    sos_store.set_snapshot(ctx.conn, aid, None)
+    return {"status": "ok", "alert_id": aid}
+
+
 def sos_config_get(ctx):
     return sos_config.masked(sos_config.load(ctx.base), sos_config.from_env())
 
@@ -379,7 +397,7 @@ def sos_test(ctx):
         _bad("Set up Telegram or SMS first.", 409)
     results = {}
     for p in provs:
-        ok, msg = p.send("✅ SENSE test message: emergency alerts from SENSE will arrive here.")
+        ok, msg = p.send("✅ Test message from Sense: emergency alerts will arrive here.")
         results[p.name] = {"ok": ok, "message": msg}
     return {"results": results, "ok": all(r["ok"] for r in results.values())}
 
@@ -405,7 +423,7 @@ def settings_get(ctx):
             "voice_languages": list(language_config.LANGUAGES),
             "username": ctx.username,
             "sos": sos_config.masked(sos_config.load(ctx.base), sos_config.from_env()),
-            "privacy": {"photos": counts, "stored_on": "this computer only"}}
+            "privacy": {"photos": counts, "stored_on": "the Sense computer only"}}
 
 
 def set_speed(ctx):
@@ -464,7 +482,7 @@ def review_name(ctx):
     if not name:
         _bad("Name cannot be empty")
     if item_type == "person":
-        _bad("People are now named in People & Identity > Unknown People, which teaches SENSE their face. "
+        _bad("People are now named on the People page, which teaches Sense their face. "
              "This older snapshot has no face data; dismiss it.", 409)
     c = ctx.conn
     c.execute("""CREATE TABLE IF NOT EXISTS custom_object_profiles (
@@ -549,6 +567,287 @@ def reminders_cancel(ctx, rid):
     return reminders_list(ctx)
 
 
+# ------------------------------------------------------------------ daily memory diary
+_DAY = __import__("re").compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+DIARY_KINDS = {"done": "reminder", "no_answer": "reminder", "missed": "reminder", "visit": "people",
+               "regular": "people", "stranger": "people", "paid": "money", "received": "money", "refund": "money",
+               "failed": "money", "request": "money", "opened": "money", "sos": "sos", "note": "note"}
+
+
+def _diary(ctx):
+    from diary import Diary
+    return Diary(ctx.conn, clock=lambda: ctx.now)
+
+
+def _diary_offset(ctx):
+    """?day=today | yesterday | YYYY-MM-DD (up to 60 days back) -> whole days before today."""
+    day = str(ctx.query.get("day") or "today").strip().lower()
+    if day in ("today", ""):
+        return 0
+    if day == "yesterday":
+        return -1
+    m = _DAY.match(day)
+    if not m:
+        _bad("Choose a day.")
+    try:
+        ts = time.mktime((int(m.group(1)), int(m.group(2)), int(m.group(3)), 12, 0, 0, 0, 0, -1))
+    except (OverflowError, ValueError):
+        _bad("Choose a day.")
+    lt = time.localtime(ctx.now)
+    noon = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 12, 0, 0, 0, 0, -1))
+    off = int(round((ts - noon) / 86400))
+    if off > 0 or off < -60:
+        _bad("Choose a day in the last 60 days.")
+    return off
+
+
+def diary_get(ctx):
+    d = _diary(ctx)
+    off = _diary_offset(ctx)
+    rep = d.report(ctx.now, off)
+    start, _ = d.bounds(ctx.now, off)
+    lt = time.localtime(start + 43200)
+    on, minutes = d.nightly()
+    entries = []
+    for e, line in zip(rep["entries"], d.sentences(rep["entries"])):
+        entries.append({"ts": e["ts"], "kind": e["kind"], "group": DIARY_KINDS.get(e["kind"], "other"), "text": line,
+                        "note_id": e.get("id") if e["kind"] == "note" else None})
+    counts = {}
+    for x in entries:
+        counts[x["group"]] = counts.get(x["group"], 0) + 1
+    return {"date": f"{lt.tm_year:04d}-{lt.tm_mon:02d}-{lt.tm_mday:02d}", "offset": off,
+            "label": "Today" if off == 0 else "Yesterday" if off == -1 else time.strftime("%A %d %B", lt),
+            "entries": entries, "spoken": rep["spoken"], "spent": rep["spent"], "counts": counts,
+            "nightly": {"on": on, "time": f"{minutes // 60:02d}:{minutes % 60:02d}"}}
+
+
+def diary_note_add(ctx):
+    """{text}: a note in today's diary, said as "your guardian noted: ..."."""
+    from diary.store import NOTE_MAX, clean_note
+    text = clean_note(ctx.body.get("text"))
+    if not text:
+        _bad(f"Write the note (at most {NOTE_MAX} characters).")
+    _diary(ctx).add_note(text, ctx.now, source="guardian")
+    ctx.query = {"day": "today"}
+    return diary_get(ctx)
+
+
+def diary_note_delete(ctx, nid):
+    from diary.store import delete_note
+    if not delete_note(ctx.conn, nid):
+        _bad("No such note.", 404)
+    return diary_get(ctx)
+
+
+def diary_nightly_set(ctx):
+    """{on: bool, time: "HH:MM" between 17:00 and 23:59}"""
+    on = bool(ctx.body.get("on"))
+    m = _TIME.match(str(ctx.body.get("time") or "21:00").strip())
+    if not m:
+        _bad("Choose a time.")
+    minutes = int(m.group(1)) * 60 + int(m.group(2))
+    try:
+        _diary(ctx).set_nightly(on, minutes)
+    except ValueError:
+        _bad("Choose a time between 5 PM and midnight.")
+    ctx.query = {"day": "today"}
+    return diary_get(ctx)
+
+
+# ------------------------------------------------------------------ home map (2D editor + 3D view)
+def _home_model():
+    from mapping.floorplan import PlanError
+    from mapping.home_model import HomeModel
+    try:
+        return HomeModel.load()
+    except (OSError, ValueError, PlanError) as e:
+        raise ApiError(f"The floor plan could not be read: {e}", 500)
+
+
+def _home_live(ctx):
+    """Where SENSE is now, the directions it is giving, and where it last saw things."""
+    status = _status(ctx.conn, ctx.now)
+    _, declared = _room_rows(ctx.conn)
+    nav = status.get("nav") if status.get("running") and isinstance(status.get("nav"), dict) else None
+    return {"current_room": (status.get("room") if status.get("running") else None) or declared,
+            "running": bool(status.get("running")), "nav": nav,
+            "objects": _home_objects(ctx.conn), "server_time": ctx.now}
+
+
+def _home_objects(conn, limit=60):
+    """SENSE's object memory for the map: name, room, when, and the last few sightings."""
+    out = []
+    for o in _inventory(conn, limit):
+        hist = []
+        if table_exists(conn, "events"):
+            hist = [{"ts": ts, "event": e, "zone": z} for ts, e, z in conn.execute(
+                "SELECT ts, event, zone FROM events WHERE lower(name) = ? ORDER BY ts DESC LIMIT 5",
+                (o["name"].lower(),))]
+        out.append({"name": o["name"], "room": o["room"], "last_seen": o["last_seen"], "zone": o["zone"],
+                    "status": o["status"], "dist_feet": o["dist_feet"], "history": hist})
+    return out
+
+
+def _home_payload(ctx, model):
+    from mapping.home_model import versions
+    out = model.to_json()
+    out.update(_home_live(ctx))
+    out["places"] = sorted({r["name"] for r in model.plan.rooms.values()}
+                           | {p["name"] for p in model.plan.places.values()})
+    out["versions"] = versions()[:20]
+    from mapping.floorplan import local_plan_path
+    from mapping.plan_from_image import plans
+    out["plans"] = plans()
+    out["plan_from_picture"] = os.path.isfile(local_plan_path())
+    out["has_background"] = bool(_background_path(ctx, must_exist=True))
+    return out
+
+
+def homemap(ctx):
+    return _home_payload(ctx, _home_model())
+
+
+def homemap_live(ctx):
+    return _home_live(ctx)
+
+
+def homemap_route(ctx):
+    """'Test a route': the exact words SENSE would speak from one place to another."""
+    from mapping.navigate import Navigator
+    model = _home_model()
+    plan = model.plan
+    src, dst = str(ctx.body.get("from") or "")[:80], str(ctx.body.get("to") or "")[:80]
+    a, b = plan.find(src), plan.find(dst)
+    if a is None or b is None:
+        raise ApiError(f"Sense doesn't know '{src if a is None else dst}'. Pick a place from the list.")
+    if a.kind == "ambiguous" or b.kind == "ambiguous":
+        raise ApiError("That name fits more than one place. Pick a place from the list.")
+    nav = Navigator(plan, model.hazard_walks())
+    first = nav.go(b, start=a)
+    if nav.state != "guiding":
+        hint = first if nav.state is None else (f"From {a.name}, Sense needs a place to start, like a door or a thing "
+                                                 f"in it. Pick one of those instead.")
+        return {"lines": [hint], "route": [], "steps": 0}
+    lines = [first] + [st.text for st in nav.steps[1:]]
+    return {"lines": lines, "route": nav.spots(), "steps": round(sum(l.steps for l in nav.route.legs), 1),
+            "hazards": sorted({w for lst in model.hazard_walks().values() for w in lst if any(w in ln for ln in lines)})}
+
+
+def homemap_versions(ctx):
+    from mapping.home_model import load_version, versions
+    vid = ctx.query.get("id")
+    if vid:
+        layout = load_version(vid)
+        if layout is None:
+            raise ApiError("That earlier map was not found.", 404)
+        return {"id": vid, "layout": layout}
+    return {"versions": versions()}
+
+
+BACKGROUND_FILE = "background.jpg"
+
+
+def _background_path(ctx, must_exist=False):
+    p = paths.resolve(paths.HOMEMAP, BACKGROUND_FILE, ctx.base)
+    if must_exist and not (p and os.path.isfile(p)):
+        return None
+    return p
+
+
+def homemap_background(ctx):
+    return _background_path(ctx, must_exist=True)
+
+
+def _jpeg_from_body(ctx):
+    import base64
+    raw = ctx.body.get("image")
+    prefix = "data:image/jpeg;base64,"
+    if not isinstance(raw, str) or not raw.startswith(prefix):
+        raise ApiError("Send the floor plan picture as a JPEG.")
+    try:
+        data = base64.b64decode(raw[len(prefix):], validate=True)
+    except ValueError:
+        raise ApiError("The picture could not be read.")
+    if not data.startswith(b"\xff\xd8") or len(data) > 2_500_000:
+        raise ApiError("The picture must be a JPEG under 2.5 MB.")
+    return data
+
+
+def homemap_detect(ctx):
+    """New map from a picture, step 1: keep the picture and say what was found in it."""
+    from mapping.floorplan import PlanError
+    from mapping.plan_from_image import detect
+    data = _jpeg_from_body(ctx)
+    try:
+        found = detect(data)
+    except PlanError as e:
+        raise ApiError(str(e))
+    except ImportError:
+        raise ApiError("Reading floor plans needs OpenCV (pip install opencv-python).", 500)
+    paths.ensure_private_dir(ctx.base)
+    paths.write_private_bytes(_background_path(ctx), data)
+    found["version"] = int(ctx.now)
+    return found
+
+
+def homemap_from_image(ctx):
+    """New map from a picture, step 2: the rooms and doors the guardian checked become the map."""
+    from mapping.floorplan import PlanError
+    from mapping.plan_from_image import build, install
+    try:
+        plan, layout = build(ctx.body.get("spec"))
+        model = install(plan, layout)
+    except PlanError as e:
+        raise ApiError(str(e))
+    return _home_payload(ctx, model)
+
+
+def homemap_plan_restore(ctx):
+    from mapping.floorplan import PlanError
+    from mapping.plan_from_image import restore
+    try:
+        restore(ctx.body.get("id"))
+    except PlanError as e:
+        raise ApiError(str(e), 404)
+    return _home_payload(ctx, _home_model())
+
+
+def homemap_background_set(ctx):
+    """A photo or scan of the floor plan to trace over (JPEG, made small in the browser)."""
+    import base64
+    raw = ctx.body.get("image")
+    if raw is None:                                     # remove it
+        p = _background_path(ctx, must_exist=True)
+        if p:
+            os.remove(p)
+        return {"ok": True}
+    prefix = "data:image/jpeg;base64,"
+    if not isinstance(raw, str) or not raw.startswith(prefix):
+        raise ApiError("Send the floor plan picture as a JPEG.")
+    try:
+        data = base64.b64decode(raw[len(prefix):], validate=True)
+    except ValueError:
+        raise ApiError("The picture could not be read.")
+    if not data.startswith(b"\xff\xd8") or len(data) > 2_500_000:
+        raise ApiError("The picture must be a JPEG under 2.5 MB.")
+    paths.ensure_private_dir(ctx.base)
+    paths.write_private_bytes(_background_path(ctx), data)
+    return {"ok": True, "version": int(ctx.now)}
+
+
+def homemap_save(ctx):
+    """Save the guardian's room and furniture shapes. The walks (and every spoken route) never change."""
+    from mapping.floorplan import PlanError
+    layout = ctx.body.get("layout")
+    if not isinstance(layout, dict):
+        raise ApiError("Send the layout to save.")
+    try:
+        model = _home_model().save(layout)
+    except PlanError as e:
+        raise ApiError(str(e))
+    return _home_payload(ctx, model)
+
+
 def legacy_snapshot_path(name):
     """A file in portal/snapshots (older review photos), traversal-safe."""
     if not paths.safe_file(name):
@@ -556,3 +855,155 @@ def legacy_snapshot_path(name):
     folder = os.path.realpath(LEGACY_SNAPSHOTS)
     p = os.path.realpath(os.path.join(folder, name))
     return p if os.path.dirname(p) == folder and os.path.isfile(p) else None
+
+
+# ------------------------------------------------------------------ UPI phone page (upi/ package)
+def _lan_addresses():
+    """This computer's address on the home Wi-Fi (no packet is sent: a UDP 'connect' only picks a route)."""
+    import socket
+    out = []
+    for probe in ("10.255.255.255", "192.168.255.255"):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect((probe, 1))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127.") and ip not in out:
+                out.append(ip)
+        except OSError:
+            pass
+        finally:
+            s.close()
+    return out
+
+
+def upi_phone(ctx):
+    from upi import store as U
+    U.migrate(ctx.conn)
+    seen = U.phone_last_seen(ctx.conn)
+    return {"linked": U.has_phone(ctx.conn), "last_seen": seen or None,
+            "online": U.phone_online(ctx.conn, ctx.now)}
+
+
+def upi_phone_new(ctx):
+    """A new phone link (the old one stops working). The secret is shown once, here."""
+    from upi import store as U
+    U.migrate(ctx.conn)
+    token = U.new_phone_token(ctx.conn)
+    port = str(getattr(ctx, "port", None) or 8000)
+    host = getattr(ctx, "host", None) or ""
+    links = [f"http://{ip}:{port}/pay/{token}" for ip in _lan_addresses()]
+    if host and not host.split(":")[0] in ("localhost", "127.0.0.1", "[::1]"):
+        own = f"http://{host}/pay/{token}"
+        if own not in links:
+            links.insert(0, own)
+    out = upi_phone(ctx)
+    out["links"] = links or [f"http://<this-computer's-ip>:{port}/pay/{token}"]
+    out["qr"] = _qr_data_url(links[0]) if links else None   # scan it with the user's phone camera
+    return out
+
+
+def _qr_data_url(text):
+    """A QR picture of the phone link (OpenCV, already installed for SENSE), as a data: URL."""
+    try:
+        import base64
+        import cv2
+        img = cv2.QRCodeEncoder.create().encode(text)
+        img = cv2.resize(img, None, fx=6, fy=6, interpolation=cv2.INTER_NEAREST)
+        ok, png = cv2.imencode(".png", img)
+        return "data:image/png;base64," + base64.b64encode(png.tobytes()).decode() if ok else None
+    except Exception:  # noqa: BLE001  (no OpenCV here: the link text is enough)
+        return None
+
+
+def upi_phone_remove(ctx):
+    from upi import store as U
+    U.migrate(ctx.conn)
+    U.remove_phone(ctx.conn)
+    U.cancel_handoffs(ctx.conn)
+    return upi_phone(ctx)
+
+
+def pay_pending(ctx):
+    """For the phone page: the payment waiting to be opened, rebuilt from checked fields."""
+    from upi import link as L, store as U
+    U.phone_seen(ctx.conn, ctx.now)
+    h = U.phone_handoff(ctx.conn, ctx.now)
+    if h is None:
+        return {"payment": None}
+    uri = h["uri"] if h["uri"].startswith("upi://pay?") else ""
+    if not uri:
+        return {"payment": None}
+    return {"payment": {"id": h["id"], "name": h["name"] or "", "vpa": h["vpa"], "amount": h["amount"] or "",
+                        "amount_words": L.rupees(h["amount"]) if h["amount"] else "",
+                        "uri": uri, "opened": h["opened"], "apps": [{"name": n, "uri": u} for n, u in L.app_links(uri)],
+                        "warning": h.get("warning") or "",
+                        "expires_in": max(0, int(h["created"] + U.HANDOFF_TTL_S - ctx.now))}}
+
+
+def pay_opened(ctx):
+    from upi import store as U
+    hid = _int(ctx.body.get("id"))
+    return {"ok": U.mark_opened(ctx.conn, hid, ctx.now)}
+
+
+def pay_cancel(ctx):
+    from upi import store as U
+    U.cancel_handoffs(ctx.conn)
+    return {"ok": True}
+
+
+def upi_trusted(ctx):
+    """The scam guard's trusted payees (upi/guard.py), for the dashboard."""
+    from upi import store as U
+    U.migrate(ctx.conn)
+    rows = U.list_trusted(ctx.conn)
+    paid = {}
+    for h in U.paid_history(ctx.conn, ctx.now - U.PAID_KEEP_S):
+        paid[h["vpa"]] = paid.get(h["vpa"], 0) + 1
+    return {"trusted": [{"id": r["id"], "label": r["label"], "vpa": r["vpa"] or "",
+                         "phone": ("•••••" + r["phone"][-4:]) if r["phone"] else "",
+                         "payee_name": r["payee_name"] or "", "source": r["source"],
+                         "times_paid": paid.get((r["vpa"] or "").lower(), 0)} for r in rows]}
+
+
+def upi_trusted_add(ctx):
+    from upi import store as U
+    U.migrate(ctx.conn)
+    b = ctx.body
+    try:
+        U.add_trusted(ctx.conn, str(b.get("label") or ""), vpa=str(b.get("vpa") or ""),
+                      phone=str(b.get("phone") or ""), payee_name=str(b.get("payee_name") or ""),
+                      source="dashboard", now=ctx.now)
+    except ValueError as e:
+        _bad(str(e))
+    return upi_trusted(ctx)
+
+
+def upi_trusted_remove(ctx):
+    from upi import store as U
+    U.migrate(ctx.conn)
+    U.remove_trusted(ctx.conn, tid=_int(ctx.body.get("id")))
+    return upi_trusted(ctx)
+
+
+MESSAGE_KEYS = ("text", "message", "msg", "body", "sms", "content", "notification")
+
+
+def pay_message(ctx):
+    """A bank SMS / UPI app notification from the user's phone (an SMS-forwarding app,
+    an iPhone Shortcut, or pasted on the phone page). Only the kind, amount and name
+    are kept; the text itself is not stored."""
+    from upi import confirm as C, store as U
+    text = ""
+    for k in MESSAGE_KEYS:
+        v = ctx.body.get(k)
+        if isinstance(v, str) and v.strip():
+            text = v
+            break
+    if not text:
+        _bad("Send the message text as {\"text\": \"...\"}.")
+    c = C.parse_message(text[:1000])
+    if c is None:
+        return {"ok": True, "understood": False}
+    U.add_confirmation(ctx.conn, c, ctx.now)
+    return {"ok": True, "understood": True, "kind": c.kind, "amount": c.amount}

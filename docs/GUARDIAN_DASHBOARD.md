@@ -9,6 +9,20 @@ python sense_master.py          # SENSE itself (terminal 1)
 python portal/server.py         # the dashboard (terminal 2), http://localhost:8000
 ```
 
+The menu has six pages:
+
+| Page | What is on it |
+| --- | --- |
+| **Now** | Where they are, what Sense last said, what is around them, what needs your help, today so far |
+| **Home** | House map (3D), Change the map (2D), Camera and things (camera picture, rooms, everything Sense remembers) |
+| **People** | Visitors to name, people Sense knows, look-alikes, earlier visitors |
+| **Diary** | The day as Sense remembers it, your notes, the evening diary, reminders |
+| **Emergency** | Raise or end an SOS, earlier alerts, how alerts reach you |
+| **Settings** | Voice, privacy, emergency alerts, payments, your password |
+
+Old links such as `#/live`, `#/memory` and `#/reminders` still open the right page. The round button with
+your initial (bottom left, or top right on a phone) holds **Watch the story** and **Sign out**.
+
 `python portal/server.py --host 127.0.0.1` makes it reachable from this computer only. The default
 (`0.0.0.0`) also lets a phone on the same Wi-Fi open `http://<computer-ip>:8000`, but only after signing in.
 
@@ -16,7 +30,7 @@ python portal/server.py         # the dashboard (terminal 2), http://localhost:8
 
 On the SENSE computer, do one of these:
 
-* Open `http://localhost:8000` **on that computer** and fill in "Create the guardian account". This screen
+* Open `http://localhost:8000` **on that computer** and fill in "Make your account". This screen
   only appears while no account exists, and only to a browser on that computer, so nobody else on the
   Wi-Fi can create the first account.
 * Or run `python -m portal.auth set-password <username>` in a terminal. This is also how you add another
@@ -47,20 +61,20 @@ shared or public network someone could read the traffic. Use `--host 127.0.0.1` 
    continues. A face seen again later gets a **new** record that is only flagged as a possible duplicate.
    SENSE never decides on its own that two detections are the same person.
 4. If the identity gate later names the track (a registered person after all), the record is marked
-   "Was registered" and its photo and face samples are deleted.
-5. On the dashboard, open **People & Identity → Unknown people**, then **Identify person**. Enter a name
+   "Someone Sense knew" and its photo and face samples are deleted.
+5. On the dashboard, open **People → To name**, then **Say who it is**. Enter a name
    and, if you like, a relationship (Friend, Relative, Neighbour, Caregiver, Other). Press **Continue** to
-   see the confirmation, then press **Register**.
+   see the confirmation, then press **Yes, this is <name>**.
    * If the name already exists, the face is **added** to that person. No second identity is created.
    * If the face looks like a different registered person, the confirmation warns you.
 6. Registration writes the face samples to `face_profiles`, the same table and format that
    "This is Sneha" uses. Within about 2 seconds the running SENSE reloads faces, with no restart.
    From then on the person is named by the existing 3-of-5 identity gate, also after restarts.
 
-Other actions: **Dismiss** deletes the record, its photo, face samples and history. **Registered people**
+Other actions: **Remove** deletes the record, its photo, face samples and history. **People Sense knows**
 lets you edit a name or relationship, or remove a person (face, photo and sighting history, the same as
-saying "forget <name>"). **Possible duplicates** lists registered people whose faces match, and flagged
-unknown records, with Merge buttons. **Detection history** lists every unknown-person record and how it
+saying "forget <name>"). **Same person?** lists registered people whose faces match, and flagged
+unknown records, with buttons to join them. **Earlier visitors** lists every unknown-person record and how it
 ended.
 
 Older snapshots from the first dashboard (in `portal/snapshots/`) have no face data. They are listed so
@@ -68,7 +82,7 @@ you can dismiss them, which deletes the photo. They cannot be registered.
 
 ## 3. SOS alerts by Telegram (or SMS)
 
-When the user says "help me", "emergency" or "SOS", or a guardian presses **Trigger SOS now**:
+When the user says "help me", "emergency" or "SOS", or a guardian presses **Raise an SOS**:
 
 1. SENSE records the alert in `sos_alerts`, keeps **one** snapshot in `private_data/sos_snapshots/`, and
    tells the user honestly what happens next:
@@ -80,7 +94,7 @@ When the user says "help me", "emergency" or "SOS", or a guardian presses **Trig
 3. SENSE then says "Your guardian has been alerted." or "I could not send the emergency message…".
 4. Saying "help me" again within 2 minutes joins the same alert, so nothing is sent twice. If the first
    attempt failed, it tries again.
-5. The dashboard shows a red banner on every page until a guardian presses **Mark as resolved**.
+5. The dashboard shows a red banner on every page until a guardian presses **They are safe**.
 
 The message looks like this, and the snapshot is attached as a photo:
 
@@ -100,8 +114,8 @@ The SENSE user has asked for help. Please check on them immediately.
    have started it.
 3. Get your **chat id**, for example by messaging **@userinfobot**. For a family group, add the bot to the
    group and use the group's id, which starts with `-`.
-4. In the dashboard, go to **Settings → Emergency notifications**. Paste both values, press **Save Telegram**,
-   then **Send test message**.
+4. In the dashboard, go to **Settings → Emergency alerts**. Paste both values, press **Save Telegram**,
+   then **Send a test**.
 
 Alternatively, set environment variables before starting SENSE and the dashboard. These take priority
 over saved values:
@@ -123,28 +137,40 @@ ignores it, and the dashboard never sends a saved token back to the browser.
 **Privacy:** this is the only part of SENSE that uses the internet, and only for an SOS. One snapshot is
 sent, only to the configured contacts. Object detection, face recognition and everything else stay offline.
 
-## 4. Live preview (off by default)
+## 4. Camera picture (off by default)
 
-**Live Environment** always shows SENSE's status: room, people in view, objects, face recognition on or
+**Home → Camera and things** always shows SENSE's status: room, people in view, objects, face recognition on or
 off. That data comes from a small heartbeat SENSE writes every 2 seconds. The camera picture is shown
-only if a guardian switches **Live camera preview** on. SENSE then keeps one small frame (480 px wide)
+only if a guardian switches **Live camera picture** on. SENSE then keeps one small frame (480 px wide)
 in `private_data/live/`, replaced about once a second. Switching it off deletes it.
 
 ## 4b. Reminders
 
-The **Reminders** page:
+The **Diary** page also:
 - lists the user's upcoming reminders, and the recent ones (done, cancelled or missed);
 - lets you add one for them ("take your medicine", 21:00, every day) or cancel one.
 
 SENSE says a new reminder aloud once, then again at that time. Times use the
 SENSE computer's clock. See `docs/REMINDERS.md`.
 
+## 4c. House map
+
+**Home → House map** shows the home in 3D, built from the floor plan, with the room
+SENSE last placed the user in. **Change the map** fixes room sizes and where furniture
+stands; **Save map** is what SENSE then uses for "what is in the kitchen?" and "how big
+is this room?". Walking directions never change from here. See docs/HOME_MAP.md.
+
+## 4d. The walk on the Now page
+
+While Sense is giving directions, **Now** shows the words it is saying and how many steps are left. They
+come from the same status Sense writes every 2 seconds, on the Sense computer only.
+
 ## 5. What is stored where
 
 | Data | Where | Deleted when |
 | --- | --- | --- |
-| Unknown people, sightings, face samples | `unknown_people`, `unknown_sightings`, `unknown_face_samples` tables | Dismiss; samples also after registration |
-| Their photo | `private_data/unknown_faces/unknown_<id>.jpg` | Dismiss, or removing the registered person it became |
+| Unknown people, sightings, face samples | `unknown_people`, `unknown_sightings`, `unknown_face_samples` tables | Remove; samples also after registration |
+| Their photo | `private_data/unknown_faces/unknown_<id>.jpg` | Remove, or removing the registered person it became |
 | Registered faces | `face_profiles` (existing table) | Remove person, or "forget <name>" |
 | Relationship and photo link | `person_details` | Remove person |
 | SOS alerts | `sos_alerts`, snapshot in `private_data/sos_snapshots/` | Kept as history |

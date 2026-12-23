@@ -141,8 +141,8 @@ def preview_identify(conn, unknown_id, name, relationship=None):
     rel = clean_relationship(relationship)
     embs = store.samples_for(conn, r["id"])
     if len(embs) < MIN_SAMPLES:
-        raise GuardianError("SENSE does not have enough clear views of this face to recognise it. "
-                            "Dismiss this record; SENSE will save a new one next time it sees them clearly.", 422)
+        raise GuardianError("Sense doesn't have enough clear views of this face to learn it. "
+                            "Remove this visitor, and Sense will take a better photo next time.", 422)
     existing = _find_name(conn, name)
     looks = _lookalikes(conn, embs)
     return {"unknown_id": r["id"], "name": name, "relationship": rel,
@@ -270,7 +270,7 @@ def list_people(conn, now=None):
             out.append({"name": name, "recognised_by": "none", "face_samples": 0, "since": None,
                         "relationship": d.get("relationship"), "has_photo": d.get("has_photo", False),
                         "last_seen": last_seen.get(name.lower()),
-                        "note": "Saved by an older version without a face. SENSE cannot recognise this "
+                        "note": "Saved by an older version without a face. Sense can't recognise this "
                                 "person until they are identified again from a photo."})
     return out
 

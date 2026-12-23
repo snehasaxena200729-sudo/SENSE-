@@ -25,10 +25,12 @@ from people import PersonIdentityGate, count_phrase
 from continuity import ObjectContinuity
 from face_id import FaceID, Enrolment, decide as face_decide
 from guidance import FindGuide
+import spatial_audio
 import whereabouts
 import personal
 from heading_fusion import TurnEstimator
 import door_distance
+import held as held_items      # things held up to the camera (held.py)
 # Hindi / Hinglish voice (separate modules; English behaviour is unchanged)
 import language_config
 import multilingual_commands
@@ -47,6 +49,10 @@ parser.add_argument("--source", default="0",
                     help="Camera index (e.g. 0) or path to a video file for repeatable testing")
 parser.add_argument("--scene-model", default="yolov8n-oiv7.pt",
                     help="door/stairs model; try yolov8s-oiv7.pt if tools/check_doors.py shows it sees your door better")
+parser.add_argument("--household-model", default=None,
+                    help="your own Roboflow/YOLO weights (.pt), run beside the COCO model "
+                         "(default: models/household.pt in the sense folder, if it is there; "
+                         "'off' turns it off)")
 args = parser.parse_args()
 video_source = int(args.source) if args.source.isdigit() else args.source
 
@@ -69,6 +75,26 @@ def _stash_raw_detections(predictor):
 
 
 model.add_callback("on_predict_postprocess_end", _stash_raw_detections)
+
+# Sneha's household-object model (household.py), run beside the COCO model.
+import household
+import colour_name
+household_det, _household_msg = household.create(args.household_model)
+print(_household_msg)
+detector_report = household.FrameReport()
+household_merger = household.Merger(lambda n: ALLOWED_ITEMS.get(n))   # one steady id per thing
+import frame_pick
+sharp_picker = frame_pick.SharpPicker()       # SENSE_SHARP_PICK=on
+low_light = frame_pick.LowLight()             # SENSE_LOWLIGHT=on
+if sharp_picker.enabled or low_light.enabled:
+    print(f"🔎 Detector frames: sharpest-of-3 while moving {'on' if sharp_picker.enabled else 'off'}, "
+          f"low-light averaging {'on' if low_light.enabled else 'off'}")
+TRACKER_CFG = household.tracker_config()     # SENSE_TRACKER=botsort: steadier ids while the camera shakes
+if TRACKER_CFG != "bytetrack.yaml":
+    print(f"🔎 Tracker: {TRACKER_CFG} (camera-motion compensation)")
+# "Careful, the gas is still on" from the household model's flame/knob classes (gas_watch.py)
+import gas_watch
+gas = gas_watch.GasWatch()
 
 
 def raw_detection_box(tracked_box, conf, cls_id):
@@ -193,6 +219,9 @@ track_conf = {}                                          # tid -> smoothed detec
 guide = FindGuide()                                      # "find my bottle" guidance (guidance.py)
 item_whereabouts = whereabouts.create(SESSION_ID)        # "on the table, left of the laptop" (whereabouts/)
 turn_estimator = TurnEstimator()                         # keeps the heading right in quick turns (heading_fusion.py)
+ping_pacer = spatial_audio.PingPacer(                   # "find my ..." pings from the item's direction
+    enabled=memory_db.get_setting("spatial_sound", "on") != "off")
+ping_player = spatial_audio.PingPlayer()                 # opens audio only on the first ping
 guide_target = None                                      # {"kind": item|person|door|stairs, "name": ...}
 last_guide_seen = (0.0, [])                              # (time, observations) of the last YOLO frame
 
@@ -200,8 +229,18 @@ last_guide_seen = (0.0, [])                              # (time, observations) 
 # confident ON AVERAGE (exponential moving average per track) and consistent
 # for several frames before SENSE believes it. Small items are confused most.
 MIN_CONFIDENCE = {"phone": 0.55, "remote": 0.55, "mouse": 0.55, "cup": 0.50,
-                  "bottle": 0.45, "book": 0.50, "laptop": 0.50, "person": 0.50}
+                  "bottle": 0.45, "book": 0.50, "laptop": 0.50, "person": 0.50,
+                  "chair": 0.60,
+                  "bp monitor": 0.65}   # bp monitor: a phone in the hand was one (21 Dec)
+# chair: phantom "orange chair" in the field test of 18 Dec
 DEFAULT_MIN_CONFIDENCE = 0.50
+# SENSE_CONF_PROFILE=recall (off by default): lower thresholds only for classes where
+# tools/stress_detection.py found no extra unlabelled boxes when lowered (COCO photos,
+# 3 lighting conditions): books 7% -> 16% found, tables 41% -> 59%, plants 55% -> 64%.
+# Chairs, people and bottles keep theirs: lower scores there brought phantom boxes.
+CONF_PROFILES = {"recall": {"book": 0.35, "table": 0.35, "plant": 0.35, "bag": 0.40, "cup": 0.45,
+                            "bench": 0.45}}
+MIN_CONFIDENCE.update(CONF_PROFILES.get(os.environ.get("SENSE_CONF_PROFILE", "").strip().lower(), {}))
 CONF_SMOOTHING = 0.3            # EMA weight of the newest frame
 MIN_FRAMES_TO_CONFIRM = 4       # was 2
 MIN_CLASS_SHARE = 0.6           # winning class must have 60% of the votes
@@ -238,11 +277,13 @@ weak_object_crops = {}       # track id -> {"crop", "area", "category", "conf"}
 WEAK_TEACH_MIN_CONF = 0.15
 is_listening = False
 last_camera_move_time = 0
+last_person_boxes = []     # people in the last detector frame (left out of the camera-motion check)
 
 # Voice hand-off queue (listener thread -> main thread).
 # The listener thread only records and transcribes, then puts the text here.
 # The main loop answers it, so all shared dicts are touched by ONE thread only.
-# Items are tuples: ("text", transcript) or ("error", message_to_speak).
+# Items are tuples: ("text", transcript), ("unclear", transcript not trusted)
+# or ("error", message_to_speak).
 voice_queue = queue.Queue()
 
 # Event detection now lives in events.py (Roadmap E2).
@@ -267,6 +308,11 @@ ALLOWED_ITEMS = {
     # "where is my bag?" - YOLO's two bag classes, one SENSE word (personal/)
     "backpack": "bag",
     "handbag": "bag",
+    # a "toothbrush" held up to the camera is renamed "pen" first (held.py); COCO
+    # has no pen class and says toothbrush for every pen and pencil (20 Dec)
+    "pen": "pen",
+    # a "toothbrush" box with a "book" box on it is a flat printed strip (held.py, 21 Dec)
+    "medicine strip": "medicine strip",
 }
 
 # Roadmap O1: obstacles the COCO-trained YOLOv8 model already recognises.
@@ -277,6 +323,10 @@ HAZARD_ITEMS = {
     "suitcase": "suitcase", "bench": "bench", "bicycle": "bicycle",
 }
 ALLOWED_ITEMS.update(HAZARD_ITEMS)
+if household_det is not None:                 # its classes are SENSE names already
+    for _hn in household_det.classes():
+        if _hn != "person":
+            ALLOWED_ITEMS.setdefault(_hn, _hn)
 HAZARD_NAMES = set(HAZARD_ITEMS.values())
 # "my cup" = ONE physical cup, never every cup (personal/)
 personal_items = personal.create(SESSION_ID, known_objects, set(ALLOWED_ITEMS.values()))
@@ -363,6 +413,9 @@ try:  # optional question answering (interactive/ package). It only READS what t
         doors=lambda now: [(st.angle, door_ranger.describe_visible(st, now, globals().get("frame_width", 1280),
                                                                    globals().get("f_px"))[0])
                            for st in door_ranger.visible_doors(now)] if scene_hazards is not None else []))
+    if household_det is not None:   # "what colour is my wallet?": the household model can see it
+        import interactive.text as _qa_text
+        _qa_text.add_detectable(n for n in household_det.classes() if n in ALLOWED_ITEMS.values())
 except Exception as e:
     qa = None
     print(f"💬 Interactive questions off ({e})")
@@ -379,10 +432,36 @@ except Exception as e:
     home_map = None
     print(f"🏠 Home map off ({e})")
 
+# "Take me to my phone" / "where did I leave my keys? ... take me there" (lostfound/):
+# walks you over the floor plan to the room where SENSE last saw it, then the camera's
+# find guidance takes over. Needs the home map; SENSE runs exactly as before without it.
+try:
+    import lostfound
+    lost_found = lostfound.LostFound(home_map) if getattr(home_map, "enabled", False) else None
+except Exception as e:
+    lost_found = None
+    print(f"🧭 Lost-item guide off ({e})")
+
+# UPI payment help (upi/ package): "scan the QR code" reads a shop's UPI QR aloud and
+# hands it to the user's phone; payment messages from the phone are read aloud.
+# SENSE never moves money. SENSE runs exactly as before without it.
+try:
+    import upi as upi_pkg
+    upi_help = upi_pkg.create()
+except Exception as e:  # noqa: BLE001
+    upi_help = None
+    print(f"💳 UPI QR help off ({e})")
+
 # Routine reminders (reminders/ package): "remind me to take my medicine at 9 pm".
 # Stored in sense_memory.db, spoken by the main loop; SENSE runs as before without it.
 import reminders as reminders_pkg
 routine = reminders_pkg.create()
+
+# Daily memory diary (diary/ package): "tell me about my day", "did I take my medicine?",
+# "how much did I spend today?", "note that I paid the milkman 60 rupees", and, when turned
+# on, the day said once at night. It only reads what SENSE already keeps; runs as before without it.
+import diary as diary_pkg
+day_diary = diary_pkg.create()
 
 # Change awareness (changes/ package): "Careful, the chair has been moved since
 # this morning." Compares where things are now with where they were before you
@@ -453,6 +532,8 @@ def guardian_status():
         "face_recognition": face_ident is not None,
         "alert_level": notifier.level if hasattr(notifier, "level") else None,
         "voice_language": language_config.current(memory_db.get_setting),
+        # the directions being given right now, for the dashboard's live home map
+        "nav": getattr(home_map, "live_route", lambda: None)() if home_map is not None else None,
     }
 
 
@@ -511,40 +592,10 @@ def get_unified_chroma_signature(crop):
     cv2.normalize(hist, hist, 0, 1, cv2.NORM_MINMAX)
     return hist.astype(np.float32)
 
-def get_dominant_color_name(crop):
-    """Accurately identifies white, black, gray, and vibrant colors under warm indoor lighting."""
-    if crop is None or crop.size == 0:
-        return ""
-    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    h = hsv[:, :, 0]
-    s = hsv[:, :, 1]
-    v = hsv[:, :, 2]
-    
-    # S < 70 means the pixel has low saturation (it's white, gray, or black!)
-    color_mask = (s >= 70) & (v >= 60)
-    color_count = np.count_nonzero(color_mask)
-    total_pixels = crop.shape[0] * crop.shape[1]
-    
-    # If less than 15% of pixels are strongly colored, it's a neutral object!
-    if color_count < (total_pixels * 0.15):
-        median_v = np.median(v)
-        if median_v < 60:
-            return "black"
-        elif median_v > 125:
-            return "white"
-        else:
-            return "gray"
-            
-    # Vibrant saturated color
-    median_h = np.median(h[color_mask])
-    if median_h < 10 or median_h >= 170: return "red"
-    elif median_h < 25: return "orange"
-    elif median_h < 35: return "yellow"
-    elif median_h < 85: return "green"
-    elif median_h < 100: return "cyan"
-    elif median_h < 130: return "blue"
-    elif median_h < 170: return "purple"
-    return ""
+def get_dominant_color_name(crop, category=None):
+    """'white', 'brown', ... or '' when unsure (colour_name.py: core of the box, no
+    skin, dark red/orange is brown, no word for furniture or mixed colours)."""
+    return colour_name.dominant_colour(crop, category)
 
 def match_custom_object(crop, base_category, threshold=0.55):
     """Matches crop against your personal saved items."""
@@ -689,6 +740,16 @@ def learn_custom_object(custom_name):
             # "this is my phone" while the detector calls it a remote this frame (16 Dec log)
             other = personal_matcher_confusable[expected_cat]
             same = [(tid, d["area"]) for tid, d in active_object_crops.items() if d["category"] == other]
+        if not same:
+            # "this is my phone" with the back of the phone showing (20 Dec): the detector
+            # saw a phone, but too weakly for a box. Use the weak box, as for "other side of".
+            kinds = {expected_cat, personal_matcher_confusable.get(expected_cat)}
+            weak = [(tid, d["area"]) for tid, d in weak_object_crops.items() if d["category"] in kinds]
+            if weak:
+                print(f"🧭 Teaching from a weak box: {[(t, round(weak_object_crops[t]['conf'], 2)) for t, _ in weak]}")
+                for tid, _ in weak:
+                    active_object_crops.setdefault(tid, weak_object_crops[tid])
+                same = weak
         target_tid, clear = personal_items.pick_teach_target(same)
         if target_tid is None:
             speak(f"I can't see a {expected_cat} right now. Point the camera at it and say it again.")
@@ -777,6 +838,21 @@ def answer_voice_query(user_text):
         if rem_reply:
             speak(rem_reply)
             return
+    # "tell me about my day" / "aaj kya kya hua" / "did I take my medicine?" / "note that ...":
+    # the daily diary (diary/), read as said (it knows Hindi and Hinglish). Never before an SOS.
+    if not answers.is_sos_command(user_text) and not answers.is_sos_command(ml.text or ""):
+        diary_reply = day_diary.handle(user_text, current_time)
+        if diary_reply:
+            speak(diary_reply)
+            return
+    # "scan the QR code" / "who am I paying?" / "QR code padho" / "spell it" / "did my payment go
+    # through?": UPI help (upi/), read as said, before the rewrite. Never before an SOS.
+    if upi_help is not None and not answers.is_sos_command(user_text) \
+            and not answers.is_sos_command(ml.text or ""):
+        upi_reply = upi_help.handle(user_text, current_time)
+        if upi_reply:
+            speak(upi_reply)
+            return
     if ml.status == multilingual_commands.AMBIGUOUS and home_map is not None:
         # Home directions are waiting for "where are you?" / "next": they read Hindi place
         # words themselves ("बालकनी के पास"). None when no directions are running.
@@ -784,9 +860,13 @@ def answer_voice_query(user_text):
         if guide_reply:
             speak(guide_reply)
             return
+        lost_reply = lost_item_command(user_text, current_time)   # "mere phone tak le chalo"
+        if lost_reply:
+            speak(lost_reply)
+            return
     if ml.status == multilingual_commands.AMBIGUOUS:
         print(f"🌐 Not sure what this means, asking again: '{user_text}'")
-        speak("Sorry, I did not understand. Please say it again.")
+        speak(language_config.not_understood_reply(language_config.current(memory_db.get_setting)))
         return
     if ml.status == multilingual_commands.TRANSLATED:
         print(f"🌐 {ml.language}: '{user_text}' -> '{ml.text}'")
@@ -821,11 +901,24 @@ def answer_voice_query(user_text):
     if ocr_reply:  # "read this" / "keep reading" / "stop reading"; anything else goes on below
         speak(ocr_reply)
         return
+    if gas_watch.is_gas_question(user_text):   # "is the gas on?" / "did I turn off the stove?"
+        speak(gas.answer(current_time, answers.format_time_ago))
+        return
     qa_reply = qa.handle(user_text, current_time) if qa is not None else None
     if qa_reply is not None and qa_reply.kind == "spoken":   # colour, how many, left/right... (interactive/)
         return
     if qa_reply is not None and qa_reply.kind == "rewrite":  # "where is it?" -> "where is the bottle"
         user_text = qa_reply.text
+    # Spatial sound (spatial_audio.py): "pings off" / "turn on spatial sound"
+    sound_cmd = spatial_audio.sound_command(user_text)
+    if sound_cmd:
+        ping_pacer.enabled = sound_cmd == "on"
+        memory_db.set_setting("spatial_sound", sound_cmd)
+        if sound_cmd == "off":
+            ping_player.stop()
+        speak("Direction pings on. Wear earphones: the ping comes from where the item is."
+              if sound_cmd == "on" else "Direction pings off. I will guide you with words only.")
+        return
     # Room commands (mapping/): "this room is the kitchen", "where am I?", "take me to the
     # bedroom", "which rooms do you know?". Anything else returns None and goes on below.
     map_reply = home_map.handle(user_text, current_time, known_names=set(known_objects) |
@@ -833,6 +926,12 @@ def answer_voice_query(user_text):
                                 heading=cumulative_camera_heading) if home_map is not None else None
     if map_reply:
         speak(map_reply)
+        return
+    # "take me to my phone" / "take me there": a floor-plan walk to the room where it was
+    # last seen (lostfound/). None when it is in view, in this room, or not tagged with a room.
+    lost_reply = lost_item_command(user_text, current_time)
+    if lost_reply:
+        speak(lost_reply)
         return
     intent = answers.classify_intent(user_text)   # Roadmap E6 (rule-based, offline)
     print(f"🧭 Intent: {intent}")
@@ -1055,7 +1154,10 @@ def answer_voice_query(user_text):
 
     # Room-aware spatial memory (mapping/): connects items to rooms cleanly
     item_room_info = home_map.objects.get(db_record["name"].lower()) if home_map is not None else None
-    item_room = item_room_info.get("room_name") if item_room_info else None
+    # A room tag older than the last sighting is not evidence (the item was seen later
+    # somewhere SENSE could not tell): lostfound.guide.room_for
+    item_room = lostfound.guide.room_for(db_record.get("last_seen"), item_room_info) if lost_found is not None \
+        else (item_room_info.get("room_name") if item_room_info else None)
     cur_room = home_map.current_room(current_time) if home_map is not None else None
     cur_room_name = cur_room.get("name") if cur_room else None
 
@@ -1068,7 +1170,10 @@ def answer_voice_query(user_text):
         since_sentence=turn_estimator.since_sentence(db_record["name"], name) if same_session else "",
     )
     print(f"🎯 Confidence {score:.2f} ({level})")
-    speak(sentence + personal_note)
+    offer = ""
+    if lost_found is not None and item_room:
+        offer = lost_found.offer(lost_sighting(db_record, same_session), cur_room_name, current_time)
+    speak(sentence + personal_note + offer)
 
 
 # ---------------------------------------------------------------------
@@ -1095,7 +1200,60 @@ def spoken_name(name):
     return "the " + lower
 
 
+# Everyday words for things the detector calls something else ("take me to the
+# sofa" was "I can't look for that": the detector's word is "couch").
+FIND_SYNONYMS = {"sofa": "couch", "settee": "couch", "television": "tv", "telly": "tv"}
+
+
+def lost_sighting(rec, same_session=None):
+    """lostfound.Sighting for a memory record: its room (if tagged then) and place words."""
+    room_info = home_map.objects.get(rec["name"].lower()) if home_map is not None else None
+    store = getattr(item_whereabouts, "store", None)
+    anchor = store.get(rec["name"]) if store is not None else None
+    if same_session is None:
+        same_session = rec.get("session_id") == SESSION_ID and rec.get("world_angle") is not None
+    place = whereabouts.phrasing.relation_text(anchor) if anchor else None
+    return lostfound.make_sighting(rec, spoken_name(rec["name"]), room_info, anchor, place,
+                                   has_direction=bool(same_session))
+
+
+def lost_item_lookup(words):
+    """For lostfound: the remembered item these words name. VISIBLE if in view now, None if
+    SENSE has no record, or it is a person or furniture (people move; furniture is on the plan)."""
+    now = time.time()
+    personal_q = personal_items.query(words, now)
+    if personal_q and personal_q[0] == "say":
+        return None                      # "which cup is yours?": the usual answer asks
+    found = personal_q[1] if personal_q else find_target(words)
+    if not found:
+        return None
+    name = found.lower()
+    if name in {p.lower() for p in known_people} or name in HAZARD_NAMES or name in ("door", "stairs"):
+        return None
+    if any(name in n.lower() and now - d["last_seen"] <= 2.5 for n, d in live_memory.items()):
+        return lostfound.VISIBLE
+    rec = memory_db.find_latest_memory(name)
+    if rec is None:
+        return None
+    return lost_sighting(rec)
+
+
+def lost_item_command(user_text, now):
+    if lost_found is None or home_map is None:
+        return None
+    global guide_target
+    cur = home_map.current_room(now)
+    reply = lost_found.handle(user_text, now, heading=cumulative_camera_heading, lookup=lost_item_lookup,
+                              known_names=set(known_objects) | {p.lower() for p in known_people},
+                              cur_room=cur.get("name") if cur else None)
+    if reply and guide.active:            # walking to another room: the camera search waits for arrival
+        guide.stop("user")
+        guide_target = None
+    return reply
+
+
 def find_target(user_text):
+    user_text = re.sub(r"[a-z]+", lambda m: FIND_SYNONYMS.get(m.group(0), m.group(0)), user_text.lower())
     candidates = set(known_objects.keys()) | {p.lower() for p in known_people}
     candidates |= set(ALLOWED_ITEMS.values())
     candidates |= {n.lower() for n in live_memory if n not in ("Unfamiliar Person", "Person")}
@@ -1312,6 +1470,8 @@ def forget_command(user_text):
             home_map.objects.forget(target)
         except Exception:
             pass
+    if lost_found is not None:
+        lost_found.forget(target)
     refresh_people()      # face profiles were deleted in SQLite
     for store in (known_people, legacy_people):
         for k in list(store):
@@ -1331,9 +1491,10 @@ def forget_command(user_text):
     speak(f"Done. I have forgotten {target}.")
 
 
-def start_find(user_text, now):
+def start_find(user_text, now, walk=True):
     """Start "find my ..." guidance. The main loop then feeds guide.observe()
-    with every sighting of the target and speaks what guide.poll() returns."""
+    with every sighting of the target and speaks what guide.poll() returns.
+    walk=False: no floor-plan walk first (we have just walked there, lostfound/)."""
     global guide_target
     target = None
     for hz in ("door", "stairs"):
@@ -1355,7 +1516,8 @@ def start_find(user_text, now):
         found = personal_q[1].title() if personal_q else find_target(user_text)
         if not found:
             speak("I can't look for that. I can find a bottle, cup, phone, remote, book, laptop, mouse, "
-                  "chair, bed, table, door, stairs, people I know by face, and items you taught me.")
+                  "chair, sofa, bed, table, door, stairs, people I know by face, and items you taught me. "
+                  "To walk to a room or a place in your home, say: take me to the kitchen.")
             return
         name = found.lower()
         if name in {p.lower() for p in known_people}:
@@ -1371,7 +1533,23 @@ def start_find(user_text, now):
     if visible_now:
         speak(guide.start_visible(label, now, visible_now[0], cumulative_camera_heading))
         return
-    speak(guide.start(label, now, find_memory(target, now)))
+    offer = ""
+    if target["kind"] == "item" and lost_found is not None and home_map is not None:
+        # In another room (lostfound/): SENSE knows both rooms, so walk there over the floor
+        # plan first; the camera guidance starts on arrival. Room of the user unknown: offer it.
+        lost = lost_item_lookup(target["name"])
+        if isinstance(lost, lostfound.Sighting) and lost.room:
+            cur = home_map.current_room(now)
+            cur_name = cur.get("name") if cur else None
+            if walk and lost_found.elsewhere(lost, cur_name):
+                reply = lost_found.walk_to(lost, now, cumulative_camera_heading, cur_name)
+                if reply:
+                    guide_target = None
+                    speak(reply)
+                    return
+            if walk and not cur_name:
+                offer = lost_found.offer(lost, None, now)
+    speak(guide.start(label, now, find_memory(target, now)) + offer)
 
 
 def find_memory(target, now):
@@ -1567,19 +1745,34 @@ def listen_in_background(whisper_opts=None):
             # English mode means English: without a language Whisper guessed the language
             # itself, and on Sneha's Mac (16 Dec) it wrote English speech in Devanagari
             # ("किषन, काब है?"). Hindi is only listened for in Hindi / Hinglish mode.
-            text = recognizer.recognize_whisper(
+            # One pass at temperature 0 (no random retries, which invent sentences
+            # from noise), and the per-segment scores to judge the result by.
+            result = recognizer.recognize_whisper(
                 audio,
                 model=opts["model"],
                 language="english",
-                initial_prompt=whisper_prompt
-            ).strip()
+                initial_prompt=whisper_prompt,
+                show_dict=True,
+                **language_config.TRANSCRIBE_OPTIONS
+            )
+            text = (result.get("text", "") if isinstance(result, dict) else str(result)).strip()
+            doubt = language_config.transcript_doubt(result)
         else:                                 # Hindi / Hinglish (language_config.py)
             text = transcribe_hindi(audio, opts)
+            doubt = None
+        if not doubt and language_config.foreign_script(text):
+            doubt = "letters SENSE never expects"
         t_done = time.time()
-        print(f"👂 Heard: '{text}'  ⏱ recorded {t_rec - t_mic:.1f}s, Whisper {t_done - t_rec:.1f}s, "
+        heard_as = "" if "language" not in opts else f" [heard as {hindi_whisper.last_info.get('language', '?')}]"
+        print(f"👂 Heard: '{text}'{heard_as}  ⏱ recorded {t_rec - t_mic:.1f}s, Whisper {t_done - t_rec:.1f}s, "
               f"total {t_done - t0:.1f}s since space")
         if text.lower().strip(" .!?,") in WHISPER_JUNK or multilingual_commands.is_junk(text):
             voice_queue.put(("error", nothing_heard(audio, opts, text)))
+        elif doubt and not answers.is_sos_command(text):
+            # A mishearing must not be answered as a question (it was answered as
+            # "where is the red bottle"). An SOS is always passed on.
+            print(f"   ⚠️ Not trusted ({doubt}), asking again.")
+            voice_queue.put(("unclear", text))
         else:
             # Do NOT answer here: hand the text to the main thread.
             voice_queue.put(("text", text))
@@ -1657,6 +1850,10 @@ def process_voice_queue():
             return
         if kind == "text":
             answer_voice_query(payload)
+        elif kind == "unclear":
+            guiding = home_map is not None and getattr(home_map, "guiding", lambda: False)()
+            speak("Sorry, I didn't catch that. " + ("Say ready, repeat, or stop." if guiding
+                                                     else "Please say it again."))
         else:
             speak(payload)
 
@@ -1670,6 +1867,26 @@ elif unverifiable_people():
     n = len(unverifiable_people())
     startup += (f" {n} {'person was' if n == 1 else 'people were'} taught with the old clothing method. "
                 f"Please introduce them again by face.")
+# Say which language SENSE listens in: the choice is saved, so Hindi mode from an
+# earlier run stays on after a restart (Mac, 18 Dec) and must not be a surprise.
+_voice_lang = language_config.current(memory_db.get_setting)
+_listen = language_config.whisper_options(_voice_lang, memory_db.get_setting)
+_hindi_model = language_config.runnable_model(_listen["model"], language_config.mlx_usable())
+print(f"🌐 Voice language: {_voice_lang} (Whisper '{_listen['model']}'"
+      + (f" running as '{_hindi_model[0]}' on {'the Mac GPU (MLX)' if _hindi_model[1] == 'mlx' else 'the CPU'}"
+         if "language" in _listen else "") + ", "
+      + ("English only)" if "language" not in _listen else
+         "Hindi unless clearly English)" if _listen["language"] == language_config.HINDI_FIRST else
+         "English or Hindi per question)")
+      + (". Say 'English mode' to switch." if _voice_lang != language_config.ENGLISH else ""))
+if language_config.startup_note(_voice_lang):
+    startup += " " + language_config.startup_note(_voice_lang)
+    # Hindi mode saved from an earlier run: load its Whisper model now (once, ~2 s for
+    # large-v3-turbo on MLX) so the first Hindi question is not the slow one. No extra
+    # thread: SENSE keeps to the main loop + one listener.
+    _t_warm = time.time()
+    if hindi_whisper.warm(_listen["model"]):
+        print(f"🌐 Hindi Whisper ready in {time.time() - _t_warm:.1f}s.")
 missed_reminder = routine.startup()
 if missed_reminder:
     startup += " " + missed_reminder
@@ -1698,6 +1915,11 @@ try:
                                         and notifier.safety_clear())
             if reminder_now:
                 speak(reminder_now)
+            elif upi_help is not None:   # payment messages are still read out (no camera: no scanning)
+                upi_msg = upi_help.poll(time.time(), can_speak=not is_speaking() and not is_listening
+                                        and notifier.safety_clear())
+                if upi_msg:
+                    speak(upi_msg.text)
             key = cv2.waitKey(30) & 0xFF
             if key == ord('q'):
                 platform_audio.stop_speech()
@@ -1721,6 +1943,11 @@ try:
         # -------------------------------------------------------------
         bg_mask = np.zeros((frame_height, frame_width), dtype=np.uint8)
         bg_mask[0:int(frame_height * 0.45), :] = 255
+        # People are not background: Sneha's head and hands moving in front of the laptop
+        # camera read as "CAM MOVING" (20 Dec), so nothing was remembered while she showed
+        # things to it. Their boxes from the last detector frame are left out.
+        for px1, py1, px2, py2 in last_person_boxes:
+            bg_mask[max(0, int(py1)):max(0, int(py2)), max(0, int(px1)):max(0, int(px2))] = 0
 
         camera_dx = 0.0
         camera_dy = 0.0
@@ -1732,7 +1959,7 @@ try:
             if p1 is not None and st is not None:
                 good_new = p1[st == 1]
                 good_old = p0[st == 1]
-            
+
                 if len(good_new) >= 4:
                     displacements = good_new - good_old
                     camera_dx = np.median(displacements[:, 0])
@@ -1780,6 +2007,12 @@ try:
         if is_camera_moving:
             last_camera_move_time = current_time
         camera_is_stable = (current_time - last_camera_move_time) > 0.8
+        if upi_help is not None:  # does nothing until "scan the QR code"; payment messages checked once a second
+            upi_help.feed(raw_frame, current_time, camera_moving=is_camera_moving)
+            upi_msg = upi_help.poll(current_time, can_speak=not is_listening and not is_speaking()
+                                    and notifier.safety_clear())
+            if upi_msg:
+                speak(upi_msg.text)
         if ocr is not None:  # does nothing until asked; tesseract runs as its own process, never blocks
             ocr.feed(raw_frame, current_time, camera_moving=is_camera_moving)
             ocr_msg = ocr.poll(current_time, can_speak=not is_listening and not is_speaking())
@@ -1791,19 +2024,40 @@ try:
         # -------------------------------------------------------------
         # SUB-SYSTEM B: PERCEPTION & TRACKING (YOLOv8s + ByteTrack)
         # -------------------------------------------------------------
-        should_run_yolo = camera_is_stable or (frame_count % 3 == 0)
+        # frame_pick.py (both off by default): SENSE_SHARP_PICK runs YOLO on the sharpest
+        # frame of each group of 3 while moving; SENSE_LOWLIGHT averages still dark frames
+        should_run_yolo = sharp_picker.should_run(frame_gray, frame_count, camera_is_stable)
+        det_frame = low_light.frame_for_detector(raw_frame, frame_gray, camera_is_stable) \
+            if should_run_yolo else frame
 
         if should_run_yolo:
             # Foundation fix 2: conf=0.10 (was 0.30). ByteTrack's second stage keeps
             # tracks alive with LOW-score boxes (0.1-0.25) during blur or partial
             # occlusion; filtering them out before tracking broke tracks. SENSE's
             # own per-class confidence gates below still decide what is announced.
-            results = model.track(frame, persist=True, conf=0.10, tracker="bytetrack.yaml", verbose=False)
+            results = model.track(det_frame, persist=True, conf=0.10, tracker=TRACKER_CFG, verbose=False)
             boxes = results[0].boxes
+            detections = household.from_boxes(boxes, model.names)
+            house_dets, house_ms = None, 0.0
+            if household_det is not None:
+                try:
+                    _t0 = time.time()
+                    house_dets = household_det.track(det_frame)
+                    house_ms = (time.time() - _t0) * 1000
+                except Exception as e:  # noqa: BLE001  the COCO model alone still works
+                    print(f"🏠🔎 Household model error ({e}); using the COCO model only.")
+                    household_det = None
+            detector_report.report(detections, house_dets, house_ms)
+            if house_dets is not None:
+                detections = household_merger.merge(detections, house_dets, current_time)
+            gas_msg = gas.update([(d.name, d.conf) for d in detections], current_time)
+            if gas_msg:   # safety: said even in quiet mode, and between direction steps
+                notifier.push(P1, "gas:off" if gas_msg == gas_watch.NOW_OFF else "gas:on", gas_msg)
         else:
             # Foundation fix 2: no stale boxes. Objects keep their identity in
             # continuity.py while YOLO is skipped, but nothing old is shown or used.
             boxes = None
+            detections = []
         continuity_dets = []
 
         candidates = []
@@ -1815,20 +2069,30 @@ try:
         enrol_candidates = []     # (eye px, track id, face embedding) while enrolling
         guide_seen = []           # confirmed sightings this frame, for "find my ..." guidance
 
-        if boxes is not None and boxes.id is not None:
-            for box in boxes:
-                raw_name = model.names[int(box.cls[0])]
-                track_id = int(box.id[0])
-                conf = float(box.conf[0])
+        if should_run_yolo:
+            last_person_boxes = [d.xyxy for d in detections if d.name == "person" and d.conf >= 0.35]
+        person_boxes_now = [d.xyxy for d in detections if d.name == "person" and d.conf >= 0.35]
+        book_boxes_now = [d.xyxy for d in detections if d.name == "book"]   # flat printed things (held.py)
+        if detections:
+            for det in detections:       # COCO and household boxes (household.py), one shape
+                raw_name = det.name
+                track_id = det.track_id
+                conf = det.conf
                 track_last_seen[track_id] = current_time
-                x1, y1, x2, y2 = map(int, box.xyxy[0])
+                x1, y1, x2, y2 = det.xyxy
                 center_x = int((x1 + x2) / 2)
                 center_y = int((y1 + y2) / 2)
+                # Held up to the camera (held.py): "toothbrush" -> "pen", a squat "phone" -> "bottle"
+                is_held = held_items.is_held(raw_name, det.xyxy, person_boxes_now, frame_width, frame_height)
+                if is_held:
+                    raw_name = held_items.held_name(raw_name, det.xyxy, book_boxes_now)
+                    if ocr is not None and raw_name in ("book", "medicine strip", "wallet"):
+                        ocr.set_held_box(det.xyxy, current_time)   # key M reads the note there (ocr/)
 
                 # Persistent identity + proximity for things you can walk into
                 sense_name = "person" if raw_name == "person" else HAZARD_ITEMS.get(raw_name)
                 if sense_name in CONTINUITY_CLASSES:
-                    rb = raw_detection_box((x1, y1, x2, y2), conf, int(box.cls[0]))
+                    rb = raw_detection_box((x1, y1, x2, y2), det.lookup_conf, det.cls_id)
                     bx = (max(0, rb[0]), max(0, rb[1]), min(frame_width, rb[2]), min(frame_height, rb[3]))
                     if sense_name == "person":
                         eye_t, eye_px_c = face_eye_px.get(track_id, (0.0, None))
@@ -1843,11 +2107,13 @@ try:
 
                 # Sudden-obstacle check for the OTHER YOLO classes (box growth),
                 # on fresh detections only, even while walking.
-                if sense_name not in CONTINUITY_CLASSES and conf >= 0.35 and approach.update(
+                if sense_name not in CONTINUITY_CLASSES and raw_name not in gas_watch.NAMES \
+                        and not is_held and conf >= 0.35 and approach.update(
                         track_id, current_time, y2 - y1, frame_height,
                         spatial.pixel_to_angle(center_x, frame_width),
                         is_person=(raw_name == "person")):
-                    notifier.push(P1, f"approach:{raw_name}", f"Careful, a {raw_name} right in front of you")
+                    said = ALLOWED_ITEMS.get(raw_name) or "something"   # never COCO's odd guesses ("toothbrush")
+                    notifier.push(P1, f"approach:{said}", f"Careful, {'a ' + said if said != 'something' else said} right in front of you")
 
                 # Hold the class steady per track (class_vote.py): YOLO flips a phone to
                 # "remote" for a frame or two. Hazard checks above use the raw class.
@@ -1863,7 +2129,10 @@ try:
                 if should_run_yolo:
                     prev_conf = track_conf.get(track_id, conf)
                     track_conf[track_id] = (1 - CONF_SMOOTHING) * prev_conf + CONF_SMOOTHING * conf
-                if track_conf.get(track_id, conf) < MIN_CONFIDENCE.get(entity_name, DEFAULT_MIN_CONFIDENCE):
+                need = MIN_CONFIDENCE.get(entity_name, DEFAULT_MIN_CONFIDENCE)
+                if is_held:      # shown on purpose (held.py): the back of a phone scored 0.31
+                    need = min(need, held_items.HELD_MIN_CONF)
+                if track_conf.get(track_id, conf) < need:
                     if should_run_yolo and entity_name != "person" and conf >= WEAK_TEACH_MIN_CONF:
                         wx1, wy1, wx2, wy2 = max(0, x1), max(0, y1), min(frame_width, x2), min(frame_height, y2)
                         wcrop = raw_frame[wy1:wy2, wx1:wx2]
@@ -1878,7 +2147,8 @@ try:
                     "conf": conf,
                     "box": (x1, y1, x2, y2),
                     "center": (center_x, center_y),
-                    "cls_id": int(box.cls[0]),
+                    "cls_id": det.cls_id,
+                    "lookup_conf": det.lookup_conf,   # the detector's own score (household.Merger)
                 })
 
         if should_run_yolo:
@@ -1919,7 +2189,7 @@ try:
                 x1, y1 = max(0, x1), max(0, y1)
                 x2, y2 = min(frame_width, x2), min(frame_height, y2)
                 center_x, center_y = cand["center"]
-            
+
                 zone = get_spatial_zone_from_x(center_x, frame_width)
                 w_px = x2 - x1
                 h_px = y2 - y1
@@ -1996,7 +2266,7 @@ try:
                             # frames and the name is frozen once settled, so one
                             # physical object keeps ONE memory record (identity.py).
                             sig = get_unified_chroma_signature(crop) if crop.size > 0 else None
-                            color_now = get_dominant_color_name(crop) if crop.size > 0 else ""
+                            color_now = get_dominant_color_name(crop, winner_name) if crop.size > 0 else ""
                             eid = resolver.resolve(tid, winner_name, sig, color_now,
                                                    (center_x, center_y), current_time,
                                                    learn=camera_is_stable)
@@ -2005,7 +2275,7 @@ try:
 
                 # "Find my ..." guidance: the detector's own box (not ByteTrack's
                 # Kalman-smoothed one, which lags behind while you walk or turn)
-                gb = raw_detection_box(cand["box"], cand["conf"], cand["cls_id"])
+                gb = raw_detection_box(cand["box"], cand["lookup_conf"], cand["cls_id"])
                 gb = (max(0, gb[0]), max(0, gb[1]), min(frame_width, gb[2]), min(frame_height, gb[3]))
                 g_est = est if winner_name == "person" else distance.object_distance(
                     winner_name, gb, frame_width, frame_height, f_px, focal_unc=FOCAL_UNC)
@@ -2030,6 +2300,12 @@ try:
                     is_trackable = entity_settled
                     obs_angle = spatial.world_angle(center_x, frame_width, cumulative_camera_heading)
 
+                    # One physical object, one live entry: when its confirmed class flips
+                    # (phone -> remote) the old name is dropped at once instead of being
+                    # listed beside the new one for 2.5 s ("I see a phone and a remote")
+                    # (tools/stress_detection.py, announce area: 14% of flickering objects)
+                    for _stale in [k for k, v in live_memory.items() if v.get("tid") == tid and k != display_name]:
+                        del live_memory[_stale]
                     live_memory[display_name] = {
                         "last_zone": zone,
                         "last_seen": current_time,
@@ -2039,6 +2315,7 @@ try:
                         "last_y": center_y,
                         "world_angle": obs_angle,
                         "category": winner_name,
+                        "tid": tid,
                     }
 
                     if is_trackable:
@@ -2113,8 +2390,18 @@ try:
                                        current_time, can_speak=not is_listening and not is_speaking())
             if map_msg:
                 speak(map_msg)
+        if lost_found is not None and not is_listening:   # arrived where the lost item was: camera takes over
+            lost_item = lost_found.poll(current_time)
+            if lost_item:
+                start_find(f"find {lost_item.lower()}", current_time, walk=False)
 
         # Persist newly named object identities (rare) and free old track buffers
+        for old_name, new_name in resolver.pop_renamed():   # colour re-read: keep memory and history
+            try:
+                memory_db.rename(old_name, new_name)
+                print(f"🎨 Renamed '{old_name}' -> '{new_name}' (colour re-read)")
+            except Exception as e:  # noqa: BLE001
+                print(f"Rename note: {e}")
         for eid, ent in resolver.pop_dirty():
             if ent.get("name"):
                 memory_db.save_entity(eid, ent["name"], ent["category"], ent["color"], ent["sig"], ent["last_seen"])
@@ -2137,7 +2424,7 @@ try:
         if should_run_yolo:
             last_guide_seen = (current_time, guide_seen)
             if qa is not None:
-                qa.frame_done(current_time, frame_width, frame_height, frame_gray)
+                qa.frame_done(current_time, frame_width, frame_height, frame_gray, raw_frame)
             if guide.active and guide_target["kind"] in ("item", "person"):
                 guide.observe(current_time, [o for o in guide_seen if guide_matches(o)], cumulative_camera_heading)
         if guide.active and guide_target["kind"] in ("door", "stairs") and scene_hazards is not None \
@@ -2157,6 +2444,10 @@ try:
         # before ordinary news (P2/P3); safety warnings (P1) still come first.
         reminder_now = routine.tick(current_time, can_speak=not is_speaking() and not is_listening
                                     and notifier.safety_clear())
+        if not reminder_now:   # the nightly diary: same rules (silence, nothing unsafe), never in quiet mode
+            reminder_now = day_diary.tick(current_time, can_speak=not is_speaking() and not is_listening
+                                          and notifier.safety_clear() and not guide.active,
+                                          quiet=notifier.level == "quiet")
         if reminder_now:
             speak(reminder_now)
             spoken_now = reminder_now
@@ -2171,7 +2462,17 @@ try:
             cue = guide.poll(current_time, cumulative_camera_heading, can_speak=can_guide)
             if cue:
                 print(f"🧭 Guide: {cue}")
+                ping_player.stop()
                 speak(cue)
+            # Spatial sound: a soft ping from the item's direction in the silence between
+            # cues (same safety rule as the words: never over speech or a hazard alert).
+            ping = ping_pacer.tick(current_time, guide.ping_target(current_time, cumulative_camera_heading),
+                                   can_ping=can_guide and not cue and guide.active)
+            if ping:
+                ping_player.play(ping)
+        elif ping_pacer.pings or ping_pacer.last_mode:
+            ping_pacer.reset()
+            ping_player.stop()
         if qa is not None:   # held answers / local AI model reply; waits while a safety alert talks
             qa.poll(current_time)
         approach.prune(current_time)
@@ -2223,6 +2524,10 @@ try:
             trigger_voice()
         elif key == ord('r') and ocr is not None:   # read the text in front of the camera
             speak(ocr.handle_command("read this", current_time))
+        elif key == ord('m') and ocr is not None:   # which rupee note is in front of the camera
+            speak(ocr.handle_command("how much is this note", current_time))
+        elif key == ord('e') and ocr is not None:   # the expiry date on a medicine strip or box
+            speak(ocr.handle_command("when does this expire", current_time))
 
 except KeyboardInterrupt:
     print("\nShutting down SENSE...")
@@ -2233,6 +2538,7 @@ finally:
         if ent.get("name"):
             memory_db.save_entity(eid, ent["name"], ent["category"], ent["color"], ent["sig"], ent["last_seen"])
     personal_items.flush()
+    ping_player.close()
     memory_db.close()
     if ocr is not None:
         ocr.close()
