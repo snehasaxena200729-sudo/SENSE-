@@ -81,6 +81,7 @@ class NewestPicture(unittest.TestCase):
         self.assertTrue(until(lambda: lf.skipped == 3))
         ok, frame = lf.read()
         self.assertEqual((ok, int(frame[0, 0])), (True, 4))
+        self.assertAlmostEqual(lf.frame_time, time.time(), delta=1.0)
         self.assertEqual(lf.read(), (False, None))        # nothing new: not the same picture again
         cam.go.release()
         self.assertTrue(lf.wait_first(2)[0])

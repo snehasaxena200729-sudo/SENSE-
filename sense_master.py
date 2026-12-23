@@ -1989,8 +1989,10 @@ try:
             cumulative_camera_heading + turn_estimator.add_turn(-heading_dx * (65.0 / float(frame_width))))
 
         # Sudden obstacle, any kind (wall, door, box, hand): optical-flow looming
-        frame_dt = (current_time - last_frame_time) if last_frame_time else 0.0
-        last_frame_time = current_time
+        # (time between the two PICTURES: with a live camera not the same as between two loops)
+        taken = getattr(camera_guard.camera, "frame_time", None) or current_time
+        frame_dt = (taken - last_frame_time) if last_frame_time else 0.0
+        last_frame_time = taken
         ttc = looming.update(frame_gray, frame_dt)
         if ttc is not None:
             notifier.push(P1, "looming", "Stop. Something is right in front of you")

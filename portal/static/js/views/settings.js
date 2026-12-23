@@ -145,7 +145,7 @@ export default function settings(el) {
       h('div', { class: 'field' }, h('strong', {}, 'Speed'), seg,
         h('div', { class: 'help' }, 'Starts with the next thing Sense says.')),
       h('div', { class: 'field' }, h('strong', {}, 'Language'), lang,
-        h('div', { class: 'help' }, 'They can also say “Hindi mode” or “English mode”. Hindi needs the Mac voice called Lekha. Anything Sense can’t say in Hindi, some safety warnings included, is said in English.')),
+        h('div', { class: 'help' }, 'They can also say “Hindi mode” or “English mode”. Hindi needs a Hindi voice on the Sense computer. Anything Sense can’t say in Hindi, some safety warnings included, is said in English.')),
       h('div', { class: 'field' }, h('strong', {}, 'How much it talks'), h('div', {}, badge({ quiet: 'Quiet', normal: 'Normal', verbose: 'Talkative' }[s.alert_level] || title(s.alert_level))),
         h('div', { class: 'help' }, 'Changed by voice: “Be quiet”, “Normal mode” or “Talk more”. Safety warnings are always spoken.'))));
   }

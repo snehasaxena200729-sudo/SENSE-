@@ -123,6 +123,8 @@ class _LoopingCapture:
             wait = self.t0 + self.k / fps - time.perf_counter()
             if wait > 0:
                 time.sleep(wait)       # never faster than a real camera
+            else:                      # late (models loading, a slow frame): a camera does not hurry to catch up
+                self.t0 -= wait
         ok, frame = self.cap.read()
         if not ok and flags["--loop"] and isinstance(self.src, str):
             self.cap.release()
