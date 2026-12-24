@@ -260,5 +260,28 @@ class TestRandomised(unittest.TestCase):
             self.assertLessEqual(len(sim.alerts), 1, (seed, sim.alerts))
 
 
+class TestOneAlertPerApproach(unittest.TestCase):
+    """24 Dec, tools/stress_logic.py: a door cut off by the edge gave three wrong distances
+    (2.95 m at 1.3 m), so SENSE thought it had moved away and warned twice."""
+
+    def test_an_object_that_did_not_shrink_is_not_further_away(self):
+        t = continuity.ObjectContinuity({"door"})
+        obj = continuity.TrackedObject(1, "door", (500, 100, 800, 700), 0.0)
+        t.objects[1] = obj
+        obj.samples.append((0.0, "w", 450.0, 1.8))
+        obj.disarm()
+        for k in range(3):
+            obj.last_seen = t.last_update = 0.1 * (k + 1)
+            obj.samples.append((obj.last_seen, "w", 600.0, 2.95))
+            obj.biggest["w"] = 600.0
+            t.proximity_alerts(obj.last_seen, 1280)
+        self.assertFalse(obj.armed)
+        for k in range(3):                              # now it really is further away
+            obj.last_seen = t.last_update = 1.0 + 0.1 * k
+            obj.samples.append((obj.last_seen, "w", 270.0, 2.95))
+            t.proximity_alerts(obj.last_seen, 1280)
+        self.assertTrue(obj.armed)
+
+
 if __name__ == "__main__":
     unittest.main()

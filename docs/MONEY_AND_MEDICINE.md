@@ -29,6 +29,7 @@ SENSE never guesses an amount or a date. What it says depends on how sure it is:
 | "This looks like a 500 rupee note, but I can't see enough of the note to be sure, so please check it." | The value, but none of those words (a bus number "500" or a price tag "Rs. 100" would look like this) |
 | "This looks like a 500 rupee note, but I read the number only once, so please check it." | Read once in 6 seconds |
 | "This looks like a 500 rupee note, but its colour doesn't look like one, so please check it." | The number and the colour disagree (or the light is very warm or coloured) |
+| "This looks like a 20 rupee note, but it could be 200 rupees, so please check it." / "... but its colour is close to a 200 rupee note ..." | The last 0 of a bigger note may be hidden by a finger or the edge of the picture |
 | "I can see more than one note: 100 and 50 rupees. Hold up one note at a time." | Two values, both printed large, both read in several frames |
 | "I can see a note, but I can't read the amount." + tip | "Reserve Bank of India" was read, but no value |
 | "I can see the number 200, but this doesn't look like a rupee note." + tip | A number with no bank words and the wrong colour (a notebook saying "200 pages") |
@@ -95,6 +96,12 @@ A month-and-year expiry means "use until the end of that month" (Indian labels),
 often far from the big medicine name), sparse-text mode first, then automatic layout if no date was found.
 "Read this" reads the chosen label as before and adds the date if the label has one.
 
+**Headings above the dates (24 Dec).** Many strips print "MFG.  EXP." side by side with the two dates underneath.
+Read in order, the date after EXP is then the *manufacturing* date, and SENSE called good medicines expired. Now
+the first date goes with the first heading and the second with the second. If a heading may have been missed, or the
+expiry date is before the manufacturing date, SENSE says it isn't sure. Also read now: `2027-03`, `03 / 2027`,
+"E.D.", "Do not use after", "Valid up to", "best before 2 years", and dates and labels printed without a space.
+
 ### One fix to "read this"
 
 On rendered foil strips, all three contrast recipes of "read this" read **nothing** (CLAHE turned the foil's
@@ -106,6 +113,7 @@ other recipes read nothing. Labels that were read before are read exactly as bef
 ```bash
 python -m unittest ocr.tests.test_money_medicine      # 46 tests: dates, notes, controller flows, real Tesseract
 python -m unittest tests.test_multilingual_money_medicine    # Hindi / Hinglish questions, SOS, Hindi answers
+python tools/stress_new_features.py --only money medicine   # 10,000 random cases each (no Tesseract)
 python tools/money_eval.py                            # every rendered note and label through the real controller
 python tools/money_eval.py --save /tmp/notes          # ... and save the pictures to look at
 ```

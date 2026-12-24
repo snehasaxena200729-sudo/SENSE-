@@ -439,5 +439,20 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.phone_handoff(conn, NOW)["warning"], "Check first.")
 
 
+class DisguisedNames(unittest.TestCase):
+    """Tricks tools/stress_upi_guard.py and a hand search found on 24 Dec."""
+
+    def test_disguised_scam_words(self):
+        for name in ("REFUND_DEPT", "KYC123", "R3fund", "C A S H B A C K", "ＲＥＦＵＮＤ"):
+            self.assertEqual(check(P("anil77@ybl", name, "500.00")).level, "danger", name)
+
+    def test_ordinary_shops_are_not_accused(self):
+        for name in ("Prize Bakery", "Police Canteen"):
+            self.assertNotEqual(check(P("canteen77@ybl", name, "50.00")).level, "danger", name)
+
+    def test_a_longer_copy_of_a_trusted_id(self):
+        self.assertEqual(check(P("sharmastoresofficial@okaxis", "Sharma Stores", "250.00")).level, "danger")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -105,5 +105,25 @@ class SpeakTests(unittest.TestCase):
         self.assertIn("failed", C.speak(C.parse_message("Payment of Rs 20 failed")))
 
 
+class TenThousandCaseFindings(ParseTests):
+    """Mistakes tools/stress_upi_pay.py found on 24 Dec."""
+
+    def test_sbi_message_without_a_currency(self):
+        self.check("Dear UPI user A/C X1234 debited by 250.0 on date 24Dec26 trf to SHARMA STORES Refno 435612345678",
+                   "paid", "250.00", "Sharma Stores")
+
+    def test_pending_is_not_paid(self):
+        self.check("Your UPI payment of Rs 250 to Sharma Stores is pending", "pending", "250.00", "Sharma Stores")
+
+    def test_a_payment_that_is_still_to_come_is_not_paid(self):
+        self.assertIsNone(C.parse_message("Rs 250 will be debited on 25-12-26 for Netflix"))
+
+    def test_someone_paid_you(self):
+        self.check("Ram paid you Rs 250", "received", "250.00", "Ram")
+
+    def test_not_debited_is_failed(self):
+        self.check("Rs 250 not debited. Transaction failed", "failed", "250.00", "")
+
+
 if __name__ == "__main__":
     unittest.main()

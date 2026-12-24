@@ -72,7 +72,7 @@ class HindiAnswers(unittest.TestCase):
             self.assertEqual(tts.translate(en, tts.HINDI), hi)
 
     def test_unknown_sentences_stay_english(self):
-        self.assertIsNone(tts.translate("I can see the number 200, but this doesn't look like a rupee note.", tts.HINDI))
+        self.assertIsNone(tts.translate("I can see the number 200 on a bus.", tts.HINDI))
 
 
 if __name__ == "__main__":

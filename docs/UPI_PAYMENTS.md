@@ -145,6 +145,15 @@ Tests: `upi/tests/test_guard.py` and the 10,000-case stress test `python tools/s
 (trusted, regular and new payees, look-alikes, borrowed names, scam words, bank names, amounts,
 paying twice, "pay Mom", the whole voice flow, other commands not taken, random junk).
 
+## Never a wrong amount
+
+* Amounts can be said in many ways: "250", "two fifty", "dhai sau", "1.5 lakh", "10 rupees 50 paise", "ढाई सौ".
+* If the amount is muddled ("fifty fifty rupees"), SENSE says it didn't catch it and leaves it empty.
+* A code with two different payees is refused. A code with two amounts, or in dollars, goes without an amount.
+* A bank message counts as "paid" only when money has left. Pending, failed, "will be debited" and refunds are
+  told apart, and SENSE says "it matches the code" only when the payee fits as well as the amount.
+* A failed payment is taken out of the payment history.
+
 ## Privacy and security
 
 * The phone link holds a long random secret. It is shown once on the dashboard and stored
@@ -159,6 +168,7 @@ paying twice, "pay Mom", the whole voice flow, other commands not taken, random 
 | File | Role |
 | --- | --- |
 | `upi/link.py` | Reads a QR payload (UPI link or Bharat QR), rebuilds a clean link, says amounts and UPI IDs |
+| `upi/amounts.py` | Understands spoken amounts in English, Hinglish and Hindi |
 | `upi/scanner.py` | Finds and reads a QR code in a camera frame (OpenCV), and the "move it" hints |
 | `upi/confirm.py` | Reads bank SMS / app notifications and compares them with the scanned code |
 | `upi/store.py` | The tables SENSE and the dashboard share: hand-offs, payment messages, phone link, trusted payees, payment history |
@@ -167,5 +177,5 @@ paying twice, "pay Mom", the whole voice flow, other commands not taken, random 
 | `portal/templates/pay.html`, `portal/static/js/pay.js` | The phone page |
 
 Tests: `python -m unittest discover -s upi/tests -t .`, `portal/tests/test_upi_phone.py` and
-`python tools/stress_upi_guard.py` (10,000 cases).
+`python tools/stress_upi_guard.py` and `python tools/stress_upi_pay.py` (10,000 cases each).
 Real app on a clip: `python tools/smoke_run.py clip.mp4 210 "scan the qr code@30" "spell it@170"`.
