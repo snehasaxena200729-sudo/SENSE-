@@ -5,6 +5,7 @@ Nothing else in ocr/ hard-codes a number: change behaviour here, or pass your
 own OCRConfig to OCRController(config=...) in a test.
 """
 
+import os
 from dataclasses import dataclass, field
 
 
@@ -17,7 +18,9 @@ class OCRConfig:
     tesseract_cmd: str = "tesseract"
     tesseract_search_paths: tuple = ("/opt/homebrew/bin/tesseract",   # Apple Silicon Homebrew
                                      "/usr/local/bin/tesseract",      # Intel Homebrew
-                                     "/usr/bin/tesseract")            # Linux
+                                     "/usr/bin/tesseract",            # Linux
+                                     r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+                                     r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe")
     language: str = "eng"
     # Page segmentation modes, tried in order until one finds text:
     #   3  = fully automatic layout (finds a clean single sign/label best)
@@ -29,6 +32,8 @@ class OCRConfig:
     # Tesseract can use several CPU cores (OpenMP). One core keeps YOLO fast.
     cpu_threads: int = 1
     timeout_s: float = 8.0           # a read that takes longer is stopped
+    # A note check needs several reads. With enough cores they run side by side.
+    money_parallel: int = field(default_factory=lambda: 3 if (os.cpu_count() or 1) >= 12 else 1)
 
     # --- Image preprocessing ---------------------------------------------
     min_width: int = 1280            # smaller images are enlarged (Tesseract likes ~30 px tall letters)

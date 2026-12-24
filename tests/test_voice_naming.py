@@ -14,7 +14,7 @@ SRC = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 class TestMicBeforeBeep(unittest.TestCase):
     def test_mic_opens_before_beep(self):
         body = SRC.split("def listen_in_background", 1)[1].split("\ndef ", 1)[0]
-        self.assertLess(body.index("sr.Microphone()"), body.index('["afplay"'),
+        self.assertLess(body.index("sr.Microphone()"), body.index('play_earcon("listen"'),
                         "the beep must play only after the microphone is open")
 
     def test_beep_does_not_block_recording(self):

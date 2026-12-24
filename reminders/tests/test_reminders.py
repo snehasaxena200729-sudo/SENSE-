@@ -242,15 +242,21 @@ class ManagerTests(unittest.TestCase):
             r1.conn.close()
             later = Clock(at(21, 30))                                          # SENSE was off from 7:40 to 9:30
             r2 = Reminders(sqlite3.connect(path), clock=later)
-            s = r2.startup()
-            self.assertIn("You missed a reminder at 9 PM: take your medicine", s)
-            self.assertIn("2 more", s)
-            daily = [x for x in r2.active() if x["repeat"] == "daily"]
-            self.assertEqual(daily[0]["due"], at(20, day=17))
-            self.assertEqual(len(r2.active()), 1)
+            try:
+                s = r2.startup()
+                self.assertIn("You missed a reminder at 9 PM: take your medicine", s)
+                self.assertIn("2 more", s)
+                daily = [x for x in r2.active() if x["repeat"] == "daily"]
+                self.assertEqual(daily[0]["due"], at(20, day=17))
+                self.assertEqual(len(r2.active()), 1)
+            finally:
+                r2.conn.close()
             much_later = Clock(at(23, 59, day=17) + 86400 * 3)
             r3 = Reminders(sqlite3.connect(path), clock=much_later)
-            self.assertIsNone(r3.startup())                                   # old ones: only marked
+            try:
+                self.assertIsNone(r3.startup())                                   # old ones: only marked
+            finally:
+                r3.conn.close()
 
     def test_create_never_raises(self):
         class Broken:

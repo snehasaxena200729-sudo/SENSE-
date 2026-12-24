@@ -60,7 +60,7 @@ def resolve(sub, name, base=None):
         return None
     folder = os.path.realpath(subdir(sub, base))
     path = os.path.realpath(os.path.join(folder, name))
-    if os.path.dirname(path) != folder:
+    if os.path.normcase(os.path.dirname(path)) != os.path.normcase(folder):
         return None
     return path
 

@@ -50,6 +50,11 @@ sense_memory.db-shm
 # Door/stairs model, downloaded automatically on first run
 yolov8n-oiv7.pt
 yolov8s-oiv7.pt
+yolov8m-oiv7.pt
+
+# Bigger object model for NVIDIA cards, downloaded automatically (hardware.py)
+yolo26m.pt
+*.torchscript
 
 # Face recognition models, downloaded automatically on first run (face_id.py)
 models/
@@ -61,3 +66,12 @@ mapping/home_layout.json
 mapping/home_layout_history/
 mapping/home_plan.local.json
 mapping/home_plan_history/
+
+# Local virtual environment
+.venv/
+
+# Original story artwork (large PNGs, not served)
+art_source/
+
+# Dashboard screenshots (may show the household's own data)
+docs/screens/

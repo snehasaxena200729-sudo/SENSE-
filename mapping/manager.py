@@ -126,9 +126,6 @@ class HomeMap:
             models.append(RoomModel(room["id"], room["name"], views))
         self.recogniser.set_rooms(models)
 
-    def taught_rooms(self):
-        return {rid: m.name for rid, m in self.recogniser.rooms.items()}
-
     def _features(self, frame):
         emb = self.embedder.embed(frame) if self.embedder is not None else None
         pts, des = orb_features(frame)
@@ -429,17 +426,6 @@ class HomeMap:
             return self.nav.progress()
         except Exception:              # noqa: BLE001
             return None
-
-    def report_room_size(self, room, width_m, depth_m, source="depth sensor"):
-        """Hook for a depth sensor: the real size of a room in metres (home_model.record_room_size).
-        The dashboard offers it to the guardian; the map changes only when they apply it."""
-        from .home_model import record_room_size
-        try:
-            record_room_size(room, width_m, depth_m, source)
-            return True
-        except Exception as e:         # noqa: BLE001
-            print(f"🏠 Room size not recorded ({e})")
-            return False
 
     @staticmethod
     def _layout_mtime():

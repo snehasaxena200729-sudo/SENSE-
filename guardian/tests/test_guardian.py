@@ -166,6 +166,7 @@ class UnknownDetectionTests(Base):
         self.assertGreater(q2, q1)
         self.assertEqual(self.photos(), [f"unknown_{rec}.jpg"])
 
+    @unittest.skipIf(os.name == "nt", "POSIX file mode bits do not apply on Windows")
     def test_photos_are_private(self):
         self.see(1, person(), 100.0, n=4)
         d = paths.subdir(paths.UNKNOWN_FACES, self.tmp)

@@ -124,7 +124,7 @@ class RealListener(unittest.TestCase):
         ns = {
             "sr": sr, "recognizer": recognizer, "ear_errors": ears, "voice_queue": q,
             "time": __import__("time"), "os": os, "print": lambda *a, **k: None,
-            "subprocess": Nothing(), "EARCON": "/no/such/earcon", "speech_rate": 180,
+            "subprocess": Nothing(), "platform_audio": Nothing(), "EARCON": "/no/such/earcon", "speech_rate": 180,
             "LISTEN_START_TIMEOUT_S": 1, "LISTEN_MAX_PHRASE_S": 1, "whisper_prompt": "",
             "language_config": FakeLanguageConfig(), "hindi_whisper": Nothing(),
             "WHISPER_JUNK": set(), "multilingual_commands": type("M", (), {"is_junk": staticmethod(lambda t: False)}),

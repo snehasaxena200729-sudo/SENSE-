@@ -35,7 +35,7 @@ If one is missing, start SENSE once **with Wi-Fi on** (step 3) and it downloads 
 ## 2. Camera and microphone (2 min)
 
 - [ ] Close Zoom / FaceTime / Photo Booth (they hold the camera).
-- [ ] `python3 hello_camera.py` shows your built-in camera picture. Press **q**.
+- [ ] `python3 tools/camera_speed.py` prints the camera's picture size and speed.
 - [ ] Microphone + Whisper, offline engine the app uses:
 
 ```bash

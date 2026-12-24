@@ -16,6 +16,7 @@ import subprocess
 import time
 
 import language_config
+import platform_audio
 from guardian import identify as G
 from guardian import live_status, paths, store as gstore
 from portal.db import table_exists
@@ -455,14 +456,12 @@ def set_privacy(ctx):
 
 
 def ping(ctx):
-    """Unchanged: a chime and a spoken line on the SENSE computer (macOS)."""
+    """A chime and a spoken line on the SENSE computer (macOS + Windows)."""
     try:
-        if os.path.exists("/System/Library/Sounds/Ping.aiff"):
-            subprocess.Popen(["afplay", "/System/Library/Sounds/Ping.aiff"], stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL)
-        subprocess.Popen(["say", "Caregiver pinged your device."], stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL)
-    except Exception:  # noqa: BLE001  (not a Mac)
+        platform_audio.play_earcon("alert")
+        subprocess.Popen(platform_audio.speak_command("Caregiver pinged your device.", 190),
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:  # noqa: BLE001
         pass
     gstore.set_setting(ctx.conn, "last_ping_ts", ctx.now)
     ctx.conn.commit()

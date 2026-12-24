@@ -54,7 +54,8 @@ class Weights(unittest.TestCase):
             open(os.path.join(d, "models", "household.pt"), "w").close()
             self.assertEqual(H.find_weights(env={}, root=d), os.path.join(d, "models", "household.pt"))
             self.assertEqual(H.find_weights(env={H.ENV_KEY: "x.pt"}, root=d), os.path.join(d, "x.pt"))
-            self.assertEqual(H.find_weights("/a/b.pt", env={H.ENV_KEY: "x.pt"}, root=d), "/a/b.pt")
+            given = os.path.join(os.path.abspath(d), "other", "b.pt")      # a full path is used as it is
+            self.assertEqual(H.find_weights(given, env={H.ENV_KEY: "x.pt"}, root=d), given)
 
     def test_missing_file_is_not_an_error(self):
         det, msg = H.create("/no/such/file.pt")

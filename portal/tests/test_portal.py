@@ -425,5 +425,66 @@ class WorkflowTests(PortalBase):
         self.assertEqual(self.c.req("POST", "/api/settings/speed", big)[0], 413)
 
 
+class StaticAndCSPComplianceTests(PortalBase):
+    """Prove no inline style, <style>, inline <script>, or remote assets exist."""
+
+    PORTAL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def test_no_inline_styles_scripts_or_remote_urls(self):
+        import re
+
+        index_path = os.path.join(self.PORTAL_DIR, "templates", "index.html")
+        with open(index_path, encoding="utf-8") as f:
+            html = f.read()
+
+        self.assertNotRegex(html, re.compile(r"<\s*style\b", re.I))
+        self.assertNotRegex(html, re.compile(r"\bstyle\s*=", re.I))
+        self.assertNotRegex(html, re.compile(r"\bon[a-z]+\s*=", re.I))
+        for m in re.finditer(r"<\s*script\b([^>]*)>", html, re.I):
+            self.assertRegex(m.group(1), re.compile(r"\bsrc\s*=", re.I), "inline <script> forbidden")
+        self.assertNotRegex(html, re.compile(r"https?://", re.I))
+        self.assertIn('/static/css/app.css', html)
+
+        static_dir = os.path.join(self.PORTAL_DIR, "static")
+        for dirpath, dirs, files in os.walk(static_dir):
+            dirs[:] = [d for d in dirs if d != "vendor"]      # three.js: links in its licence comments
+            for name in files:
+                if not name.endswith((".js", ".css")):
+                    continue
+                fpath = os.path.join(dirpath, name)
+                with open(fpath, encoding="utf-8") as f:
+                    text = f.read()
+                self.assertNotRegex(text, re.compile(r"<\s*style\b", re.I), fpath)
+                self.assertNotRegex(text, re.compile(r"\bstyle\s*=\s*['\"]", re.I), fpath)
+                self.assertNotRegex(text, re.compile(r"setAttribute\s*\(\s*['\"]style['\"]", re.I), fpath)
+                self.assertNotRegex(text, re.compile(r"\.style\.cssText\b", re.I), fpath)
+                self.assertNotRegex(text, re.compile(r"<\s*script\b", re.I), fpath)
+                self.assertNotRegex(
+                    text,
+                    re.compile(r"https?://(?!www\.w3\.org/2000/svg\b|localhost\b)", re.I),
+                    fpath,
+                )
+
+    def test_intro_art_and_fonts_exist_and_are_served(self):
+        c = self.client()
+        static_dir = os.path.join(self.PORTAL_DIR, "static")
+        urls = ["/static/css/app.css", "/static/css/intro.css", "/static/js/app.js", "/static/js/intro/intro.js"]
+        for sub in (("intro", "art"), ("vendor", "fonts")):
+            folder = os.path.join(static_dir, *sub)
+            urls += ["/static/" + "/".join(sub) + "/" + n for n in sorted(os.listdir(folder))
+                     if n.endswith((".webp", ".woff2"))]
+        self.assertGreater(len(urls), 8)
+        for url in urls:
+            st, body, hdrs = c.req("GET", url, raw=True)
+            self.assertEqual(st, 200, url)
+            self.assertTrue(len(body) > 0, url)
+            self.assertIn("default-src 'self'", hdrs.getheader("Content-Security-Policy", ""))
+
+    def test_intro_art_within_budget(self):
+        art = os.path.join(self.PORTAL_DIR, "static", "intro", "art")
+        total = sum(os.path.getsize(os.path.join(art, n)) for n in os.listdir(art))
+        self.assertLessEqual(total, int(2.5 * 1024 * 1024))
+
+
 if __name__ == "__main__":
     unittest.main()

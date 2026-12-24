@@ -22,14 +22,20 @@ Suggested rule: if "small" transcribes a 5-second question in more than about
 import argparse
 import gc
 import os
-import resource
 import sys
 import time
+
+try:
+    import resource
+except ImportError:
+    resource = None
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def rss_mb():
+    if resource is None:
+        return None
     r = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return r / (1024 * 1024) if sys.platform == "darwin" else r / 1024     # macOS: bytes, Linux: KB
 
@@ -127,7 +133,9 @@ def main():
         t2 = time.time()
         cache.clear()
         cmd = multilingual_commands.normalise(text)
-        print(f"{name:8} {t1 - t0:7.1f} {t2 - t1:13.1f} {rss_mb():12.0f}  {text!r} -> {cmd.text!r} ({cmd.status})")
+        rss = rss_mb()
+        rss_str = f"{rss:12.0f}" if rss is not None else "         n/a"
+        print(f"{name:8} {t1 - t0:7.1f} {t2 - t1:13.1f} {rss_str}  {text!r} -> {cmd.text!r} ({cmd.status})")
         gc.collect()
     print("\nPeak RSS only grows, so the number for each later model includes the earlier ones.")
 

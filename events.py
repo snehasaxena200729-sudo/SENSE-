@@ -105,10 +105,6 @@ class EventTracker:
             return old.get("zone") != new.get("zone")
         return abs(spatial.wrap_angle(a - b)) > self.MOVE_THRESHOLD_DEG
 
-    def state_of(self, name):
-        st = self.items.get(name)
-        return st["state"] if st else None
-
     @staticmethod
     def _event(kind, name, obs, ts):
         return {

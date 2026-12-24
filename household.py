@@ -93,7 +93,7 @@ def find_weights(cli_path=None, env=None, root=HERE):
             p = os.path.expanduser(p)
             return p if os.path.isabs(p) else os.path.join(root, p)
     for c in CANDIDATES:
-        p = os.path.join(root, c)
+        p = os.path.join(root, *c.split("/"))
         if os.path.isfile(p):
             return p
     return None

@@ -20,6 +20,7 @@ second run can test what SENSE remembers after a restart.
 clip's frame rate, like a camera: SENSE's timing logic (gaps, trends, cooldowns)
 works in seconds, and an unpaced run squeezes a 2 s gap into a fraction of that.
 """
+import asyncio  # noqa: F401  before subprocess.Popen is replaced below: on Windows asyncio subclasses it
 import json
 import os
 import runpy
@@ -67,7 +68,10 @@ def rss_mb():
                     return int(line.split()[1]) / 1024.0
     except OSError:
         pass
-    import resource
+    try:
+        import resource
+    except ImportError:
+        return None
     r = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return r / (1024.0 * 1024.0) if sys.platform == "darwin" else r / 1024.0
 
@@ -81,6 +85,12 @@ sr.Recognizer = _Recognizer
 sr.Microphone = object
 sr.WaitTimeoutError = TimeoutError
 sys.modules["speech_recognition"] = sr
+
+import platform_audio  # noqa: E402
+_real_speak_command = platform_audio.speak_command
+def _smoke_speak_command(text, rate_wpm, voice=None, platform=None):
+    return _real_speak_command(text, rate_wpm, voice=voice, platform="darwin")
+platform_audio.speak_command = _smoke_speak_command
 
 class _FakeProc:
     def poll(self):
@@ -113,6 +123,8 @@ class _LoopingCapture:
             wait = self.t0 + self.k / fps - time.perf_counter()
             if wait > 0:
                 time.sleep(wait)       # never faster than a real camera
+            else:                      # late (models loading, a slow frame): a camera does not hurry to catch up
+                self.t0 -= wait
         ok, frame = self.cap.read()
         if not ok and flags["--loop"] and isinstance(self.src, str):
             self.cap.release()
@@ -159,7 +171,9 @@ def _wait(*a, **k):
                 cd = o.current_distance(time.time())
                 objs.append([tr_name[:5], o.oid, o.cls, None if cd is None else round(cd, 2),
                              bool(o.approaching(time.time())), o.armed, o.hits])
-        samples.append({"frame": state["n"], "rss_mb": round(rss_mb(), 1), "sizes": sizes, "objects": objs,
+        rss = rss_mb()
+        samples.append({"frame": state["n"], "rss_mb": None if rss is None else round(rss, 1),
+                        "sizes": sizes, "objects": objs,
                         "threads": __import__("threading").active_count()})
     return ord("q") if state["n"] >= max_frames else -1
 cv2.waitKey = _wait

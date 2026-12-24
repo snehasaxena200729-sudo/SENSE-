@@ -5,10 +5,12 @@ import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import camera_guard  # noqa: E402
+import latest_frame  # noqa: E402
 from camera_guard import CameraGuard  # noqa: E402
 from latest_frame import LatestFrameStream, StreamReport, window_size  # noqa: E402
 
@@ -52,6 +54,19 @@ class TestLatestFrame(unittest.TestCase):
         for e in self.hangs:                           # let the reading thread finish
             e.set()
         stream.release()
+
+    def test_picture_time_for_the_obstacle_check(self):
+        s = self.stream(Phone(1, then_hang=self.hang()))
+        self.assertIsNone(s.frame_time)
+        self.assertEqual(s.wait_first(2.0), (True, 0))
+        self.assertAlmostEqual(s.frame_time, time.time(), delta=1.0)
+
+    def test_a_phone_address_gets_the_reconnecting_reader(self):
+        with mock.patch.object(latest_frame, "open_stream", lambda url: Phone(1, then_hang=self.hang())):
+            s = latest_frame.open_live("http://192.168.1.20:8080/video", None)
+            self.addCleanup(self.close, s)
+            self.assertIsInstance(s, LatestFrameStream)
+            self.assertEqual(s.wait_first(2.0), (True, 0))
 
     def test_slow_reader_gets_the_newest_picture_once(self):
         s = self.stream(Phone(50, then_hang=self.hang()), wait_s=0.05)
