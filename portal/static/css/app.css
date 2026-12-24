@@ -143,12 +143,14 @@ main:focus-visible { outline: none; }
 
 /* ------------------------------------------------------------- the moment (Now page) */
 .moment { position: relative; overflow: hidden; display: flex; min-height: min(600px, 74vh); background: var(--marigold); }
-.moment-words { position: relative; z-index: 2; flex: 0 1 610px; padding: 24px 24px 34px var(--pad); display: flex; flex-direction: column; min-width: 0; }
+.moment-words { position: relative; z-index: 2; flex: 0 1 min(610px, 43%); padding: 24px 24px 34px var(--pad); display: flex; flex-direction: column; min-width: 0; }
 .moment-status { display: flex; flex-wrap: wrap; gap: 8px; }
 .moment h1 { font-size: clamp(42px, 4.7vw, 68px); line-height: .96; letter-spacing: -.015em; margin: auto 0 10px; padding-top: 28px; }
 .moment .sub { font-size: 19px; margin-bottom: 20px; }
 .moment-scene { position: absolute; inset: 0 0 0 auto; width: 66%; }
-.moment-scene svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* Sized by width only, so on a narrower window the picture shrinks instead of sliding under the
+   words. The wall is painted well above the frame and fills what is left over. */
+.moment-scene svg { position: absolute; inset: auto 0 0; width: 100%; height: auto; aspect-ratio: 860 / 560; overflow: visible; }
 .layer { position: absolute; inset: 0; transition: transform .25s ease-out; pointer-events: none; will-change: transform; }
 .moment-fade { position: absolute; inset: 0; background: linear-gradient(90deg, var(--marigold) 34%, rgba(243, 189, 85, 0) 49%); }
 .moment-actions { position: absolute; z-index: 3; top: 24px; right: calc(var(--pad) + 114px); }
@@ -567,6 +569,7 @@ ol.muted { margin: 0; padding-left: 22px; }
   .timeline.split { columns: 1; }
   .moment { flex-direction: column; }
   .moment-scene { position: relative; order: 2; width: 100%; height: clamp(300px, 56vw, 500px); }
+  .moment-scene svg { inset: 0; height: 100%; aspect-ratio: auto; overflow: hidden; }
   .moment-words { display: contents; }
   .moment-status, .moment h1, .moment .sub { margin-left: 16px; margin-right: 16px; }
   .moment-status { margin-top: 16px; }

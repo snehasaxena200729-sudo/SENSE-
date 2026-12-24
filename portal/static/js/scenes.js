@@ -33,7 +33,7 @@ const plant = (x, y, s = 1) => `<g transform="translate(${x} ${y}) scale(${s})">
 function room(u) {
   let lines = '';
   for (let i = -6; i < 14; i++) lines += `<path d="M${430 + (i - 3) * 70} 390L${430 + (i - 3) * 170} 560"/>`;
-  return `<rect y="-240" width="860" height="800" fill="#f6cd7c"/><g filter="url(#w${u})"><rect x="-20" y="-240" width="900" height="630" fill="#f0b448"/><circle cx="640" cy="110" r="190" fill="#f8d68c"/></g>
+  return `<rect y="-1400" width="860" height="1960" fill="#f6cd7c"/><g filter="url(#w${u})"><rect x="-20" y="-640" width="900" height="1030" fill="#f0b448"/><circle cx="640" cy="110" r="190" fill="#f8d68c"/></g>
 <rect y="390" width="860" height="170" fill="#e0a27c"/><g filter="url(#w${u})"><rect x="-20" y="390" width="900" height="200" fill="#d9956c"/></g>
 <g filter="url(#l${u})" stroke="#b8744c" stroke-width="1.6" opacity=".7">${lines}<path d="M0 390H860" stroke="#a9643f" stroke-width="4"/></g>`;
 }
@@ -110,7 +110,7 @@ export function restingScene({ asleep = false, night = false, upright = false } 
 <path d="M556 330V150a74 74 0 0 1 148 0V330Z" fill="${sky}" stroke="${CLAY}" stroke-width="9"/>${night
     ? '<circle cx="650" cy="146" r="22" fill="#fff3c9"/><circle cx="641" cy="140" r="20" fill="#46506a"/><circle cx="596" cy="130" r="2.5" fill="#fff3c9"/><circle cx="612" cy="186" r="2" fill="#fff3c9"/><circle cx="676" cy="196" r="2.5" fill="#fff3c9"/>'
     : '<circle cx="650" cy="156" r="26" fill="#f0934a"/>'}<g filter="url(#w${u})"><path d="M562 326V270Q600 220 640 262T698 250V326Z" fill="${night ? '#5d6a4c' : LEAF}"/></g><path d="M630 78V330M556 215H704" stroke="${CLAY}" stroke-width="5"/><path d="M530 60Q560 200 520 350H560Q576 200 566 60ZM730 60Q700 200 740 350H700Q684 200 694 60Z" fill="#d97b52"/>
-<ellipse cx="430" cy="486" rx="410" ry="64" fill="#f6dca4"/><ellipse cx="430" cy="486" rx="370" ry="52" fill="none" stroke="${CLAY}" stroke-width="5"/>${plant(800, 440, 1.5)}${asleep ? '' : `<circle cx="330" cy="240" r="210" fill="url(#g${u})"/>`}${asleep ? '<rect width="860" height="560" fill="#b9a68a" opacity=".42"/>' : ''}`);
+<ellipse cx="430" cy="486" rx="410" ry="64" fill="#f6dca4"/><ellipse cx="430" cy="486" rx="370" ry="52" fill="none" stroke="${CLAY}" stroke-width="5"/>${plant(800, 440, 1.5)}${asleep ? '' : `<circle cx="330" cy="240" r="210" fill="url(#g${u})"/>`}${asleep ? '<rect y="-1400" width="860" height="1960" fill="#b9a68a" opacity=".42"/>' : ''}`);
   const dog = parse(view, `<ellipse cx="642" cy="497" rx="96" ry="9" fill="#8a4a2a" opacity=".2"/><image class="sc-breathe" href="${ART}/dog_rest.webp" x="540" y="390" width="205" height="110"/>`);
   const f = `s${++count}`;
   const voice = asleep ? '' : `<g class="sc-voice" fill="none" stroke="${PAPER}" stroke-width="5" stroke-linecap="round"><path d="M342 172q-11 19 0 38"/><path d="M326 160q-19 31 0 62"/><path d="M310 148q-27 43 0 86"/></g>`;
