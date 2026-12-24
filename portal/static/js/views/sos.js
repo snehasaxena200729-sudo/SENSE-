@@ -1,7 +1,7 @@
 // Emergency: raise or end an SOS, see whether the alert reached you, look at the photo, and
 // go back over earlier ones. During an emergency the top of the page turns red.
 import * as api from '../api.js';
-import { h, icon, mount, redraw, changes, loading, errorState, empty, section, badge, ago, clock, dateTime, toast, confirmDialog, modal } from '../ui.js';
+import { h, icon, mount, redraw, changes, loading, errorState, empty, section, wide, badge, ago, clock, dateTime, toast, confirmDialog, modal } from '../ui.js';
 import { the, cap } from '../words.js';
 import { arrive } from '../motion.js';
 
@@ -39,9 +39,9 @@ export default function sos(el, app) {
   function draw() {
     const active = data.alerts.filter((a) => a.status === 'ACTIVE');
     redraw(el, active.length ? alarm(active) : calm(),
-      h('div', { class: 'page-body stack loose' },
-        active.length ? h('div', { class: 'grid sos-layout' }, where(active[0]), done(active[0])) : null,
-        h('div', { class: 'grid sos-layout' }, history(), reach())));
+      h('div', { class: 'page-body' },
+        active.length ? wide(where(active[0]), done(active[0])) : null,
+        wide(history(), reach())));
   }
 
   // ---------------------------------------------------------------- top of the page
@@ -70,7 +70,7 @@ export default function sos(el, app) {
 
   // ---------------------------------------------------------------- during an emergency
   function where(a) {
-    if (!plan) return section('Where', null, h('p', {}, a.room ? cap(`${the(a.room)}.`) : 'Sense didn’t know the room.'));
+    if (!plan) return section('Where', null, h('p', {}, a.room ? cap(`${the(a.room)}.`) : 'Sense didn’t know the room.'), null, 'home rose');
     const rooms = plan.rooms.map((r) => ({ name: r.name, here: a.room && r.name.toLowerCase() === a.room.toLowerCase(), ...plan.layout.rooms[r.key] }));
     const x0 = Math.min(...rooms.map((r) => r.x)), x1 = Math.max(...rooms.map((r) => r.x + r.w));
     const y0 = Math.min(...rooms.map((r) => r.y)), y1 = Math.max(...rooms.map((r) => r.y + r.h));
@@ -87,7 +87,7 @@ export default function sos(el, app) {
       svg.append(make('rect', { x: r.x, y: -(r.y + r.h), width: r.w, height: r.h, ...cls }),
         make('text', { x: r.x + r.w / 2, y: -(r.y + r.h / 2) + 0.25, ...cls }, cap(r.name)));
     }
-    return section(a.room ? cap(the(a.room)) : 'Room not known', 'Where Sense thinks they were', svg);
+    return section(a.room ? cap(the(a.room)) : 'Room not known', 'Where Sense thinks they were', svg, null, 'home rose');
   }
 
   function done(a) {
@@ -95,7 +95,7 @@ export default function sos(el, app) {
     if (a.has_snapshot) rows.push(['', 'Took one photo', 'Kept on the Sense computer and sent only to you']);
     for (const line of deliveryLines(a)) rows.push(['', line[0], line[1]]);
     return section('What Sense has done', null, h('ul', { class: 'timeline' }, rows.map(([t, what, more]) => h('li', {},
-      h('span', { class: 't' }, t), h('span', {}, h('strong', {}, what), h('br'), h('span', { class: 'muted' }, more))))));
+      h('span', { class: 't' }, t), h('span', {}, h('strong', {}, what), h('br'), h('span', { class: 'muted' }, more))))), null, 'check sage');
   }
 
   function deliveryLines(a) {
@@ -116,13 +116,13 @@ export default function sos(el, app) {
       c.any_ready ? null : h('div', { class: 'notice warn' }, 'Nobody gets a message yet. ', h('a', { href: '#/settings' }, 'Set up Telegram or SMS')),
       h('div', { class: 'list' }, line('Telegram', c.telegram.ready, `chat ${c.telegram.chat_id || ''}`), line('SMS', c.sms.ready, c.sms.to)),
       h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', disabled: !c.any_ready, onclick: test }, 'Send a test message'),
-        h('a', { href: '#/settings' }, 'Change this'))));
+        h('a', { class: 'btn ghost', href: '#/settings' }, 'Change this'))), null, 'send sage');
   }
 
   const canRetry = (a) => ['FAILED', 'NOT_CONFIGURED'].includes(a.delivery_status) && a.status === 'ACTIVE';
 
   function history() {
-    if (!data.alerts.length) return section('Earlier alerts', null, empty('None so far', 'Every SOS is listed here, with whether the alert reached you.'));
+    if (!data.alerts.length) return section('Earlier alerts', null, empty('None so far', 'Every SOS is listed here, with whether the alert reached you.'), null, 'history marigold');
     return section('Earlier alerts', null, h('div', { class: 'list' }, data.alerts.map((a) => {
       const [txt, tone] = DELIVERY[a.delivery_status] || [a.delivery_status, ''];
       const more = deliveryLines(a).filter((l) => l[1]).map((l) => `${l[0]}. ${l[1]}`).join(' ');
@@ -133,7 +133,7 @@ export default function sos(el, app) {
         badge(txt, tone),
         a.has_snapshot ? h('button', { class: 'btn', type: 'button', onclick: () => showSnapshot(a) }, 'Photo') : null,
         canRetry(a) ? h('button', { class: 'btn', type: 'button', onclick: () => retry(a) }, 'Send again') : null);
-    })));
+    })), null, 'history marigold');
   }
 
   function showSnapshot(a) {

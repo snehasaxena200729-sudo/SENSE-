@@ -1,10 +1,12 @@
 // The story shown before the dashboard: a painted walk with a guide dog. It
 // shows no household data, so it is safe before sign-in. It never stands in the
 // way of an emergency: `shouldStop` is asked while it plays.
-import { h, mount } from '../ui.js';
+import { h, icon, mount } from '../ui.js';
 import { STOPS } from './story.js';
+import { createSound } from './sound.js';
 
 const SEEN = 'sense.intro.seen';
+const MUTED = 'sense.intro.muted';
 
 export function introSeen() {
   try { return localStorage.getItem(SEEN) === '1'; } catch (e) { return false; }
@@ -40,9 +42,10 @@ export async function playIntro({ shouldStop } = {}) {
   const dots = h('div', { class: 'intro-dots', 'aria-hidden': 'true' }, STOPS.map(() => h('span')));
   const restart = h('button', { class: 'intro-link', type: 'button' }, 'Start over');
   const skip = h('button', { class: 'intro-link', type: 'button' }, 'Skip story');
+  const listen = h('button', { class: 'intro-link intro-sound', type: 'button' });
   const overlay = h('div', { class: 'intro', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'intro-heading' },
     world,
-    h('header', { class: 'intro-bar' }, restart, h('span', { class: 'intro-brand' }, 'SENSE'), skip),
+    h('header', { class: 'intro-bar' }, restart, h('span', { class: 'intro-brand' }, 'SENSE'), h('div', { class: 'intro-right' }, listen, skip)),
     words,
     h('footer', { class: 'intro-foot' }, next, dots));
   document.body.append(overlay);
@@ -55,6 +58,24 @@ export async function playIntro({ shouldStop } = {}) {
   let closed = false;
   let done;
   const finished = new Promise((resolve) => { done = resolve; });
+
+  // Browsers allow sound only after a first click, so the music comes in with "Begin the walk".
+  const sound = createSound();
+  let muted = false;
+  try { muted = localStorage.getItem(MUTED) === '1'; } catch (e) { /* private browsing */ }
+  function showSound() {
+    mount(listen, icon(muted ? 'mute' : 'volume', 'sm'), muted ? 'Sound off' : 'Sound on');
+    listen.setAttribute('aria-label', muted ? 'Turn the music on' : 'Turn the music off');
+  }
+  listen.classList.toggle('intro-hidden', !sound);
+  listen.addEventListener('click', () => {
+    muted = !muted;
+    try { localStorage.setItem(MUTED, muted ? '1' : '0'); } catch (e) { /* private browsing */ }
+    showSound();
+    if (muted) sound.stop(); else sound.play(index);
+  });
+  showSound();
+  if (sound && !muted && navigator.userActivation && navigator.userActivation.isActive) sound.play(0);   // opened with a click
 
   function write() {
     const s = STOPS[index];
@@ -74,6 +95,7 @@ export async function playIntro({ shouldStop } = {}) {
     overlay.classList.add('intro-moving');
     await new Promise((resolve) => setTimeout(resolve, still ? 0 : 450));
     write();
+    if (sound && !muted) sound.play(i);
     if (stage) await stage.go(i, options);
     overlay.classList.remove('intro-moving');
     busy = false;
@@ -85,6 +107,7 @@ export async function playIntro({ shouldStop } = {}) {
     closed = true;
     markSeen();
     clearInterval(watch);
+    if (sound) sound.close();
     overlay.classList.add('intro-leaving');
     setTimeout(() => {
       if (stage) stage.dispose();

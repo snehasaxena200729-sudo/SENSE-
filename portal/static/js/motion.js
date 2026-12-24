@@ -1,19 +1,40 @@
-// Small movements: a ring that follows the mouse, a ripple where a button is pressed, pictures that
-// shift a little with the pointer. All of it is off when the computer asks for less motion.
-import { h } from './ui.js';
+// Small movements: buttons that fill from the pointer, press down, and show that they are working;
+// the patch that slides between options; pictures that shift a little with the pointer.
+// The cursor itself is a picture set in app.css, so the computer moves it and it never lags.
+// All of it is off when the computer asks for less motion.
+import { h, icon } from './ui.js';
 
 const still = window.matchMedia('(prefers-reduced-motion: reduce)');
 const mouse = window.matchMedia('(hover: hover) and (pointer: fine)');
-const PRESSABLE = 'a, button, select, summary, label, [role="switch"], input[type="checkbox"], input[type="radio"]';
-const RIPPLE = '.btn, .chip';
+const OPTIONS = '.segmented, .subnav';
+const CHOSEN = '[aria-pressed="true"], [aria-current="page"]';
+
+let clicked = null;      // the button whose click is being handled right now
 
 export function startMotion() {
+  document.addEventListener('pointerover', aim, { passive: true });
+  document.addEventListener('pointerout', aim, { passive: true });
   document.addEventListener('pointerdown', ripple);
-  if (mouse.matches) ring();
+  document.addEventListener('click', (e) => {
+    clicked = e.target.closest('.btn');
+    setTimeout(() => { clicked = null; });
+    slide(e);
+  }, true);
+}
+
+const buttonAt = (e) => (e.target.closest ? e.target.closest('.btn') : null);
+
+// The colour comes in where the pointer enters a button, and leaves where it goes out.
+function aim(e) {
+  const el = buttonAt(e);
+  if (!el || (e.relatedTarget instanceof Node && el.contains(e.relatedTarget))) return;
+  const box = el.getBoundingClientRect();
+  el.style.setProperty('--x', `${e.clientX - box.left}px`);
+  el.style.setProperty('--y', `${e.clientY - box.top}px`);
 }
 
 function ripple(e) {
-  const el = e.target.closest && e.target.closest(RIPPLE);
+  const el = e.target.closest('.btn, .chip');
   if (!el || el.disabled || still.matches) return;
   const box = el.getBoundingClientRect();
   const size = 2.2 * Math.max(box.width, box.height);
@@ -25,44 +46,64 @@ function ripple(e) {
   el.append(drop);
 }
 
-// The normal cursor stays; the ring trails it and opens over things that can be pressed.
-function ring() {
-  const el = h('div', { class: 'cursor-ring', 'aria-hidden': 'true' }, h('i'));
-  document.body.append(el);
-  let x = 0, y = 0, tx = 0, ty = 0, frame = 0;
-  const step = () => {
-    x += (tx - x) * 0.22;
-    y += (ty - y) * 0.22;
-    el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
-    frame = Math.abs(tx - x) + Math.abs(ty - y) > 0.2 ? requestAnimationFrame(step) : 0;
-  };
-  document.addEventListener('pointermove', (e) => {
-    if (e.pointerType !== 'mouse') return;
-    tx = e.clientX;
-    ty = e.clientY;
-    const t = e.target instanceof Element ? e.target : null;
-    const quiet = still.matches || !t || t.closest('.intro, .homemap-stage, .homemap-import-pic, .input');
-    if (!el.classList.contains('on')) { x = tx; y = ty; }
-    el.classList.toggle('on', !quiet);
-    el.classList.toggle('over', Boolean(t && t.closest(PRESSABLE)));
-    if (!frame) frame = requestAnimationFrame(step);
-  }, { passive: true });
-  document.addEventListener('pointerdown', () => el.classList.add('down'));
-  for (const name of ['pointerup', 'pointercancel']) document.addEventListener(name, () => el.classList.remove('down'));
-  document.documentElement.addEventListener('pointerleave', () => el.classList.remove('on'));
+// The dark patch behind the chosen option travels from the old choice to the new one.
+function slide(e) {
+  const group = e.target.closest(OPTIONS);
+  const old = group && group.querySelector(CHOSEN);
+  if (!old || still.matches) return;
+  const from = old.getBoundingClientRect();
+  requestAnimationFrame(() => requestAnimationFrame(() => {       // after the page has marked the new choice
+    const now = group.isConnected && group.querySelector(CHOSEN);
+    if (!now) return;
+    const to = now.getBoundingClientRect();
+    if (!to.width || Math.abs(to.left - from.left) + Math.abs(to.top - from.top) < 2) return;
+    now.animate([
+      { transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scaleX(${from.width / to.width})` },
+      { transform: 'none' },
+    ], { duration: 380, easing: 'cubic-bezier(.3, 1.2, .5, 1)', pseudoElement: '::before' });
+  }));
+}
+
+// Every save goes through here (api.watchPosts): the pressed button shows a turning ring while
+// Sense answers, then a tick. Quick answers skip the ring, so nothing flickers.
+export function showProgress(answer) {
+  const btn = clicked;
+  if (!btn || !btn.isConnected) return;
+  const mark = h('span', { class: 'btn-mark', 'aria-hidden': 'true' });
+  const wait = setTimeout(() => {
+    btn.classList.add('busy');
+    btn.setAttribute('aria-busy', 'true');
+    mark.replaceChildren(h('span', { class: 'btn-ring' }));
+    btn.append(mark);
+  }, 160);
+  const clear = () => { btn.classList.remove('busy', 'done'); mark.remove(); };
+  answer.then(() => {
+    clearTimeout(wait);
+    btn.removeAttribute('aria-busy');
+    btn.classList.remove('busy');
+    btn.classList.add('done');
+    mark.replaceChildren(icon('check'));
+    btn.append(mark);
+    setTimeout(clear, 1000);
+  }, () => { clearTimeout(wait); btn.removeAttribute('aria-busy'); clear(); });
 }
 
 // Layers with data-depth move by that many pixels as the pointer crosses the picture.
 export function parallax(box) {
   if (!mouse.matches || still.matches) return;
-  box.addEventListener('pointermove', (e) => {
-    const r = box.getBoundingClientRect();
-    const dx = (e.clientX - r.left) / r.width - 0.5;
-    const dy = (e.clientY - r.top) / r.height - 0.5;
+  let frame = 0, at = null;
+  const shift = () => {
+    frame = 0;
+    const dx = at.x / box.offsetWidth - 0.5;
+    const dy = (at.y + window.scrollY - box.offsetTop) / box.offsetHeight - 0.5;
     for (const layer of box.querySelectorAll('[data-depth]')) {
       const d = Number(layer.dataset.depth);
-      layer.style.transform = `translate(${(-dx * d).toFixed(1)}px, ${(-dy * d * 0.4).toFixed(1)}px)`;
+      layer.style.transform = `translate3d(${(-dx * d).toFixed(1)}px, ${(-dy * d * 0.4).toFixed(1)}px, 0)`;
     }
+  };
+  box.addEventListener('pointermove', (e) => {
+    at = { x: e.clientX, y: e.clientY };
+    if (!frame) frame = requestAnimationFrame(shift);
   }, { passive: true });
 }
 

@@ -1,13 +1,13 @@
 // Settings: how Sense speaks, where emergency alerts go, payments, privacy and the
 // guardian's own account.
 import * as api from '../api.js';
-import { h, icon, mount, pageHead, loading, errorState, section, badge, toast, title } from '../ui.js';
+import { h, icon, mount, pageHead, loading, errorState, section, row, badge, toast, title } from '../ui.js';
 import { headArt } from '../scenes.js';
 import { many } from '../words.js';
 import { arrive } from '../motion.js';
 
 export default function settings(el) {
-  const body = h('div', { class: 'page-body stack loose' }, loading());
+  const body = h('div', { class: 'page-body' }, loading());
   let first = true;
   mount(el, pageHead({ tone: 'settings', heading: 'Settings', sub: 'How Sense speaks, who it alerts, and what it keeps.', art: headArt('settings') }).el, body);
 
@@ -15,10 +15,10 @@ export default function settings(el) {
     let s;
     try { s = await api.get('/api/settings'); } catch (e) { mount(body, errorState(e.message, load)); return; }
     const rows = [
-      h('div', { class: 'grid cols-2' }, speechCard(s), privacyCard(s)),
+      row(speechCard(s), privacyCard(s)),
       notificationsCard(s.sos),
-      h('div', { class: 'grid cols-2' }, upiCard(), trustedCard()),
-      h('div', { class: 'grid cols-2' }, accountCard(s))];
+      trustedCard(),
+      row(upiCard(), accountCard(s))];
     mount(body, rows);
     if (first) arrive(rows);
     first = false;
@@ -59,7 +59,7 @@ export default function settings(el) {
       catch (e) { toast(e.message, 'error'); }
     }
     refresh();
-    return section('Payments on their phone', null, box);
+    return section('Payments on their phone', null, box, null, 'phone marigold');
   }
 
   // ---------------------------------------------------------------- UPI scam guard (upi/guard.py)
@@ -79,17 +79,17 @@ export default function settings(el) {
               t.source === 'voice' ? 'added by voice' : null].filter(Boolean).join(', '))),
           h('button', { class: 'btn ghost', type: 'button', 'aria-label': `Remove ${t.label}`, onclick: () => remove(t.id) }, 'Remove'))))
         : h('p', { class: 'muted small' }, 'Nobody added yet.');
-      mount(box,
+      mount(box, h('div', { class: 'halves' }, h('div', { class: 'stack' },
         h('p', { class: 'muted small' }, 'Sense checks every QR code against this list and past payments. It warns out loud about fake stickers, “refund” or “prize” codes, odd amounts and paying twice. A code that looks like a scam stays off the phone until they say “send it anyway”.'),
         h('p', { class: 'muted small' }, 'By voice: “Pay Mom 500”, or “Trust this shop” after a scan.'),
-        rows,
-        h('form', { class: 'stack', onsubmit: add },
+        rows),
+        h('form', { class: 'stack', onsubmit: add }, h('h3', {}, 'Add someone'),
           h('div', { class: 'grid cols-2' },
             h('div', { class: 'field' }, h('label', { for: 'tp-label' }, 'The name they say'), label),
             h('div', { class: 'field' }, h('label', { for: 'tp-vpa' }, 'UPI ID'), vpa),
             h('div', { class: 'field' }, h('label', { for: 'tp-phone' }, 'or phone number'), phone),
             h('div', { class: 'field' }, h('label', { for: 'tp-name' }, 'Name on their account'), bank)),
-          h('div', { class: 'row' }, h('button', { class: 'btn', type: 'submit' }, 'Add to the list'))));
+          h('div', { class: 'row' }, h('button', { class: 'btn', type: 'submit' }, 'Add to the list')))));
     }
     async function add(ev) {
       ev.preventDefault();
@@ -105,7 +105,7 @@ export default function settings(el) {
       catch (e) { toast(e.message, 'error'); }
     }
     refresh();
-    return section('People and shops they pay', 'So Sense can spot a fake code', box);
+    return section('People and shops they pay', 'So Sense can spot a fake code', box, null, 'shield sage');
   }
 
   // ---------------------------------------------------------------- account
@@ -127,11 +127,13 @@ export default function settings(el) {
     }
     return section('Your account', `Signed in as ${s.username}`, h('form', { class: 'stack', onsubmit: submit },
       h('div', { class: 'field' }, h('label', { for: 'pw-cur' }, 'Current password'), cur),
-      h('div', { class: 'field' }, h('label', { for: 'pw-new' }, 'New password'), nw, h('div', { class: 'help' }, 'At least 10 characters.')),
-      h('div', { class: 'field' }, h('label', { for: 'pw-new2' }, 'New password again'), nw2),
+      h('div', { class: 'grid cols-2' },
+        h('div', { class: 'field' }, h('label', { for: 'pw-new' }, 'New password'), nw),
+        h('div', { class: 'field' }, h('label', { for: 'pw-new2' }, 'New password again'), nw2)),
+      h('div', { class: 'help muted small' }, 'At least 10 characters.'),
       h('div', { class: 'row' }, btn),
       h('p', { class: 'muted small' }, 'You are signed out after 2 hours without use, or 12 hours at most. Five wrong passwords lock sign-in for 15 minutes. To add another guardian, run ',
-        h('span', { class: 'mono' }, 'python -m portal.auth set-password <name>'), ' on the Sense computer.')));
+        h('span', { class: 'mono' }, 'python -m portal.auth set-password <name>'), ' on the Sense computer.')), null, 'users blush');
   }
 
   // ---------------------------------------------------------------- speech
@@ -147,7 +149,7 @@ export default function settings(el) {
       h('div', { class: 'field' }, h('strong', {}, 'Language'), lang,
         h('div', { class: 'help' }, 'They can also say “Hindi mode” or “English mode”. Hindi needs the Mac voice called Lekha. Anything Sense can’t say in Hindi, some safety warnings included, is said in English.')),
       h('div', { class: 'field' }, h('strong', {}, 'How much it talks'), h('div', {}, badge({ quiet: 'Quiet', normal: 'Normal', verbose: 'Talkative' }[s.alert_level] || title(s.alert_level))),
-        h('div', { class: 'help' }, 'Changed by voice: “Be quiet”, “Normal mode” or “Talk more”. Safety warnings are always spoken.'))));
+        h('div', { class: 'help' }, 'Changed by voice: “Be quiet”, “Normal mode” or “Talk more”. Safety warnings are always spoken.'))), null, 'volume marigold');
   }
 
   async function setSpeed(mode) {
@@ -206,6 +208,7 @@ export default function settings(el) {
         cfg.telegram.token_set ? h('button', { class: 'btn ghost', type: 'button', onclick: () => clearAll(['telegram_bot_token', 'telegram_chat_id']) }, 'Remove') : null));
     const sms = h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); save({ twilio_account_sid: sid, twilio_auth_token: tok, twilio_from: from, twilio_to: to }); } },
       h('div', { class: 'row' }, h('h3', {}, 'SMS, through Twilio (optional)'), cfg.sms.ready ? badge('Ready', 'ok') : badge('Off', '')),
+      h('p', { class: 'muted small' }, 'A text message as well, for when the internet is down on your phone. You need a Twilio account, which charges for each message.'),
       h('div', { class: 'grid cols-2' },
         h('div', { class: 'field' }, h('label', { for: 'tw-sid' }, 'Account SID'), sid),
         h('div', { class: 'field' }, h('label', { for: 'tw-tok' }, 'Auth token'), tok),
@@ -215,7 +218,7 @@ export default function settings(el) {
         cfg.sms.account_set ? h('button', { class: 'btn ghost', type: 'button', onclick: () => clearAll(['twilio_account_sid', 'twilio_auth_token', 'twilio_from', 'twilio_to']) }, 'Remove') : null));
     return section('Emergency alerts', 'Where you hear about an SOS', h('div', { class: 'stack' },
       h('p', { class: 'muted' }, 'In an emergency, Sense sends one message and one photo to these contacts. Nothing else leaves the house. What you save here stays on the Sense computer.'),
-      envNote, h('div', { class: 'grid cols-2' }, tg, sms)));
+      envNote, h('div', { class: 'halves' }, tg, sms)), null, 'bell rose');
   }
 
   // ---------------------------------------------------------------- privacy
@@ -235,7 +238,7 @@ export default function settings(el) {
         h('div', {}, h('dt', {}, 'Photos of visitors'), h('dd', {}, String(p.unknown_faces))),
         h('div', {}, h('dt', {}, 'Photos from emergencies'), h('dd', {}, String(p.sos_snapshots))),
         h('div', {}, h('dt', {}, 'Kept on'), h('dd', {}, s.privacy.stored_on))),
-      h('p', { class: 'muted small' }, 'Recognising faces and things happens on the Sense computer, without the internet. A person’s photos are deleted when you remove them.')));
+      h('p', { class: 'muted small' }, 'Recognising faces and things happens on the Sense computer, without the internet. A person’s photos are deleted when you remove them.')), null, 'shield sage');
   }
 
   load();

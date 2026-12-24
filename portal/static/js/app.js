@@ -3,7 +3,7 @@
 
 import * as api from './api.js';
 import { h, icon, mount, toast, ago, clock } from './ui.js';
-import { startMotion } from './motion.js';
+import { startMotion, showProgress } from './motion.js';
 import { the } from './words.js';
 import { renderLogin } from './views/login.js';
 import { introSeen, playIntro } from './intro/intro.js';
@@ -213,4 +213,5 @@ function showBanner() {
 }
 
 startMotion();
+api.watchPosts(showProgress);
 start();

@@ -51,14 +51,20 @@ export default function people(el) {
     }
     const older = data.older_snapshots.length ? section('Older photos',
       'Saved by an earlier version, without face details, so they can’t be named. Delete them when you like.',
-      h('div', { class: 'grid cols-3 tight' }, data.older_snapshots.map((r) => h('article', { class: 'person-card' },
+      h('div', { class: 'grid cols-3' }, data.older_snapshots.map((r) => h('article', { class: 'person-card' },
         photo(r.snapshot_url, 'Older photo'), h('div', { class: 'muted' }, `${dateTime(r.timestamp)}, ${r.room === 'Unknown' ? 'room not known' : r.room}`),
-        h('div', {}, h('button', { class: 'btn ghost', type: 'button', onclick: () => dismissOld(r) }, 'Delete')))))) : null;
-    return h('div', { class: 'stack loose' }, offline,
-      data.unknown.length ? h('div', { class: 'stack' },
-        h('p', {}, 'Sense keeps one photo of each new face, on the Sense computer only. Name them, and Sense will say who it is next time.'),
-        h('div', { class: 'grid cols-3 tight' }, data.unknown.map(visitor))) : null,
+        h('div', {}, h('button', { class: 'btn ghost', type: 'button', onclick: () => dismissOld(r) }, 'Delete'))))), null, 'image blush') : null;
+    return h('div', { class: 'floor' }, offline,
+      data.unknown.length ? gallery(data.unknown.map(visitor),
+        'Sense keeps one photo of each new face, on the Sense computer only. Name them, and Sense will say who it is next time.', 'shield') : null,
       older);
+  }
+
+  // Cards in threes. A short note takes whatever is left of the last row, so it is never half empty.
+  function gallery(cards, note, mark) {
+    const n = cards.length;
+    return h('div', { class: 'rooms gallery' }, cards,
+      h('aside', { class: `gallery-note left3-${3 - (n % 3)} left2-${2 - (n % 2)}` }, h('span', { class: 'arch marigold', 'aria-hidden': 'true' }, icon(mark)), h('p', {}, note)));
   }
 
   function visitor(u) {
@@ -72,7 +78,7 @@ export default function people(el) {
           h('div', { class: 'facts' }, facts))),
       hint ? h('p', { class: 'small' }, hint) : null,
       u.can_register ? null : h('p', { class: 'small' }, 'The face isn’t clear enough to learn. Remove this one, and Sense will take a better photo next time.'),
-      h('div', { class: 'row' },
+      h('div', { class: 'row foot' },
         u.can_register ? h('button', { class: 'btn primary', type: 'button', onclick: () => identifyFlow(u) }, 'Say who it is') : null,
         h('button', { class: 'btn ghost', type: 'button', onclick: () => dismiss(u) }, 'Remove')));
   }
@@ -172,16 +178,17 @@ export default function people(el) {
     if (!data.registered.length) {
       return empty('Nobody yet', 'Name a visitor, or say “This is Riya” to Sense while she faces the camera.');
     }
-    return h('div', { class: 'list' }, data.registered.map((p) => h('div', { class: 'list-item' },
+    return gallery(data.registered.map((p) => h('article', { class: 'person-card', 'aria-label': p.name }, h('div', { class: 'person-top' },
       h('div', { class: 'avatar' }, p.has_photo ? h('img', { src: `/api/people/photo?name=${encodeURIComponent(p.name)}`, alt: '' }) : initials(p.name)),
       h('div', { class: 'main-text' },
-        h('div', { class: 'title' }, p.name),
+        h('h3', {}, p.name),
         h('div', { class: 'meta' }, cap([p.relationship, p.last_seen ? `seen ${ago(p.last_seen)}` : null,
           p.recognised_by === 'face' ? `${many(p.face_samples, 'photo')} of their face` : null].filter(Boolean).join(', '))),
-        p.note ? h('div', { class: 'meta' }, p.note) : null),
-      p.recognised_by === 'face' ? null : badge('Can’t be recognised yet', 'amber'),
-      h('button', { class: 'btn', type: 'button', 'aria-label': `Edit ${p.name}`, onclick: () => edit(p) }, 'Edit'),
-      h('button', { class: 'btn ghost', type: 'button', 'aria-label': `Remove ${p.name}`, onclick: () => remove(p) }, 'Remove'))));
+        p.note ? h('div', { class: 'meta' }, p.note) : null)),
+      p.recognised_by === 'face' ? null : h('div', {}, badge('Can’t be recognised yet', 'amber')),
+      h('div', { class: 'row foot' }, h('button', { class: 'btn', type: 'button', 'aria-label': `Edit ${p.name}`, onclick: () => edit(p) }, 'Edit'),
+      h('button', { class: 'btn ghost', type: 'button', 'aria-label': `Remove ${p.name}`, onclick: () => remove(p) }, 'Remove')))),
+    'To teach Sense someone new, name a visitor, or say “This is Riya” while she faces the camera.', 'volume');
   }
 
   function edit(p) {
@@ -227,8 +234,7 @@ export default function people(el) {
     }
     const act = (label, fn) => h('button', { class: 'btn', type: 'button', onclick: fn }, label);
     const pic = (id) => photo(`/api/unknown/${id}/photo`, `Visitor ${id}`);
-    return h('div', { class: 'stack' }, h('p', {}, 'These faces look alike. Join them only if you are sure.'),
-      h('div', { class: 'grid cols-2 tight' }, data.duplicates.map((d) => {
+    return gallery(data.duplicates.map((d) => {
         const like = h('div', {}, badge(`${Math.round(d.score * 100)}% alike`));
         if (d.kind === 'registered') {
           return h('article', { class: 'person-card' }, h('h3', {}, `${d.a} and ${d.b}`), like,
@@ -241,7 +247,7 @@ export default function people(el) {
         return h('article', { class: 'person-card' }, h('div', { class: 'pair' }, pic(d.a)),
           h('h3', {}, `Visitor ${d.a} looks like ${d.b}`), like, h('p', { class: 'small' }, `If it is ${d.b}, give the visitor that name.`),
           h('div', {}, act('Go to the visitor', () => { tab = 'unknown'; render(); })));
-      })));
+      }), 'These faces look alike. Join them only if you are sure.', 'users');
   }
 
   async function mergePeople(source, target) {
@@ -270,13 +276,12 @@ export default function people(el) {
     api.get('/api/unknown/history').then((d) => {
       if (!d.items.length) { mount(box, empty('No visitors yet', 'Everyone Sense didn’t recognise is listed here, with what you decided.')); return; }
       const label = { PENDING: ['No name yet', 'amber'], IDENTIFIED: ['Named', 'ok'], MATCHED: ['Someone Sense knew', 'ok'] };
-      mount(box, h('ul', { class: 'timeline dates' }, d.items.map((u) => {
+      mount(box, section('Earlier visitors', 'Everyone Sense didn’t recognise, and what you decided', h('ul', { class: 'visits' }, d.items.map((u) => {
         const [txt, tone] = label[u.status] || [u.status, ''];
         return h('li', {}, h('span', { class: 't' }, dateTime(u.first_seen)),
-          h('div', { class: 'row' }, h('span', {}, `Visitor ${u.id}${u.room ? `, in ${the(u.room)}` : ''}`),
-            u.identified_name ? h('strong', {}, u.identified_name) : null, badge(txt, tone),
-            h('span', { class: 'muted small' }, `last seen ${ago(u.last_seen)}`)));
-      })));
+          h('span', {}, h('strong', {}, u.identified_name || `Visitor ${u.id}`), u.room ? ` in ${the(u.room)}` : ''),
+          h('span', { class: 'muted' }, `Last seen ${ago(u.last_seen)}`), badge(txt, tone));
+      })), null, 'history blush'));
     }).catch((e) => mount(box, errorState(e.message)));
     return box;
   }
