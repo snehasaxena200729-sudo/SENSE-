@@ -189,6 +189,11 @@ def colour_fits(value, colour):
 # announced as "two notes".
 _LOOKALIKE = {frozenset(p) for p in ((2000, 200), (2000, 20), (200, 20), (100, 10), (500, 50))}
 
+
+def cut_off(word, width, margin=3):
+    """True when a number runs into the right edge of the picture: "20" there may be the start of "200"."""
+    return word.width > 0 and word.left + word.width >= width - margin
+
 TIP = "Hold the note flat, about 30 centimetres from the camera, in good light, with the big number facing it."
 
 
@@ -281,6 +286,7 @@ class MoneyVotes:
         self.seen_in = defaultdict(int)     # value -> number of reads it was seen in
         self.count = defaultdict(int)       # value -> number of tokens over all reads
         self.colour = defaultdict(list)     # value -> [True/False/None] colour checks
+        self.longer_fits = defaultdict(int)  # value -> times the colour also fits the note it could be cut from
         self.height = defaultdict(float)    # value -> tallest token, in frame pixels
         self.note_words = set()
 
@@ -291,6 +297,8 @@ class MoneyVotes:
         self.reads += 1
         self.note_words |= note_words_in(words, min_conf)
         vals = read_values(words, min_conf)
+        if frame is not None:
+            vals = [(v, word) for v, word in vals if not cut_off(word, frame.shape[1] * scale)]
         for v in {v for v, _ in vals}:
             self.seen_in[v] += 1
         for v, w in vals:
@@ -301,6 +309,8 @@ class MoneyVotes:
                 colour = note_colour(frame, self._note_box(words, frame, min_conf, scale))
             for v in {v for v, _ in vals}:
                 self.colour[v].append(colour_fits(v, colour))
+                if any(colour_fits(k, colour) for k in self._longer(v)):
+                    self.longer_fits[v] += 1
         return [v for v, _ in vals]
 
     @staticmethod
@@ -317,8 +327,20 @@ class MoneyVotes:
         mx, my = 0.15 * (x2 - x1) + 10, 0.25 * (y2 - y1) + 10
         return (x1 - mx, y1 - my, x2 + mx, y2 + my)
 
+    @staticmethod
+    def _longer(v):
+        """The notes `v` could be a cut-off reading of: 20 -> 200, 2000."""
+        return [k for k in DENOMINATIONS if k > v and frozenset((v, k)) in _LOOKALIKE]
+
     def _ranked(self):
         vals = sorted(self.seen_in, key=lambda v: (-self.seen_in[v], -self.count[v], -v))
+        # A finger or the edge hides the last 0 of "200", but nothing adds a 0 to "20":
+        # the longer number wins unless it was seen far less often.
+        longer = [k for k in self._longer(vals[0]) if self.seen_in.get(k, 0) * 3 >= self.seen_in[vals[0]]] if vals else []
+        if longer:
+            best = max(longer, key=lambda k: (self.seen_in[k], k))
+            vals.remove(best)
+            vals.insert(0, best)
         # fold look-alikes into the stronger reading
         out = []
         for v in vals:
@@ -372,9 +394,17 @@ class MoneyVotes:
         if colour_bad:
             return (f"This looks like a {top} rupee note, but its colour doesn't look like one, "
                     "so please check it.")
-        if twice and backed:
+        maybe = [k for k in self._longer(top) if self.seen_in.get(k)]
+        if backed and maybe:
+            return f"This looks like a {top} rupee note, but it could be {maybe[0]} rupees, so please check it."
+        if backed and self.longer_fits[top] > len(fits) / 2:
+            longer = self._longer(top)[0]
+            return (f"This looks like a {top} rupee note, but its colour is close to a {longer} rupee note, "
+                    "so please check it.")
+        whole = colour_ok or not self._longer(top) or self.seen_in[top] >= 3   # not a "200" with its end hidden
+        if twice and backed and whole:
             return f"This is a {top} rupee note."
-        if not backed:
+        if not backed or (twice and not whole):
             return (f"This looks like a {top} rupee note, but I can't see enough of the note to be sure, "
                     "so please check it.")
         if colour_ok:

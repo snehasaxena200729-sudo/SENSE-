@@ -285,6 +285,14 @@ def record_paid(conn, vpa, name, amount, now, source, handoff_id=None):
     return cur.lastrowid
 
 
+def forget_opened(conn, vpa, since):
+    """The payment failed: drop the newest one noted only because the UPI app was opened."""
+    cur = conn.execute("DELETE FROM upi_paid WHERE id = (SELECT id FROM upi_paid WHERE vpa = ? AND source = 'opened' "
+                       "AND at >= ? ORDER BY id DESC LIMIT 1)", ((vpa or "").strip().lower(), float(since)))
+    conn.commit()
+    return cur.rowcount
+
+
 def paid_history(conn, since=0.0):
     rows = conn.execute("SELECT " + ", ".join(_PAID_COLS) + " FROM upi_paid WHERE at >= ? ORDER BY at",
                         (float(since),)).fetchall()

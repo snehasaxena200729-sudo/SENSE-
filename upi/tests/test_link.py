@@ -148,5 +148,23 @@ class SpeechTests(unittest.TestCase):
         self.assertIn("type it in your UPI app", L.describe(p))
 
 
+class TenThousandCaseFindings(unittest.TestCase):
+    """Mistakes tools/stress_upi_pay.py found on 24 Dec."""
+
+    def test_dollars_are_not_sent_as_rupees(self):
+        p = L.parse_payload("upi://pay?pa=shop@okicici&am=100&cu=USD")
+        self.assertEqual(p.amount, "")
+        self.assertNotIn("am=", L.to_upi_uri(p))
+
+    def test_two_payees_are_refused(self):
+        self.assertIsInstance(L.parse_payload("upi://pay?pa=shop@okaxis&pa=thief@ybl"), L.NotPayment)
+
+    def test_two_amounts_leave_the_amount_empty(self):
+        self.assertEqual(L.parse_payload("upi://pay?pa=shop@okaxis&am=10&am=2000").amount, "")
+
+    def test_wifi_password_is_never_read_out(self):
+        self.assertNotIn("secret123", L.parse_payload("WIFI:S:Home;T:WPA;P:secret123;;").text)
+
+
 if __name__ == "__main__":
     unittest.main()

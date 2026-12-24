@@ -71,6 +71,7 @@ LOOKAHEAD_S = 1.0          # ...or will be within it in about a second at the cu
                            # (speech takes ~1.5 s, and detectors often lose an object
                            # in the last metre - the door model does - so warn early)
 REARM_M = 2.8              # warn again only after it was beyond this
+REARM_SHRINK = 0.8         # ...and looks at least this much smaller than at its closest
 AHEAD_DEG = 20.0           # only objects roughly in front of you
 RECENT_APPROACH_S = 2.0    # a cut-off box still counts if it was approaching just before
 
@@ -107,6 +108,7 @@ class TrackedObject:
         self.filled = False
         self.last_edges = set()             # frame edges the last box touched
         self.armed = True                   # may give a proximity alert
+        self.biggest = {}                   # axis -> biggest size seen since the last alert
         self.last_approach_t = -1e9
         self.closing_rate = 0.0             # last fitted closing rate (log-distance per second)
         self.announced = False
@@ -161,6 +163,20 @@ class TrackedObject:
         if d is not None:
             self.last_d = d
         self.samples.append((now, axis, sizes[axis] if axis else None, d))
+        if axis and not self.armed:
+            self.biggest[axis] = max(self.biggest.get(axis, 0.0), sizes[axis])
+
+    def disarm(self):
+        """An alert was given: stay quiet about this object until it is further away."""
+        self.armed = False
+        _, axis, size, _ = self.samples[-1]
+        self.biggest = {axis: size} if axis else {}
+
+    def looks_smaller(self):
+        """False while the object is as big as at its closest since the alert, so it cannot
+        be further away, whatever the distance estimate of a cut-off box says."""
+        _, axis, size, _ = self.samples[-1]
+        return axis not in self.biggest or size <= REARM_SHRINK * self.biggest[axis]
 
     def trend(self, now):
         """(closing rate per second, noise, span) or None.
@@ -309,7 +325,7 @@ class ObjectContinuity:
                         and now - obj.last_seen <= MAX_COAST_S):
                     ahead = now - obj.last_seen + LOOKAHEAD_S
                     if obj.last_d * math.exp(-obj.closing_rate * ahead) <= NEAR_M:
-                        obj.armed = False
+                        obj.disarm()
                         out.append((obj, "close ahead"))
                 continue
             d = obj.current_distance(now)
@@ -320,7 +336,8 @@ class ObjectContinuity:
                 # beyond REARM_M (one glitchy estimate - a cut-off box that
                 # jitters inside the frame edge - must not re-arm; stress test)
                 recent = [m[3] for m in list(obj.samples)[-3:]]
-                if len(recent) == 3 and all(x is not None and x > REARM_M for x in recent):
+                if (len(recent) == 3 and all(x is not None and x > REARM_M for x in recent)
+                        and obj.looks_smaller()):
                     obj.armed = True
                 continue
             cx, _ = _center(obj.box)
@@ -332,7 +349,7 @@ class ObjectContinuity:
             recently = now - obj.last_approach_t <= RECENT_APPROACH_S
             soon = d * math.exp(-obj.closing_rate * LOOKAHEAD_S) if recently else d
             if recently and (soon <= NEAR_M or obj.filled):
-                obj.armed = False
+                obj.disarm()
                 words = ("very close" if obj.filled or d <= dist_mod.ARM_REACH_M
                          else dist_mod.phrase(dist_mod.Estimate(d, d * 0.8, d * 1.2)))
                 out.append((obj, words))

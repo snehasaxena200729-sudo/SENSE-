@@ -855,6 +855,20 @@ def answer_voice_query(user_text):
         if upi_reply:
             speak(upi_reply)
             return
+    # Spatial sound (spatial_audio.py): "pings off" / "turn on spatial sound" /
+    # "ping band karo". As said, before the Hindi rewrite: that made "ping band karo" into
+    # "stop looking" and ended the search. Never before an SOS.
+    sound_cmd = None
+    if not answers.is_sos_command(user_text) and not answers.is_sos_command(ml.text or ""):
+        sound_cmd = spatial_audio.sound_command(user_text)
+    if sound_cmd:
+        ping_pacer.enabled = sound_cmd == "on"
+        memory_db.set_setting("spatial_sound", sound_cmd)
+        if sound_cmd == "off":
+            ping_player.stop()
+        speak("Direction pings on. Wear earphones: the ping comes from where the item is."
+              if sound_cmd == "on" else "Direction pings off. I will guide you with words only.")
+        return
     if ml.status == multilingual_commands.AMBIGUOUS and home_map is not None:
         # Home directions are waiting for "where are you?" / "next": they read Hindi place
         # words themselves ("बालकनी के पास"). None when no directions are running.
@@ -911,16 +925,6 @@ def answer_voice_query(user_text):
         return
     if qa_reply is not None and qa_reply.kind == "rewrite":  # "where is it?" -> "where is the bottle"
         user_text = qa_reply.text
-    # Spatial sound (spatial_audio.py): "pings off" / "turn on spatial sound"
-    sound_cmd = spatial_audio.sound_command(user_text)
-    if sound_cmd:
-        ping_pacer.enabled = sound_cmd == "on"
-        memory_db.set_setting("spatial_sound", sound_cmd)
-        if sound_cmd == "off":
-            ping_player.stop()
-        speak("Direction pings on. Wear earphones: the ping comes from where the item is."
-              if sound_cmd == "on" else "Direction pings off. I will guide you with words only.")
-        return
     # Room commands (mapping/): "this room is the kitchen", "where am I?", "take me to the
     # bedroom", "which rooms do you know?". Anything else returns None and goes on below.
     map_reply = home_map.handle(user_text, current_time, known_names=set(known_objects) |
@@ -2463,6 +2467,8 @@ try:
             # or was said in the last 2 s.
             can_guide = (spoken_now is None and not is_speaking() and not is_listening
                          and notifier.safety_clear())
+            if not can_guide:
+                ping_player.stop()       # a ping still sounding must not run into a warning or an answer
             cue = guide.poll(current_time, cumulative_camera_heading, can_speak=can_guide)
             if cue:
                 print(f"🧭 Guide: {cue}")

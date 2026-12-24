@@ -2,6 +2,8 @@
 
 The 10,000-case randomised version is tools/stress_spatial_audio.py.
 """
+import contextlib
+import io
 import os
 import sys
 import types
@@ -253,6 +255,31 @@ class TestPlayer(unittest.TestCase):
         self.assertFalse(pl.play({"az": 0, "volume": 0.5, "mode": "guide"}))
         pl.stop()
         pl.close()
+
+
+class TenThousandCaseFindings(unittest.TestCase):
+    """Mistakes tools/stress_spatial_audio.py found on 24 Dec."""
+
+    def test_rounding_keeps_the_meaning(self):
+        p = sa.PingPlayer(backend=FakeBackend())
+        ping = lambda az: {"az": az, "volume": 0.5, "mode": sa.GUIDE}          # noqa: E731
+        self.assertGreater(abs(p.key(ping(11.0))[0]), sa.AHEAD_DEG)     # not "straight ahead"
+        self.assertTrue(sa.is_behind(p.key(ping(92.0))[0]))             # behind, not beside
+
+    def test_output_that_went_away_is_opened_again(self):
+        gone, fresh = FakeBackend(), FakeBackend()
+        gone.alive, gone.close = (lambda: False), (lambda: None)
+        p = sa.PingPlayer(backend=gone)
+        p._open = lambda: setattr(p, "_backend", fresh)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(p.play({"az": 30.0, "volume": 0.5, "mode": sa.GUIDE}))
+        self.assertIs(p._backend, fresh)
+
+    def test_hindi_orders_and_things_that_are_not_orders(self):
+        for text in ("ping band karo", "पिंग बंद करो", "turn off the beeps"):
+            self.assertEqual(sa.sound_command(text), "off", text)
+        for text in ("don't turn off the pings", "why are the pings off"):
+            self.assertIsNone(sa.sound_command(text), text)
 
 
 class TestWiring(unittest.TestCase):

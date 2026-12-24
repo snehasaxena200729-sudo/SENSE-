@@ -174,12 +174,18 @@ FIXED = {
     "i can't see a rupee note": ("मुझे कोई रुपये का नोट नहीं दिख रहा", "Mujhe koi rupaye ka note nahin dikh raha"),
     "i can see a note, but i can't read the amount": ("मुझे नोट दिख रहा है, लेकिन मैं रकम नहीं पढ़ पा रही",
                                                        "Mujhe note dikh raha hai, lekin main amount nahin padh pa rahi"),
+    "if it is one, hold the note flat, about 30 centimetres from the camera, in good light, with the big number facing it": (
+        "अगर यह नोट है, तो इसे कैमरे से लगभग 30 सेंटीमीटर दूर, अच्छी रोशनी में सीधा पकड़िए, बड़ा नंबर कैमरे की तरफ़ रखिए",
+        "Agar yeh note hai, to ise camera se lagbhag 30 centimetre door, achhi roshni mein seedha pakadiye, bada number camera ki taraf rakhiye"),
     "hold the note flat, about 30 centimetres from the camera, in good light, with the big number facing it": (
         "नोट को कैमरे से लगभग 30 सेंटीमीटर दूर, अच्छी रोशनी में सीधा पकड़िए, बड़ा नंबर कैमरे की तरफ़ रखिए",
         "Note ko camera se lagbhag 30 centimetre door, achhi roshni mein seedha pakadiye, bada number camera ki taraf rakhiye"),
     "looking for the expiry date": ("मैं एक्सपायरी की तारीख ढूँढ रही हूँ", "Main expiry ki tareekh dhoondh rahi hoon"),
     "hold it steady, printed side to the camera": ("इसे स्थिर पकड़िए, छपी हुई तरफ़ कैमरे की ओर",
                                                    "Ise sthir pakadiye, chhapi hui taraf camera ki or"),
+    "careful, this may have expired": ("सावधान, यह दवाई शायद एक्सपायर हो चुकी है", "Savdhaan, yeh dawai shayad expire ho chuki hai"),
+    "i'm not sure i read the date right, so please check it": ("मुझे पक्का नहीं है कि मैंने तारीख सही पढ़ी, इसलिए कृपया जाँच लीजिए", "Mujhe pakka nahin hai ki maine tareekh sahi padhi, isliye please check kar lijiye"),
+    "turn it a little to find the date after exp": ("EXP के बाद वाली तारीख ढूँढने के लिए इसे थोड़ा घुमाइए", "EXP ke baad wali tareekh dhoondhne ke liye ise thoda ghumaiye"),
     "careful, this medicine has expired": ("सावधान, यह दवाई एक्सपायर हो चुकी है", "Savdhaan, yeh dawai expire ho chuki hai"),
     # routine reminders (reminders/)
     "okay": ("ठीक है", "Theek hai"),
@@ -902,9 +908,20 @@ def _note_looks(m, lang):       # "This looks like a 500 rupee note[, but ..., s
           "colour": ("लेकिन इसका रंग उस नोट जैसा नहीं है, इसलिए कृपया जाँच लीजिए", "lekin iska rang us note jaisa nahin hai, isliye please check kar lijiye"),
           "enough": ("लेकिन मुझे नोट पूरा नहीं दिख रहा, इसलिए कृपया जाँच लीजिए", "lekin mujhe note poora nahin dikh raha, isliye please check kar lijiye")}
     why = m["why"]
+    longer = m["longer"] or m["near"]
+    if longer:
+        extra = (f"लेकिन यह {longer} रुपये का भी हो सकता है, इसलिए कृपया जाँच लीजिए" if lang == HINDI
+                 else f"lekin yeh {longer} rupaye ka bhi ho sakta hai, isliye please check kar lijiye")
+        head = f"यह {m['v']} रुपये का नोट लगता है" if lang == HINDI else f"Yeh {m['v']} rupaye ka note lagta hai"
+        return head + ", " + extra
     extra = hi[why and ("once" if "once" in why else "enough" if "enough" in why else "colour")][_ix(lang)]
     head = f"यह {m['v']} रुपये का नोट लगता है" if lang == HINDI else f"Yeh {m['v']} rupaye ka note lagta hai"
     return head + (", " + extra if extra else "")
+
+
+def _number_no_note(m, lang):   # "I can see the number 200, but this doesn't look like a rupee note"
+    return (f"मुझे {m['v']} नंबर दिख रहा है, लेकिन यह रुपये का नोट नहीं लगता" if lang == HINDI
+            else f"Mujhe {m['v']} number dikh raha hai, lekin yeh rupaye ka note nahin lagta")
 
 
 def _notes_many(m, lang):       # "I can see more than one note: 100 and 50 rupees"
@@ -922,8 +939,24 @@ def _expires(m, lang):          # "It expires in March 2027[, in about 3 months]
         return None
     n = m["n"]
     if lang == HINDI:
-        return f"यह {d} में एक्सपायर होगी" + (f", लगभग {n} महीने में" if n else "")
-    return f"Yeh {d} mein expire hogi" + (f", lagbhag {n} mahine mein" if n else "")
+        return f"यह {d} {'को' if m['day'] else 'में'} एक्सपायर होगी" + (f", लगभग {n} महीने में" if n else "")
+    return f"Yeh {d} {'ko' if m['day'] else 'mein'} expire hogi" + (f", lagbhag {n} mahine mein" if n else "")
+
+
+def _maybe_expired(m, lang):    # "I read the expiry date as June 2026, but I'm not sure, so please check it"
+    d = _date_hi(m, lang)
+    if d is None:
+        return None
+    return (f"मैंने एक्सपायरी की तारीख {d} पढ़ी, लेकिन मुझे पक्का नहीं है, इसलिए कृपया जाँच लीजिए" if lang == HINDI
+            else f"Maine expiry ki tareekh {d} padhi, lekin mujhe pakka nahin hai, isliye please check kar lijiye")
+
+
+def _made_only(m, lang):        # "I can see the manufacturing date, May 2025, but not the expiry date"
+    d = _date_hi(m, lang)
+    if d is None:
+        return None
+    return (f"मुझे बनने की तारीख {d} दिख रही है, लेकिन एक्सपायरी की तारीख नहीं" if lang == HINDI
+            else f"Mujhe banne ki tareekh {d} dikh rahi hai, lekin expiry ki tareekh nahin")
 
 
 def _expiry_is(m, lang):        # "The expiry date is June 2026"
@@ -939,10 +972,14 @@ def _expires_month_end(m, lang):   # "It expires at the end of this month, Decem
 
 PATTERNS = [
     (re.compile(r"^this is a (?P<v>\d+) rupee note$"), _note_is),
-    (re.compile(r"^this looks like a (?P<v>\d+) rupee note(?P<why>, but (?:i read the number only once|its colour "
-                r"doesn't look like one|i can't see enough of the note to be sure), so please check it)?$"), _note_looks),
+    (re.compile(r"^this looks like a (?P<v>\d+) rupee note(?P<why>, but (?:i read the number only once|"
+                r"its colour doesn't look like one|i can't see enough of the note to be sure|it could be (?P<longer>\d+) "
+                r"rupees|its colour is close to a (?P<near>\d+) rupee note), so please check it)?$"), _note_looks),
+    (re.compile(r"^i can see the number (?P<v>\d+), but this doesn't look like a rupee note$"), _number_no_note),
     (re.compile(r"^i can see more than one note: (?P<vals>[\d, and]+) rupees$"), _notes_many),
-    (re.compile(r"^it expires in " + _DATE_RE + r"(?:, in about (?P<n>\d+) months?)?$"), _expires),
+    (re.compile(r"^it expires (?:soon, )?(?:in|on) " + _DATE_RE + r"(?:, in about (?P<n>\d+) months?)?$"), _expires),
+    (re.compile(r"^i read the expiry date as " + _DATE_RE + r", but i'm not sure, so please check it$"), _maybe_expired),
+    (re.compile(r"^i can see the manufacturing date, " + _DATE_RE + r", but not the expiry date$"), _made_only),
     (re.compile(r"^the expiry date is " + _DATE_RE + r"$"), _expiry_is),
     (re.compile(r"^it expires at the end of this month, " + _DATE_RE + r"$"), _expires_month_end),
     (re.compile(r"^okay, i cancelled the reminder to (?P<task>.+)$"), _remind_cancelled),
