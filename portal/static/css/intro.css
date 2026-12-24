@@ -7,6 +7,7 @@
   src: url("/static/vendor/fonts/jost-latin-500-normal.woff2") format("woff2"); }
 
 body.intro-open { overflow: hidden; }
+.intro { touch-action: none; overscroll-behavior: contain; }
 .intro { position: fixed; inset: 0; z-index: 200; background: #f9f7f4; color: #444; overflow: hidden;
   font-family: "Intro Sans", -apple-system, "Segoe UI", sans-serif; opacity: 1; transition: opacity .7s ease; }
 .intro-leaving { opacity: 0; }
@@ -22,7 +23,7 @@ body.intro-open { overflow: hidden; }
 .intro-hidden { visibility: hidden; }
 
 .intro-words { position: relative; text-align: center; padding: 0 24px; margin: 2vh auto 0; max-width: 640px;
-  text-shadow: 0 0 18px #f9f7f4, 0 0 8px #f9f7f4; transition: opacity .45s ease, transform .45s ease; }
+  text-shadow: 0 0 18px var(--glow, #f9f7f4), 0 0 8px var(--glow, #f9f7f4); transition: opacity .45s ease, transform .45s ease; }
 .intro-kicker { font-size: 15px; letter-spacing: .06em; color: #7a6a4c; }
 .intro-heading { font-family: "Intro Serif", Georgia, serif; font-weight: 500; line-height: .95; letter-spacing: -.01em;
   font-size: clamp(40px, 8vmin, 72px); margin: 4px 0 12px; }
@@ -40,6 +41,8 @@ body.intro-open { overflow: hidden; }
 .intro-dots { display: flex; gap: 8px; }
 .intro-dots span { width: 6px; height: 6px; border-radius: 50%; background: #d6c9b4; transition: width .3s; }
 .intro-dots span.on { width: 22px; border-radius: 3px; background: #b8963f; }
+
+.intro-hint { font-size: 13px; color: #7a6a4c; margin-top: -6px; }
 
 .intro-moving .intro-words { opacity: 0; transform: translateY(10px); }
 .intro-moving .intro-foot { opacity: 0; pointer-events: none; }

@@ -21,7 +21,7 @@ that dissolve into plain off-white paper, visible washes and paper grain, very l
 antique-gold leaf strokes, airy luxury holiday illustration, no dark outlines, no bright colors, no shadow.
 ```
 
-The guide dog (`dog_sit`) is done. Attach that picture as a style reference for every other prompt.
+The guide dog (`dog_sit`) and the two walking together (`walking`, chapter two) are done. Attach that picture as a style reference for every other prompt.
 
 ## Prompts
 
@@ -55,6 +55,12 @@ standing side view; the walk can then be animated by moving cut-out legs instead
 ## Movement
 
 Small movements live in `portal/static/js/intro/motion.js`. The rocking, tail wag, breathing and blinking are traced for the
-current `grandma`, `dog_rest` and `dog_sit` pictures, so a new picture in another pose needs its bend and eye position traced
+current `grandma`, `dog_rest`, `dog_sit` and `walking` pictures, so a new picture in another pose needs its bend and eye position traced
 again. The placeholder props (person, keys, chair, kitchen, phone, house) have their own movements, which switch off when a
 painting replaces them.
+
+## Walking through the story
+
+The button, scrolling, swiping up or down, and the arrow keys all move one chapter. Paw-print papers sweep over the picture
+before each move. Each chapter's `tint` in `story.js` gently colours the walls and floor, and the small figure on the wallpaper
+changes along the way.
