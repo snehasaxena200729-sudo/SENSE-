@@ -182,6 +182,10 @@ main:focus-visible { outline: none; }
 @keyframes breathe { 50% { transform: scale(1.004, 1.014); } }
 .sc-rock { transform-box: fill-box; transform-origin: 48% 96%; animation: rock 5.4s ease-in-out infinite alternate; }
 @keyframes rock { from { transform: rotate(-1.1deg); } to { transform: rotate(1.3deg); } }
+.sc-voice path { animation: voice 3.6s ease-in-out infinite; }
+.sc-voice path:nth-child(2) { animation-delay: .25s; }
+.sc-voice path:nth-child(3) { animation-delay: .5s; }
+@keyframes voice { 0%, 100% { opacity: .25; } 40% { opacity: .95; } }
 .sc-label { font: 500 19px var(--sans); fill: var(--ink); }
 
 .today { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--gap); }
