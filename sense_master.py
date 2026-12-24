@@ -118,11 +118,12 @@ except Exception as e:
     scene_hazards = None
     print(f"🚪 Door/stairs detection off ({e}). Connect to the internet once to download {args.scene_model}.")
 from camera_guard import CameraGuard, is_live_source, is_network_source
-from latest_frame import LatestFrameStream, open_stream
+from latest_frame import LatestFrameStream, StreamReport, open_stream, window_size
 is_live = is_live_source(video_source)
 is_network = is_network_source(video_source)
 if is_network:      # a phone: read in the background, so SENSE always sees the newest picture
     camera = LatestFrameStream(lambda: open_stream(video_source))
+    stream_report = StreamReport()
 else:
     camera = cv2.VideoCapture(video_source)
 
@@ -2500,6 +2501,13 @@ while True:
         ocr.draw(frame, current_time)
     if guardian_hooks is not None:   # dashboard sync + heartbeat (throttled inside)
         guardian_hooks.per_frame(current_time, raw_frame, guardian_status)
+    if is_network:   # only the window is made smaller; detection used the full picture above
+        stream_line = stream_report.tick(current_time, camera.received, frame_width, frame_height)
+        if stream_line:
+            print(stream_line)
+        shown_size = window_size(frame_width, frame_height)
+        if shown_size != (frame_width, frame_height):
+            frame = cv2.resize(frame, shown_size, interpolation=cv2.INTER_AREA)
     cv2.imshow("SENSE Master Assistive System", frame)
 
     key = cv2.waitKey(1) & 0xFF

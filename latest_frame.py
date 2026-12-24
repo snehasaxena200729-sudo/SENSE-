@@ -17,6 +17,37 @@ import time
 
 OPEN_TIMEOUT_MS = 10000
 READ_TIMEOUT_MS = 5000
+WINDOW_MAX = (1280, 720)      # a bigger phone picture runs off a laptop screen and looks zoomed in
+
+
+def window_size(width, height, limit=WINDOW_MAX):
+    """(width, height) to show the whole picture in the window; never enlarged."""
+    scale = min(1.0, limit[0] / width, limit[1] / height)
+    return max(1, round(width * scale)), max(1, round(height * scale))
+
+
+class StreamReport:
+    """A line in the terminal every `every_s`: is a delay in SENSE or before it?"""
+
+    def __init__(self, every_s=10.0):
+        self.every_s = every_s
+        self.since = None
+        self.used = 0
+        self.received = 0
+
+    def tick(self, now, received, width, height):
+        """Call once per picture SENSE used. Returns the line when it is due, else None."""
+        if self.since is None:
+            self.since, self.received = now, received
+            return None
+        self.used += 1
+        took = now - self.since
+        if took < self.every_s:
+            return None
+        line = (f"📷 Phone picture {width}x{height}: {(received - self.received) / took:.0f} a second arrive, "
+                f"SENSE uses {self.used / took:.0f} a second.")
+        self.since, self.received, self.used = now, received, 0
+        return line
 
 
 def open_stream(url):

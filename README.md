@@ -33,7 +33,8 @@ python sense_master.py --source http://192.168.1.20:8080/video
 ```
 
 - **Connection & resolution:** Connect the laptop to the **phone's hotspot** (lower latency than shared Wi-Fi) and set the phone stream to **720p**. SENSE treats `http://`, `https://`, `rtsp://`, and `rtmp://` URLs as live cameras (reconnecting on dropouts) and always uses the newest picture, skipping any it was too slow for (`latest_frame.py`), so a slow laptop does not fall behind the phone.
-- **Still delayed?** What is left comes from the phone app and the Wi-Fi: lower the resolution, picture quality or frame rate in the phone app.
+- **Still delayed?** What is left comes from the phone app and the Wi-Fi: lower the resolution, picture quality or frame rate in the phone app. Use 1080p at most; 4K arrives faster than a laptop can unpack it. Every 10 seconds the terminal prints how many pictures arrive and how many SENSE uses.
+- **Zoomed in?** SENSE never crops the picture; some phone apps crop it at small sizes such as 640x480 or with video stabilisation on. Distances are wrong while it is cropped.
 - **Calibrate distance:** SENSE assumes a 65° field of view by default. Re-run `tools/validate_distance.py` with photos from the phone at tape-measured distances (`python tools/validate_distance.py --images calib --person-height 1.70 --save`) so distances match your phone's lens.
 - **Heading limitation:** Turn and heading estimates still come from **optical flow** on the video frames because the video stream carries no gyroscope data.
 

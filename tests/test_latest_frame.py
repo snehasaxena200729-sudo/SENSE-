@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import camera_guard  # noqa: E402
 from camera_guard import CameraGuard  # noqa: E402
-from latest_frame import LatestFrameStream  # noqa: E402
+from latest_frame import LatestFrameStream, StreamReport, window_size  # noqa: E402
 
 
 class Phone:
@@ -111,6 +111,19 @@ class TestLatestFrame(unittest.TestCase):
         s = LatestFrameStream(opener, reopen_every_s=0.02)
         self.addCleanup(self.close, s)
         self.assertEqual(s.read(wait_s=2.0), (True, 0))
+
+    def test_window_shows_the_whole_picture(self):
+        self.assertEqual(window_size(1280, 720), (1280, 720))
+        self.assertEqual(window_size(640, 480), (640, 480))        # never enlarged
+        self.assertEqual(window_size(1920, 1080), (1280, 720))
+        self.assertEqual(window_size(720, 1280), (405, 720))       # phone held upright
+
+    def test_report_counts_arrived_and_used(self):
+        r = StreamReport(every_s=10.0)
+        lines = [r.tick(k * 0.2, 5 + k * 6, 1280, 720) for k in range(101)]
+        lines = [x for x in lines if x]
+        self.assertEqual(len(lines), 2)
+        self.assertIn("1280x720: 30 a second arrive, SENSE uses 5 a second", lines[0])
 
 
 if __name__ == "__main__":
