@@ -14,9 +14,11 @@ body.intro-open { overflow: hidden; }
 
 .intro-bar { position: relative; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 22px 30px; }
 .intro-brand { grid-column: 2; font-family: "Intro Serif", Georgia, serif; letter-spacing: .5em; margin-right: -.5em; font-size: 17px; }
-.intro-link { background: none; border: 0; color: #444; font: inherit; font-size: 15px; cursor: pointer; padding: 8px; }
+.intro-link { background: none; border: 0; color: #444; font: inherit; font-size: 15px; cursor: var(--hand); padding: 8px 14px; border-radius: 999px; transition: background .2s; }
+.intro-link:hover { background: rgba(184, 150, 63, .16); }
+.intro-sound { display: inline-flex; align-items: center; gap: 7px; }
 .intro-link:first-child { grid-column: 1; grid-row: 1; justify-self: start; }
-.intro-link:last-child { grid-column: 3; grid-row: 1; justify-self: end; }
+.intro-right { grid-column: 3; grid-row: 1; justify-self: end; display: flex; gap: 6px; }
 .intro-hidden { visibility: hidden; }
 
 .intro-words { position: relative; text-align: center; padding: 0 24px; margin: 2vh auto 0; max-width: 640px;
@@ -30,7 +32,9 @@ body.intro-open { overflow: hidden; }
 .intro-foot { position: absolute; left: 0; right: 0; bottom: 26px; display: flex; flex-direction: column; align-items: center;
   gap: 14px; transition: opacity .45s ease; }
 .intro-next { background: rgba(249, 247, 244, .88); color: #444; border: 1px solid #ddd3c4; border-radius: 999px;
-  padding: 12px 30px; font: 400 17px "Intro Sans", sans-serif; cursor: pointer; transition: background .2s, border-color .2s; }
+  padding: 12px 30px; font: 400 17px "Intro Sans", sans-serif; cursor: var(--hand); box-shadow: 0 3px 0 #ddd3c4;
+  transition: background .2s, border-color .2s, transform .16s ease, box-shadow .16s ease; }
+.intro-next:active { transform: translateY(3px); box-shadow: 0 0 0 #ddd3c4; }
 .intro-next:hover { background: #efe8dd; border-color: #b8963f; }
 .intro :focus-visible { outline: 2px solid #8a6a2c; outline-offset: 3px; }
 .intro-dots { display: flex; gap: 8px; }
@@ -40,6 +44,11 @@ body.intro-open { overflow: hidden; }
 .intro-moving .intro-words { opacity: 0; transform: translateY(10px); }
 .intro-moving .intro-foot { opacity: 0; pointer-events: none; }
 
+@media (max-width: 560px) {
+  .intro-bar { padding: 14px 10px; }
+  .intro-sound { font-size: 0; gap: 0; padding: 8px; }
+  .intro-link { white-space: nowrap; padding: 8px 10px; }
+}
 @media (max-height: 520px) {
   .intro-bar { padding: 8px 16px; }
   .intro-words { margin-top: 0; }

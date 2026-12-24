@@ -2,7 +2,7 @@
 // words Sense says for "tell me about my day", notes from the guardian, the nightly diary, and
 // the reminders themselves.
 import * as api from '../api.js';
-import { h, icon, mount, redraw, changes, pageHead, loading, errorState, empty, section, badge, toast, clock, dateTime } from '../ui.js';
+import { h, icon, mount, redraw, changes, pageHead, loading, errorState, empty, section, row, wide, badge, toast, clock, dateTime } from '../ui.js';
 import { headArt, tile } from '../scenes.js';
 import { diaryLine, pictureFor, many } from '../words.js';
 import { arrive } from '../motion.js';
@@ -33,22 +33,20 @@ export default function diary(el) {
   const entries = h('div'), spoken = h('p'), coming = h('div'), recent = h('div');
   const nightOn = h('button', { class: 'switch', type: 'button', role: 'switch', 'aria-checked': 'false', 'aria-label': 'Say the day aloud every evening', onclick: () => saveNightly(nightOn.getAttribute('aria-checked') !== 'true') });
   const nightAt = h('input', { class: 'input', type: 'time', id: 'diary-time', min: '17:00', max: '23:59' });
-  const page = h('div', { class: 'page-body stack loose' }, loading());
+  const page = h('div', { class: 'page-body' }, loading());
   mount(el, head.el, page);
 
   function build() {
-    const columns = [
-      h('div', { class: 'stack loose' },
-        section('What happened', null, entries),
-        section('Coming up', 'Reminders Sense will say out loud', coming),
-        section('Past reminders', null, recent)),
-      h('div', { class: 'stack loose' },
-        section('What Sense says', 'When they ask “Tell me about my day”', h('div', { class: 'panel' }, spoken)),
-        section('Add a note', null, noteForm()),
-        section('Add a reminder', null, reminderForm()),
-        section('Every evening', null, nightlyForm()))];
-    mount(page, h('div', { class: 'grid wide-left' }, columns));
-    arrive(columns);
+    const rows = [
+      wide(section('What happened', null, h('div', { class: 'stack fill' }, entries, noteForm()), null, 'book marigold'),
+        h('div', { class: 'floor' },
+          section('What Sense says', 'When they ask “Tell me about my day”', h('div', { class: 'panel' }, spoken), null, 'volume blush'),
+          section('Every evening', null, nightlyForm(), null, 'moon sage'))),
+      row(section('Coming up', 'Reminders Sense will say out loud', coming, null, 'bell marigold'),
+        section('Add a reminder', 'Sense says it at the time', reminderForm(), null, 'plus sage'),
+        section('Past reminders', 'How the last ones went', recent, null, 'history blush'))];
+    mount(page, rows);
+    arrive(rows);
   }
 
   const go = (value) => { day = value; load(); };
@@ -89,7 +87,7 @@ export default function diary(el) {
     const label = LABEL[e.kind];
     return h('li', {}, h('span', { class: 'muted' }, clock(e.ts)), tile(pictureFor(e.group), true),
       h('div', { class: 'row' }, h('span', { class: 'grow' }, diaryLine(e)), label ? badge(...label) : null,
-        e.note_id ? h('button', { class: 'btn ghost', type: 'button', 'aria-label': 'Delete this note', onclick: () => deleteNote(e.note_id) }, 'Delete') : null));
+        e.note_id ? h('button', { class: 'btn ghost sm', type: 'button', 'aria-label': 'Delete this note', onclick: () => deleteNote(e.note_id) }, 'Delete') : null));
   }
 
   async function deleteNote(id) {
@@ -108,14 +106,13 @@ export default function diary(el) {
   function noteForm() {
     const text = h('input', { class: 'input', id: 'diary-note', maxlength: '200', required: true, autocomplete: 'off', placeholder: 'Physiotherapy at 11, went well' });
     const btn = h('button', { class: 'btn primary', type: 'submit' }, 'Add to today');
-    return h('form', { class: 'stack', onsubmit: onSave(btn, async () => {
+    return h('form', { class: 'stack foot note-form', onsubmit: onSave(btn, async () => {
       showOwn(await api.post('/api/diary/note', { text: text.value }));
       text.value = '';
       toast('Note added to today.', 'ok');
     }) },
-    h('div', { class: 'field' }, h('label', { for: 'diary-note' }, 'Your note'), text,
-      h('div', { class: 'help' }, 'Sense reads it as “your guardian noted…”. They can add one too: “Note that I paid the milkman 60 rupees”, or “Diary mein likho…”.')),
-    h('div', {}, btn));
+    h('div', { class: 'field' }, h('label', { for: 'diary-note' }, 'Add a note'), h('div', { class: 'inline-form' }, text, btn),
+      h('div', { class: 'help' }, 'Sense reads it as “your guardian noted…”. They can add one too: “Note that I paid the milkman 60 rupees”, or “Diary mein likho…”.')));
   }
 
   async function saveNightly(on) {
@@ -131,8 +128,7 @@ export default function diary(el) {
     const btn = h('button', { class: 'btn', type: 'submit' }, 'Save the time');
     return h('form', { class: 'stack', onsubmit: onSave(btn, () => saveNightly(nightOn.getAttribute('aria-checked') === 'true')) },
       h('div', { class: 'row between' }, h('strong', {}, 'Say the day aloud'), nightOn),
-      h('div', { class: 'row' }, h('div', { class: 'field' }, h('label', { for: 'diary-time' }, 'Time, from 5 PM to midnight'), nightAt)),
-      h('div', {}, btn),
+      h('div', { class: 'field' }, h('label', { for: 'diary-time' }, 'Time, from 5 PM to midnight'), h('div', { class: 'inline-form' }, nightAt, btn)),
       h('p', { class: 'muted small' }, 'Said once, when nothing else is going on, and never in quiet mode. By voice: “Tell me about my day every night at 9”.'));
   }
 
@@ -142,11 +138,11 @@ export default function diary(el) {
     if (!newReminders(reminders)) return;
     redraw(coming, reminders.active.length ? h('div', { class: 'list' }, reminders.active.map((x) => h('div', { class: 'list-item' },
       h('div', { class: 'main-text' }, h('div', { class: 'title' }, x.task), h('div', { class: 'meta' }, `${x.when}, ${x.source === 'guardian' ? 'added here' : 'added by voice'}`)),
-      h('button', { class: 'btn ghost', type: 'button', 'aria-label': `Cancel the reminder to ${x.task}`, onclick: async () => {
+      h('button', { class: 'btn ghost sm', type: 'button', 'aria-label': `Cancel the reminder to ${x.task}`, onclick: async () => {
         try { showReminders(await api.post(`/api/reminders/${x.id}/cancel`, {})); toast('Reminder cancelled.', 'ok'); } catch (e) { toast(e.message, 'error'); }
       } }, 'Cancel')))) : empty('No reminders', 'Add one here, or they can say “Remind me to call Riya at 9 PM”.'));
-    redraw(recent, reminders.recent.length ? h('ul', { class: 'timeline dates' }, reminders.recent.map((x) => h('li', {},
-      h('span', { class: 't' }, dateTime(x.due)), h('div', { class: 'row' }, h('span', {}, x.task), badge(...(STATE[x.state] || [x.state]))))))
+    redraw(recent, reminders.recent.length ? h('div', { class: 'list' }, reminders.recent.map((x) => h('div', { class: 'list-item' },
+      h('div', { class: 'main-text' }, h('div', { class: 'title' }, x.task), h('div', { class: 'meta' }, dateTime(x.due))), badge(...(STATE[x.state] || [x.state])))))
       : h('p', { class: 'muted' }, 'None yet.'));
   }
 
@@ -162,7 +158,7 @@ export default function diary(el) {
       task.value = '';
     }) },
     h('div', { class: 'field' }, h('label', { for: 'rem-task' }, 'Remind them to'), task),
-    h('div', { class: 'row' },
+    h('div', { class: 'grid cols-2' },
       h('div', { class: 'field' }, h('label', { for: 'rem-time' }, 'Time'), at),
       h('div', { class: 'field' }, h('label', { for: 'rem-when' }, 'When'), when)),
     h('div', {}, btn),

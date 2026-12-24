@@ -1,7 +1,7 @@
 // Camera and things: the optional camera picture, what is in view, and every thing Sense
 // remembers with the place it was last seen.
 import * as api from '../api.js';
-import { h, icon, mount, redraw, changes, loading, errorState, empty, section, badge, ago, clock, dateTime, title, toast } from '../ui.js';
+import { h, icon, mount, redraw, changes, loading, errorState, empty, section, wide, badge, ago, clock, dateTime, title, toast } from '../ui.js';
 import { eventLine, forGuardian, many } from '../words.js';
 import { arrive } from '../motion.js';
 
@@ -13,7 +13,7 @@ export default function things(el) {
   let filter = '', room = 'All rooms';
   let frameUrl = null, stopped = false;
   const newLive = changes(), newMemory = changes();
-  const camera = h('div'), now = h('div'), found = h('div'), rooms = h('div', { class: 'chips', role: 'group', 'aria-label': 'Room' }), rest = h('div'), changed = h('div');
+  const camera = h('div', { class: 'slot' }), now = h('div', { class: 'slot' }), found = h('div'), rooms = h('div', { class: 'chips', role: 'group', 'aria-label': 'Room' }), rest = h('div', { class: 'slot' }), changed = h('div', { class: 'slot' });
   const search = h('input', { class: 'input', type: 'search', id: 'find-thing', placeholder: 'keys, water bottle…',
     oninput: () => { filter = search.value; drawFound(); } });
   mount(el, loading());
@@ -43,10 +43,9 @@ export default function things(el) {
     if (built || !live || !memory) return;
     built = true;
     const all = section('Every thing Sense remembers', null, h('div', { class: 'stack' },
-      h('div', { class: 'field' }, h('label', { for: 'find-thing' }, 'Find a thing'), search), rooms, found));
-    const rows = [h('div', { class: 'grid wide-left' }, camera, now),
-      h('div', { class: 'grid wide-left' }, h('div', { class: 'stack loose' }, all, changed), rest)];
-    mount(el, h('div', { class: 'stack loose' }, rows));
+      h('div', { class: 'field' }, h('label', { for: 'find-thing' }, 'Find a thing'), search), rooms, found), null, 'box marigold');
+    const rows = [wide(camera, now), wide(all, rest), changed];
+    mount(el, h('div', { class: 'floor' }, rows));
     arrive(rows);
     drawLive(); drawRooms(); drawFound(); drawRest();
   }
@@ -69,7 +68,7 @@ export default function things(el) {
       frame.append(img);
     }
     redraw(camera, section('Camera', live.live_view_enabled ? 'About one picture a second' : null, frame,
-      live.live_view_enabled ? h('button', { class: 'btn', type: 'button', onclick: () => setPicture(false) }, 'Turn off') : null));
+      live.live_view_enabled ? h('button', { class: 'btn sm', type: 'button', onclick: () => setPicture(false) }, 'Turn off') : null, 'eye sage'));
 
     const row = (k, v) => h('div', {}, h('dt', {}, k), h('dd', {}, v));
     const named = st.named_in_view || [];
@@ -86,7 +85,7 @@ export default function things(el) {
         st.running && (st.objects_in_view || []).length ? row('Kinds of things', st.objects_in_view.map(title).join(', ')) : null),
       seen.length ? h('div', { class: 'list' }, seen.map((i) => h('div', { class: 'list-item' }, h('div', { class: 'main-text' },
         h('div', { class: 'title' }, i.name), h('div', { class: 'meta' }, where(i))))))
-        : h('p', { class: 'muted' }, 'No things in view.'))));
+        : h('p', { class: 'muted' }, 'No things in view.')), null, 'now marigold'));
   }
 
   function where(i, seen) {
@@ -141,19 +140,19 @@ export default function things(el) {
 
   function drawRest() {
     if (!built) return;
-    redraw(rest, h('div', { class: 'stack loose' },
+    redraw(rest, h('div', { class: 'floor' },
       section('Rooms', null, memory.rooms.length ? h('div', { class: 'list' }, memory.rooms.map((r) => h('div', { class: 'list-item' },
         h('div', { class: 'main-text' }, h('div', { class: 'title' }, r.name),
           h('div', { class: 'meta' }, `${many((memory.by_room[r.name] || []).length, 'thing')}, last here ${ago(r.last_declared_at)}`)),
         r.name === memory.current_room ? badge('Here now', 'ok') : null)))
-        : empty('No rooms yet', 'Say “This room is the kitchen” and turn around slowly once.')),
+        : empty('No rooms yet', 'Say “This room is the kitchen” and turn around slowly once.'), null, 'home sage'),
       section('Their own things', null, memory.personal_items.length
         ? h('ul', { class: 'timeline dates' }, memory.personal_items.map((p) => h('li', {}, h('span', { class: 't' }, title(p.category)), h('span', {}, p.name))))
-        : h('p', { class: 'muted' }, 'Say “This is my water bottle” to teach Sense one.'))));
+        : h('p', { class: 'muted' }, 'Say “This is my water bottle” to teach Sense one.'), null, 'check blush')));
     redraw(changed, section('What changed', null, memory.events.length
-      ? h('ul', { class: 'timeline' }, memory.events.slice(0, 40).map((e) => h('li', {},
+      ? h('ul', { class: 'timeline split' }, memory.events.slice(0, 40).map((e) => h('li', {},
         h('span', { class: 't', title: dateTime(e.timestamp) }, clock(e.timestamp)), h('span', {}, eventLine(e)))))
-      : h('p', { class: 'muted' }, 'Nothing has moved or gone missing.')));
+      : h('p', { class: 'muted' }, 'Nothing has moved or gone missing.'), null, 'history blush'));
   }
 
   loadAll();

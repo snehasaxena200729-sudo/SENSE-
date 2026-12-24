@@ -8,7 +8,8 @@ const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - ((-2 * t + 2) ** 3) / 2);
 
 export function createStage(el, art, stops, { still = false } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  let sharpness = Math.min(window.devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(sharpness);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.domElement.setAttribute('aria-hidden', 'true');
   el.append(renderer.domElement);
@@ -407,8 +408,24 @@ export function createStage(el, art, stops, { still = false } = {}) {
     renderer.render(scene, camera);
   }
 
+  // A computer that can't keep up gets a slightly softer picture instead of a jerky one.
+  let slow = 0;
+  let shownAt = 0;
+  function keepSmooth(now) {
+    const took = now - shownAt;
+    shownAt = now;
+    if (took > 200) return;                        // the first picture, or the tab was hidden
+    slow = Math.max(0, slow + (took > 24 ? 1 : -0.5));
+    if (slow < 20 || sharpness <= 1) return;
+    slow = 0;
+    sharpness = Math.max(1, sharpness * 0.75);
+    renderer.setPixelRatio(sharpness);
+    resize();
+  }
+
   function loop(now) {
     if (!alive) return;
+    keepSmooth(now);
     draw(now);
     frame = requestAnimationFrame(loop);
   }
