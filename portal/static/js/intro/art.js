@@ -88,6 +88,29 @@ function drawChair(ctx, r, dx, alpha) {
   }
 }
 
+// The small figure printed on the wallpaper; each part of the house has its own.
+const MOTIFS = [
+  (ctx, x, y) => star(ctx, x, y, 7, 1),
+  (ctx, x, y) => {                                   // a sprig
+    ctx.strokeStyle = GOLD;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y + 13); ctx.lineTo(x, y - 11);
+    for (const d of [-6, 0, 6]) { ctx.moveTo(x - 7, y + d - 5); ctx.quadraticCurveTo(x - 5, y + d + 2, x, y + d + 3); ctx.quadraticCurveTo(x + 5, y + d + 2, x + 7, y + d - 5); }
+    ctx.stroke();
+  },
+  (ctx, x, y) => {                                   // a small arch, like the window
+    ctx.strokeStyle = GOLD;
+    ctx.lineWidth = 1;
+    for (const s of [9, 5]) { ctx.beginPath(); ctx.moveTo(x - s, y + 9); ctx.lineTo(x - s, y); ctx.arc(x, y, s, Math.PI, 0); ctx.lineTo(x + s, y + 9); ctx.stroke(); }
+  },
+  (ctx, x, y) => {                                   // four petals
+    ctx.strokeStyle = GOLD;
+    ctx.lineWidth = 1;
+    for (const [dx, dy] of [[0, -6], [6, 0], [0, 6], [-6, 0]]) { ctx.beginPath(); ctx.arc(x + dx, y + dy, 4, 0, Math.PI * 2); ctx.stroke(); }
+  },
+];
+
 const painters = {
   moon() {
     const [c, ctx] = canvas(512, 512);
@@ -236,6 +259,60 @@ const painters = {
     for (const x of [180, 280, 384, 488, 588]) gold(ctx, r, [[x, 694], [384 + (x - 384) * 1.14, 744]], 1.5, 1);
     return c;
   },
+  // The thing in the way: someone's suitcase, left standing in the hall.
+  suitcase() {
+    const [c, ctx] = canvas(512, 560);
+    const r = rng(47);
+    wash(ctx, r, ring(262, 520, 210, 20), '#8f7a60', 0.09, 8);
+    gold(ctx, r, [[206, 120], [206, 52], [306, 52], [306, 120]], 11, 1);
+    wash(ctx, r, [[92, 122], [420, 122], [426, 500], [86, 500]], '#bd8a62', 0.24, 5);
+    wash(ctx, r, [[92, 330], [420, 330], [426, 500], [86, 500]], '#9c6d4a', 0.1, 9);
+    for (const x of [158, 332]) {
+      wash(ctx, r, [[x, 120], [x + 24, 120], [x + 24, 500], [x, 500]], '#7a5438', 0.22, 2);
+      gold(ctx, r, [[x - 3, 214], [x + 27, 214], [x + 27, 246], [x - 3, 246], [x - 3, 214]], 4, 1);
+    }
+    for (const [x, y] of [[92, 122], [420, 122], [86, 500], [426, 500]]) {
+      const sx = x < 256 ? 1 : -1;
+      const sy = y < 300 ? 1 : -1;
+      wash(ctx, r, [[x, y], [x + 46 * sx, y], [x, y + 46 * sy]], '#7a5438', 0.24, 2);
+    }
+    gold(ctx, r, [[92, 122], [420, 122], [426, 500], [86, 500], [92, 122]], 4, 2);
+    wash(ctx, r, ring(256, 330, 42, 42), '#f3e6cf', 0.3, 2);
+    star(ctx, 256, 330, 22, 3);
+    for (const x of [130, 384]) wash(ctx, r, ring(x, 510, 15, 13), '#5e4a38', 0.3, 1);
+    return c;
+  },
+  // What Sense makes of it, on a slip of paper.
+  sighting() {
+    const [c, ctx] = canvas(560, 200);
+    const r = rng(48);
+    wash(ctx, r, [[24, 24], [536, 20], [538, 178], [22, 180]], '#fffaf0', 0.5, 4);
+    gold(ctx, r, [[34, 34], [526, 31], [528, 167], [33, 169], [34, 34]], 4);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#444';
+    ctx.font = '500 66px "Intro Serif", Georgia, serif';
+    ctx.fillText('Suitcase', 280, 98);
+    ctx.fillStyle = '#7a6a4c';
+    ctx.font = '400 38px "Intro Sans", sans-serif';
+    ctx.fillText('5 to 7 feet ahead', 280, 146);
+    return c;
+  },
+  // One curved line of sensing, open towards the left.
+  sweep() {
+    const [c, ctx] = canvas(256, 512);
+    const r = rng(49);
+    gold(ctx, r, Array.from({ length: 24 }, (_, i) => {
+      const a = -0.75 + (i / 23) * 1.5;
+      return [Math.cos(a) * 330 - 110, 256 + Math.sin(a) * 330];
+    }), 11, 2);
+    return c;
+  },
+  shade() {
+    const [c, ctx] = canvas(512, 96);
+    const r = rng(50);
+    wash(ctx, r, ring(256, 48, 225, 26), '#8f7a60', 0.07, 10);
+    return c;
+  },
   // Someone Sense knows, framed by the four corners of a face match.
   person() {
     const [c, ctx] = canvas(640, 768);
@@ -345,9 +422,10 @@ const painters = {
     return c;
   },
   // ---------------------------------------------------------- indoors
-  wallpaper() {
+  wallpaper(kind = 0) {
     const [c, ctx] = canvas(256, 1024);
     const r = rng(47);
+    const motif = MOTIFS[kind % MOTIFS.length];
     ctx.fillStyle = '#f9f7f4';          // solid, so nothing outside shows through
     ctx.fillRect(0, 0, 256, 1024);
     for (const x of [64, 192]) {
@@ -357,8 +435,7 @@ const painters = {
       ctx.globalAlpha = 1;
     }
     for (let y = 80; y < 1000; y += 190) {
-      star(ctx, 128, y, 7, 1);
-      for (const x of [0, 256]) star(ctx, x, y + 95, 7, 1);      // half on each edge, whole when tiled
+      motif(ctx, 128, y);
     }
     return c;
   },
@@ -597,6 +674,8 @@ function loadImage(url) {
 // manifest.json lists one, otherwise the placeholder drawn above.
 export async function loadArt() {
   let files = {};
+  // The slip of paper has words painted on it, so its letters are needed first.
+  try { await Promise.all(['500 66px "Intro Serif"', '400 38px "Intro Sans"'].map((f) => document.fonts.load(f))); } catch (e) { /* plain letters */ }
   try {
     const res = await fetch('/static/intro/art/manifest.json');
     if (res.ok) files = await res.json();

@@ -23,7 +23,7 @@ The menu has six pages:
 Old links such as `#/live`, `#/memory` and `#/reminders` still open the right page. The round button with
 your initial (bottom left, or top right on a phone) holds **Watch the story** and **Sign out**.
 
-The story plays soft music once you press **Begin the walk**. **Sound on / Sound off** at the top right turns it
+Move through the story with the button, by scrolling or swiping, or with the arrow keys. It plays soft music once you press **Begin the walk**. **Sound on / Sound off** at the top right turns it
 off, and your choice is remembered on that computer.
 
 `python portal/server.py --host 127.0.0.1` makes it reachable from this computer only. The default

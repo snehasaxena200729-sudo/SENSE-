@@ -6,6 +6,7 @@ const hz = (note) => 440 * 2 ** ((note - 69) / 12);
 const CHAPTERS = [
   { hold: [38, 50, 57, 62, 66], pick: [74, 76, 78, 81, 86] },     // the title: D
   { hold: [43, 50, 59, 62, 66], pick: [71, 74, 78, 81, 83] },     // someone is there: G
+  { hold: [42, 54, 57, 61, 64], pick: [73, 76, 78, 81, 85] },     // something ahead: F sharp minor
   { hold: [47, 54, 57, 62, 66], pick: [74, 76, 78, 81, 85] },     // remembering: B minor
   { hold: [40, 52, 59, 62, 67], pick: [71, 74, 76, 78, 83] },     // something moved: E minor
   { hold: [43, 50, 57, 59, 62], pick: [74, 76, 78, 81, 83] },     // guiding: G

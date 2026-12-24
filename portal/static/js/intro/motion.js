@@ -90,6 +90,30 @@ export const BENDS = {
   },
 };
 
+// The two of them walking. `state.pace` runs from 0 (standing) to 1 (walking), so they
+// slow down and stop instead of freezing in mid-step.
+export function strolling(state) {
+  // [from u, to u, hip u, hip h, how far it swings, when in the step]
+  const legs = [[0.03, 0.2, 0.11, 0.167, 0.1, 0], [0.24, 0.4, 0.295, 0.161, 0.1, Math.PI],
+    [0.45, 0.54, 0.506, 0.235, 0.2, 0.4], [0.56, 0.67, 0.6, 0.22, 0.2, 3.5],
+    [0.71, 0.81, 0.75, 0.21, 0.18, 3.1], [0.82, 0.91, 0.846, 0.2, 0.2, 0]];
+  return (u, h, t, turn, push) => {
+    const beat = t * 5.2;
+    for (const [from, to, hu, hh, reach, phase] of legs) {
+      const w = step(hh, hh - 0.07, h) * step(from - 0.015, from + 0.015, u) * step(to + 0.015, to - 0.015, u);
+      if (w) turn(hu, hh, w * reach * state.pace * Math.sin(beat + phase));
+    }
+    const dog = step(0.42, 0.56, u);
+    const chest = Math.exp(-(((u - 0.62) / 0.2) ** 2) - (((h - 0.27) / 0.1) ** 2));
+    push(0, chest * 0.004 * breath(t) + step(0.05, 0.2, h) * state.pace
+      * (0.005 * (1 - dog) * Math.sin(beat * 2) + 0.006 * dog * Math.sin(beat * 2 + 1)));
+    const head = step(0.76, 0.86, u) * step(0.24, 0.3, h) * step(0.5, 0.4, h);
+    if (head) turn(0.8, 0.29, head * (0.03 * Math.sin(t * 0.8) + 0.03 * state.pace * Math.sin(beat)));
+    const nod = step(0.79, 0.86, h) * step(0.5, 0.4, u);
+    if (nod) turn(0.26, 0.8, nod * 0.02 * Math.sin(t * 0.9));
+  };
+}
+
 // Where the eyes are, in pixels of the painting: [x, y, half width, half height].
 export const EYES = {
   dog_sit: { size: [946, 1000], eyes: [[706, 86, 22, 15], [761, 77, 7, 9]] },
