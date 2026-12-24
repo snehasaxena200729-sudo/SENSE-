@@ -34,4 +34,10 @@ async function request(method, url, body) {
 }
 
 export const get = (url) => request('GET', url);
-export const post = (url, body) => request('POST', url, body);
+let onPost = () => {};
+export function watchPosts(fn) { onPost = fn; }
+export function post(url, body) {
+  const answer = request('POST', url, body);
+  onPost(answer);
+  return answer;
+}

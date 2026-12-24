@@ -2,13 +2,14 @@
 // that travels between stops, the guide dog, drifting light and a burst of cards.
 import * as THREE from '../../vendor/three/three.module.min.js';
 import { WALK_FRAMES } from './art.js';
-import { BENDS, blinking, eyesClosed, living } from './motion.js';
+import { BENDS, blinking, eyesClosed, living, strolling } from './motion.js';
 
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - ((-2 * t + 2) ** 3) / 2);
 
 export function createStage(el, art, stops, { still = false } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  let sharpness = Math.min(window.devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(sharpness);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.domElement.setAttribute('aria-hidden', 'true');
   el.append(renderer.domElement);
@@ -147,9 +148,9 @@ export function createStage(el, art, stops, { still = false } = {}) {
 
   // Inside: wallpaper, boards, then windows and furniture between the stops.
   // Planes are cut off at the door.
-  const indoors = (name, x, y, z, width, order) => {
+  const indoors = (name, x, y, z, width, order, seed) => {
     if (x - width / 2 >= door) return null;
-    const mesh = layer(name, x, y, z, width, order);
+    const mesh = layer(name, x, y, z, width, order, seed);
     const over = x + width / 2 - door;
     if (over > 0) {
       const share = 1 - over / width;
@@ -161,14 +162,26 @@ export function createStage(el, art, stops, { still = false } = {}) {
     }
     return mesh;
   };
-  for (let x = -20; x < door; x += 8) indoors('wallpaper', x + 4, 5, -6, 8, 1);
-  for (let x = -24; x < door; x += 24) indoors('floor', x + 12, -8, -4, 24, 2);
+  // The wallpaper's small figure changes from chapter to chapter.
+  const papers = [];
+  for (let x = -20; x < door; x += 8) {
+    papers.push(indoors('wallpaper', x + 4, 5, -6, 8, 1, Math.max(0, Math.round((x + 4) / 14)) % 4 + 1));
+  }
+  for (let x = -24; x < door; x += 24) papers.push(indoors('floor', x + 12, -8, -4, 24, 2));
+  // Its colour drifts with the walk too, a little warmer here, a little cooler there.
+  const tints = stops.map((s) => new THREE.Color(s.tint).lerp(new THREE.Color('#ffffff'), 0.4));
+  const tint = new THREE.Color();
+  function colourWalls(x) {
+    const p = Math.min(stops.length - 1.001, Math.max(0, (x - stops[0].x) / (stops[1].x - stops[0].x)));
+    tint.copy(tints[Math.floor(p)]).lerp(tints[Math.floor(p) + 1], p % 1);
+    for (const mesh of papers) mesh.material.color.copy(tint);
+  }
   const decor = [
     ['window', -6.8, 0.9, -5, 4.6], ['frames', 7, 1.4, -5, 4.2], ['window', 21, 0.9, -5, 4.6],
-    ['bookshelf', 35, -0.2, -4, 3.4], ['window', 49, 0.9, -5, 4.6], ['window', 63, 0.9, -5, 4.6],
+    ['frames', 34.6, 1.4, -5, 4.2], ['bookshelf', 49, -0.2, -4, 3.4], ['window', 63, 0.9, -5, 4.6], ['window', 77, 0.9, -5, 4.6],
     ['lamp', -5.6, -0.7, -3, 2.2], ['plant', 6.4, -1.4, -3, 2.6], ['lamp', 20, -0.7, -3, 2.2],
-    ['plant', 34, -1.4, -2.6, 2.4], ['lamp', 48, -0.7, -3, 2.2],
-    ['plant', 73, -1.4, -3.9, 2.4],
+    ['lamp', 36.6, -0.7, -3, 2.2], ['plant', 48, -1.4, -2.6, 2.4], ['lamp', 62, -0.7, -3, 2.2],
+    ['plant', 87, -1.4, -3.9, 2.4],
   ];
   decor.forEach(([name, x, y, z, w], i) => {
     const mesh = indoors(name, x, y, z, w, 3);
@@ -256,6 +269,61 @@ export function createStage(el, art, stops, { still = false } = {}) {
     if (s.x < door) layer('rug', s.x - 0.4, -2.75, -0.8, 8, 4);
     if (p) enliven(p[0], layer(p[0], s.x + 1.1, p[2], -1, p[1], 6), stops.indexOf(s));
   }
+  // Chapter two: the two of them walk in, Sense notices the suitcase, and they stop short of it.
+  const ahead = stops.findIndex((s) => s.id === 'detects');
+  if (ahead > 0 && art.painted('walking')) {
+    const { x } = stops[ahead];
+    const floor = -2.95;
+    const pair = piece('walking', x - 1.75, 0, 0, 3.75, 7);
+    pair.position.y = floor + pair.scale.y / 2;
+    const under = piece('shade', x - 1.75, floor + 0.12, -0.1, 4, 5);
+    const thing = layer('suitcase', x + 2.45, 0, -0.3, 1.75, 6);
+    thing.position.y = floor + 0.02 + thing.scale.y / 2;
+    const middle = thing.position.y - 0.08;
+    const marks = piece('person_marks', thing.position.x, middle, -0.25, 2.35, 8);
+    const label = piece('sighting', thing.position.x - 0.15, middle + 1.95, -0.2, 2.35, 8);
+    const labelY = label.position.y;
+    const nose = [x + 0.12, floor + 1.55];
+    const sweeps = [0, 1, 2].map((i) => {
+      const s = piece('sweep', nose[0] + 0.3 + i * 0.35, nose[1], 0.05, 0.35 + i * 0.14, 8);
+      s.material.opacity = 0.8 - i * 0.2;
+      return s;
+    });
+    const state = { pace: 0 };
+    const stroll = living(pair, strolling(state), 64);
+    const part = (t, from, long) => ease(Math.min(1, Math.max(0, (t - from) / long)));
+    const walkFor = 2.6;
+    let s = -1;                        // seconds since they set off
+    move(x, (t) => {
+      // They set off while the camera is still arriving.
+      // Afterwards they stay as they are until the view has moved well away.
+      if (here === ahead) s = Math.max(0, t - arrived + 1.2);
+      else if (Math.abs(camera.position.x - x) > 10) s = -1;
+      const k = Math.min(1, Math.max(0, s / walkFor));
+      const gone = 1 - (1 - k) ** 2;
+      state.pace = s >= 0 && k < 1 ? Math.min(1, (1 - k) * 2.6) : 0;
+      const px = x - 1.75 - 3.4 * (1 - gone);
+      pair.position.x = px;
+      pair.material.opacity = part(s, 0, 0.5);
+      under.material.opacity = pair.material.opacity;
+      under.position.x = px;
+      stroll(t);
+      const seen = part(s, 1.5, 0.9);
+      marks.material.opacity = seen;
+      marks.scale.setScalar(2.35 * (1.5 - 0.5 * seen + 0.015 * Math.sin(t * 2.2)));
+      const told = part(s, 2.2, 0.8);
+      label.material.opacity = told;
+      label.position.y = labelY - 0.25 * (1 - told) + 0.03 * Math.sin(t * 1.3);
+      // Lines of sensing leave the dog's nose and reach the suitcase.
+      sweeps.forEach((w, i) => {
+        const p = (t * 0.55 + i / 3) % 1;
+        const size = 0.3 + p * 0.62;
+        w.position.set(px + 1.87 + 0.25 + p * 1.15, nose[1] - p * 0.25, 0.05);
+        w.scale.set(size, size * 2, 1);
+        w.material.opacity = s < 0.7 ? 0 : Math.sin(p * Math.PI) * 0.95;
+      });
+    });
+  }
   // Leaves close to the camera, between stops, so they frame the paintings.
   stops.slice(0, -2).forEach((stop, i) => {
     const sway = living(layer('plant', stop.x + 7.2, -3.4, 2.4, 2.6, 9), BENDS.plant, 16);
@@ -322,12 +390,15 @@ export function createStage(el, art, stops, { still = false } = {}) {
   scene.add(motes);
 
   // The burst of cards, hidden until asked for.
-  const cards = Array.from({ length: 26 }, () => {
-    const m = layer('tag', 0, -30, 6, 1.5, 11);
+  const cards = Array.from({ length: 34 }, (_, i) => {
+    const m = layer('tag', 0, -30, 6, 1.5 + (i % 3) * 0.35, 11);
     m.visible = false;
     return m;
   });
   let burstStart = -1;
+  let burstWay = 1;
+  let lean = 0;
+  let leanTo = 0;
 
   let distance = 17;
   let from = stops[0].x;
@@ -361,20 +432,24 @@ export function createStage(el, art, stops, { still = false } = {}) {
     const dt = Math.min(0.05, previous ? (now - previous) / 1000 : 0.016);
     previous = now;
     const k = moveFor ? Math.min(1, (now - moveStart) / moveFor) : 1;
-    const x = from + (target - from) * ease(k);
+    lean += (leanTo - lean) * Math.min(1, dt * 7);
+    const x = from + (target - from) * ease(k) + lean;
+    colourWalls(x);
     camera.position.set(x, 0.3, distance + Math.sin(k * Math.PI) * 2.5);
     camera.lookAt(x, 0, 0);
-    if (resting) dog.visible = !(atOpening && k >= 1) && x > opening + 3;
+    if (resting) dog.visible = !(atOpening && k >= 1) && x > opening + 3 && !(still && dogTarget === null);
 
     if (!still) {
       const t = now / 1000;
       for (const m of moving) if (Math.abs(m.x - x) < 16) m.update(t);
       if (sitting && dog.visible) sitting.update(t);
-      const gap = dogTarget - dog.position.x;
+      // No place for the dog here: it is part of the painting.
+      const absent = dogTarget === null;
+      const gap = absent ? 0 : dogTarget - dog.position.x;
       const away = Math.abs(gap) > 0.04;
       if (!walks) {
         // Fade out, move, fade back in.
-        dogMat.opacity = Math.max(0, Math.min(1, dogMat.opacity + (away ? -dt : dt) * 2.2));
+        dogMat.opacity = Math.max(0, Math.min(1, dogMat.opacity + (away || absent ? -dt : dt) * 2.2));
         if (away && dogMat.opacity === 0) dog.position.x = dogTarget;
       } else {
         if (away) {
@@ -392,13 +467,14 @@ export function createStage(el, art, stops, { still = false } = {}) {
       motes.position.x = Math.sin(now / 4100) * 0.35;
       moteMat.opacity = 0.55 + Math.sin(now / 900) * 0.2;
       if (burstStart >= 0) {
-        const b = (now - burstStart) / 1600;
+        const b = (now - burstStart) / 1700;
         cards.forEach((c, i) => {
           const side = i % 2 ? 1 : -1;
           const lag = Math.min(1, Math.max(0, b * 1.35 - (i % 7) * 0.05));
+          const up = burstWay > 0 ? lag : 1 - lag;
           c.visible = lag > 0 && lag < 1;
           c.position.set(x + side * (7 - lag * 14) + Math.sin(i * 7.1) * 2.5,
-            -7 + lag * 14 + Math.cos(i * 3.7) * 2.5, 3 + (i % 5) * 1.1);
+            -7 + up * 14 + Math.cos(i * 3.7) * 2.5, 3 + (i % 5) * 1.1);
           c.rotation.set(lag * 3 + i, Math.sin(lag * 5 + i) * 0.9, side * (lag * 2.4 + i * 0.3));
         });
         if (b >= 1.2) { burstStart = -1; cards.forEach((c) => { c.visible = false; }); }
@@ -407,8 +483,24 @@ export function createStage(el, art, stops, { still = false } = {}) {
     renderer.render(scene, camera);
   }
 
+  // A computer that can't keep up gets a slightly softer picture instead of a jerky one.
+  let slow = 0;
+  let shownAt = 0;
+  function keepSmooth(now) {
+    const took = now - shownAt;
+    shownAt = now;
+    if (took > 200) return;                        // the first picture, or the tab was hidden
+    slow = Math.max(0, slow + (took > 24 ? 1 : -0.5));
+    if (slow < 20 || sharpness <= 1) return;
+    slow = 0;
+    sharpness = Math.max(1, sharpness * 0.75);
+    renderer.setPixelRatio(sharpness);
+    resize();
+  }
+
   function loop(now) {
     if (!alive) return;
+    keepSmooth(now);
     draw(now);
     frame = requestAnimationFrame(loop);
   }
@@ -419,25 +511,33 @@ export function createStage(el, art, stops, { still = false } = {}) {
   if (!still) frame = requestAnimationFrame(loop);
 
   return {
+    // Paw-print papers sweep over the picture: upwards going on, downwards going back.
+    papers(way = 1) {
+      if (still) return;
+      burstWay = way;
+      burstStart = performance.now();
+    },
+    // Scrolling tips the view a little before it lets go; `amount` is -1 to 1.
+    lean(amount) { leanTo = still ? 0 : amount * 1.6; },
     // Travel to a stop; resolves when the camera has arrived.
-    go(index, { burst = false } = {}) {
+    go(index) {
       const s = stops[index];
       atOpening = index === 0;
       if (still) {
         from = s.x; target = s.x; moveFor = 0;
-        dog.position.x = s.dogX;
-        if (resting) dog.visible = !atOpening;
+        dogTarget = s.dogX;
+        if (s.dogX !== null) dog.position.x = s.dogX;
         draw(0);
         return Promise.resolve();
       }
-      from = camera.position.x;
+      from = camera.position.x - lean;
+      leanTo = 0;
       target = s.x;
       dogTarget = s.dogX;
       moveStart = performance.now();
-      moveFor = 2600;
+      moveFor = 2400;
       here = index;
       arrived = (moveStart + moveFor * 0.8) / 1000;
-      if (burst) burstStart = moveStart;
       return new Promise((resolve) => setTimeout(resolve, moveFor * 0.72));
     },
     dispose() {

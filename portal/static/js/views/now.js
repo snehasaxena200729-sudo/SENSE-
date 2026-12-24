@@ -1,7 +1,7 @@
 // Now: what is happening to the person Sense helps, in one picture and one sentence, then
 // what the guardian can do about it. Sense writes its state every 2 seconds.
 import * as api from '../api.js';
-import { h, icon, mount, redraw, changes, loading, errorState, empty, section, ago, clock, title, toast } from '../ui.js';
+import { h, icon, mount, redraw, changes, loading, errorState, empty, section, row as panels, ago, clock, title, toast } from '../ui.js';
 import { walkingScene, restingScene, dial, tile, voiceMark } from '../scenes.js';
 import { eventLine, diaryLine, pictureFor, forGuardian, the, cap, lower, names, many } from '../words.js';
 import { parallax, arrive } from '../motion.js';
@@ -23,7 +23,7 @@ export default function now(el) {
     scene, h('div', { class: 'moment-fade' }),
     h('div', { class: 'moment-words' }, status, heading, sub, saying),
     h('div', { class: 'moment-actions' }, h('button', { class: 'btn primary', type: 'button', onclick: ring }, icon('bell', 'sm'), 'Ring the device')));
-  const body = h('div', { class: 'page-body stack loose' });
+  const body = h('div', { class: 'page-body' });
   mount(el, h('div', { class: 'page-state' }, loading()));
 
   async function load() {
@@ -76,7 +76,7 @@ export default function now(el) {
   function drawBody() {
     const first = !body.firstChild;
     const rows = [
-      h('div', { class: 'grid now-row' }, around(), help(), changesList()),
+      panels(around(), help(), changesList()),
       helped(),
     ];
     redraw(body, rows);
@@ -92,11 +92,12 @@ export default function now(el) {
       : 'Nobody else in view.';
     const knows = `Sense knows ${many(o.registered_count, 'person', 'people')} and ${many(o.rooms.length, 'room')}.`;
     const label = near.length ? near.map((n) => `${n.name} ${n.note}`).join(', ') : 'Nothing seen close by';
-    return section('Around them', o.status.running ? `${who} ${knows}` : knows,
+    return section('Around them', null,
       h('div', { class: 'stack' },
-        near.length ? dial(near, label)
-          : h('p', { class: 'muted' }, o.status.running ? 'Sense sees nothing close by right now.' : 'This fills in when Sense is running.'),
-        h('a', { href: '#/home/things' }, 'See the camera and everything in view')));
+        h('p', { class: 'muted small' }, o.status.running ? `${who} ${knows}` : knows),
+        h('div', { class: near.length ? null : 'dial-rest' }, dial(near, label)),
+        near.length ? null : h('p', { class: 'muted' }, o.status.running ? 'Sense sees nothing close by right now.' : 'This fills in when Sense is running.'),
+        h('a', { class: 'btn foot', href: '#/home/things' }, icon('eye', 'sm'), 'Camera and everything in view')), null, 'eye sage');
   }
 
   // ---------------------------------------------------------------- you can help with
@@ -118,13 +119,13 @@ export default function now(el) {
     if (!o.sos.guardian_contact_ready) row('Emergency alerts are not set up', 'Until they are, nobody gets a message when help is asked for.', '#/settings', 'Set up');
     if (!o.rooms.length) row('Sense doesn’t know the rooms yet', 'Say “This room is the kitchen” in each room.', '#/home', 'See the map');
     return section('You can help with', null, rows.length ? h('div', { class: 'list' }, rows)
-      : empty('Nothing right now', 'Visitors to name, missed reminders and moved things show up here.'));
+      : empty('Nothing right now', 'Visitors to name, missed reminders and moved things show up here.'), null, 'hand marigold');
   }
 
   const changesList = () => section('What changed', null, o.events.length
     ? h('ul', { class: 'timeline' }, o.events.slice(0, 7).map((e) => h('li', {}, h('span', { class: 't' }, clock(e.timestamp)), h('span', {}, eventLine(e)))))
     : empty('Nothing yet', 'When a thing moves or someone comes in, it is listed here.'),
-  o.events.length > 7 ? h('a', { href: '#/home/things' }, 'See all') : null);
+  o.events.length > 7 ? h('a', { class: 'btn sm', href: '#/home/things' }, 'See all') : null, 'history blush');
 
   // ---------------------------------------------------------------- what Sense helped with today
   function helped() {
@@ -135,10 +136,12 @@ export default function now(el) {
       .map((e) => ({ ts: e.timestamp, picture: 'chair', text: `${title(e.name)} moved, and Sense noticed` }));
     const all = [...did, ...moved].sort((a, b) => b.ts - a.ts).slice(0, 5).reverse();
     return section('Today with Sense', null, all.length
-      ? h('div', { class: 'today' }, all.map((x) => h('article', { class: 'tile' }, tile(x.picture),
-        h('div', { class: 'when' }, clock(x.ts)), h('div', { class: 'what' }, x.text.replace(/\.$/, '')))))
+      ? h('div', { class: 'today' }, [...all.map((x) => h('article', { class: 'tile' }, tile(x.picture),
+        h('div', { class: 'when' }, clock(x.ts)), h('div', { class: 'what' }, x.text.replace(/\.$/, '')))),
+      // the shelf fills up through the day; the places still free stay visible
+      ...Array.from({ length: 5 - all.length }, () => h('div', { class: 'tile free', 'aria-hidden': 'true' }, h('span', { class: 'tile-art' })))])
       : empty('A quiet day so far', 'Reminders, visits, payments and notes from today appear here.'),
-    h('a', { href: '#/diary' }, 'Open the diary'));
+    h('a', { class: 'btn sm', href: '#/diary' }, 'Open the diary'), 'book marigold');
   }
 
   async function ring(e) {

@@ -91,12 +91,28 @@ export const errorState = (msg, retry) =>
 
 export const badge = (text, tone = '') => h('span', { class: `badge ${tone}`.trim() }, text);
 
-export function section(heading, sub, body, end) {
+// One panel of a page. `mark` is 'icon colour': the small painted arch beside the heading,
+// the same arch as the window in the story.
+export function section(heading, sub, body, end, mark) {
+  const [name, tone] = (mark || '').split(' ');
   return h('section', { class: 'card', 'aria-label': heading },
     h('div', { class: 'card-head' },
-      h('div', {}, h('h2', {}, heading), sub ? h('div', { class: 'sub' }, sub) : null),
+      name ? h('span', { class: `arch ${tone || ''}`.trim(), 'aria-hidden': 'true' }, icon(name)) : null,
+      h('div', { class: 'card-title' }, h('h2', {}, heading), sub ? h('div', { class: 'sub' }, sub) : null),
       end || null),
-    body);
+    h('div', { class: 'card-body' }, body));
+}
+
+// Every page lays its panels out with these, so columns line up from tab to tab.
+// A row holds two halves, three thirds, or (wide) two thirds beside one third.
+export const row = (...cards) => { const c = cards.filter(Boolean); return h('div', { class: `rooms r${c.length}` }, c); };
+export const wide = (big, small) => h('div', { class: 'rooms wide' }, big, small);
+// Any number of panels, with no row left half empty: 5 become 3 + 2, 7 become 3 + 2 + 2.
+export function shelf(cards) {
+  const left = cards.filter(Boolean);
+  const rows = [];
+  while (left.length) rows.push(row(...left.splice(0, left.length === 3 || left.length > 4 ? 3 : 2)));
+  return rows;
 }
 
 // The painted band at the top of a page. `set` changes its words in place.

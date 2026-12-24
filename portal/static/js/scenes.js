@@ -33,7 +33,7 @@ const plant = (x, y, s = 1) => `<g transform="translate(${x} ${y}) scale(${s})">
 function room(u) {
   let lines = '';
   for (let i = -6; i < 14; i++) lines += `<path d="M${430 + (i - 3) * 70} 390L${430 + (i - 3) * 170} 560"/>`;
-  return `<rect y="-240" width="860" height="800" fill="#f6cd7c"/><g filter="url(#w${u})"><rect x="-20" y="-240" width="900" height="630" fill="#f0b448"/><circle cx="640" cy="110" r="190" fill="#f8d68c"/></g>
+  return `<rect y="-1400" width="860" height="1960" fill="#f6cd7c"/><g filter="url(#w${u})"><rect x="-20" y="-640" width="900" height="1030" fill="#f0b448"/><circle cx="640" cy="110" r="190" fill="#f8d68c"/></g>
 <rect y="390" width="860" height="170" fill="#e0a27c"/><g filter="url(#w${u})"><rect x="-20" y="390" width="900" height="200" fill="#d9956c"/></g>
 <g filter="url(#l${u})" stroke="#b8744c" stroke-width="1.6" opacity=".7">${lines}<path d="M0 390H860" stroke="#a9643f" stroke-width="4"/></g>`;
 }
@@ -80,7 +80,7 @@ function tag(x, y, text) {
   return g;
 }
 
-// Walking to a place: footprints through the arch, the guide dog waiting. The mandir is
+// Walking to a place: footprints through the arch, the person setting off. The mandir is
 // painted only when the directions mention it.
 export function walkingScene({ goal, label, mandir }) {
   const u = `s${++count}`;
@@ -92,17 +92,16 @@ export function walkingScene({ goal, label, mandir }) {
   const front = parse(SCENE, `<defs>${glow(f)}</defs>${FEET.map((a) => `<g class="sc-foot">${foot(...a)}</g>`).join('')}${
     kind === 'kitchen' ? '<g class="sc-steam"><path d="M540 240c-6-10 8-14 0-26M554 238c-6-10 8-14 0-24" fill="none" stroke="#fffaf0" stroke-width="4" stroke-linecap="round"/></g>' : ''}${
     mandir ? `<rect x="672" y="300" width="128" height="100" fill="#a9643f"/><path d="M664 300H808V286H664Z" fill="${BROWN}"/><path d="M682 286V214H790V286Z" fill="#fbe2a0"/><path d="M672 214H800L772 176Q736 120 700 176Z" fill="${CLAY}"/><circle cx="736" cy="136" r="8" fill="#fff3c9"/><path d="M706 286V244a30 30 0 0 1 60 0V286Z" fill="${BROWN}"/><circle cx="736" cy="262" r="34" fill="url(#g${f})"/><path d="M722 276h28q-4 10-14 10t-14-10Z" fill="${MARIGOLD}"/><path class="sc-flame" d="M736 274q-9-10 0-24q9 14 0 24Z" fill="#fff3c9"/>` : plant(740, 420, 1.35)}`);
-  front.append(tag(524, 336, label));
+  front.append(tag(524, 284, label));
   if (mandir) front.append(tag(703, 414, mandir));
-  const d = `s${++count}`;
-  const dog = parse(SCENE, `<defs>${paint(d)}<mask id="m${d}"><g filter="url(#b${d})"><ellipse cx="318" cy="340" rx="104" ry="128" fill="#fff"/><ellipse cx="248" cy="462" rx="62" ry="24" fill="#fff"/><ellipse cx="398" cy="256" rx="80" ry="66" fill="#fff"/><ellipse cx="368" cy="436" rx="60" ry="36" fill="#fff"/></g></mask></defs>
-<ellipse cx="312" cy="474" rx="118" ry="17" fill="#8a4a2a" opacity=".28"/><image href="${ART}/dog_sit.webp" x="168" y="206" width="280" height="296" mask="url(#m${d})"/>`);
-  dog.setAttribute('class', 'sc-breathe');
-  return [layer(0, back), layer(7, front), layer(16, dog)];
+  const pair = parse(SCENE, `<ellipse cx="276" cy="520" rx="138" ry="15" fill="#8a4a2a" opacity=".26"/><image href="${ART}/walking.webp" x="122" y="172" width="305" height="352"/>`);
+  pair.setAttribute('class', 'sc-breathe');
+  return [layer(0, back), layer(7, front), layer(14, pair)];
 }
 
-// Nothing to do: the window, the rug, the rocking chair and the dog. Without the person
-// it is the "Sense is asleep" picture.
+// Nothing to do: the person in the rocking chair by the window, the dog small beside them.
+// The person always leads, because this page is about them. While Sense runs, its voice
+// shows as soft arcs by their ear. `asleep` is the paler "Sense is off" picture.
 export function restingScene({ asleep = false, night = false, upright = false } = {}) {
   const view = upright ? UPRIGHT : SCENE;
   const u = `s${++count}`;
@@ -111,12 +110,12 @@ export function restingScene({ asleep = false, night = false, upright = false } 
 <path d="M556 330V150a74 74 0 0 1 148 0V330Z" fill="${sky}" stroke="${CLAY}" stroke-width="9"/>${night
     ? '<circle cx="650" cy="146" r="22" fill="#fff3c9"/><circle cx="641" cy="140" r="20" fill="#46506a"/><circle cx="596" cy="130" r="2.5" fill="#fff3c9"/><circle cx="612" cy="186" r="2" fill="#fff3c9"/><circle cx="676" cy="196" r="2.5" fill="#fff3c9"/>'
     : '<circle cx="650" cy="156" r="26" fill="#f0934a"/>'}<g filter="url(#w${u})"><path d="M562 326V270Q600 220 640 262T698 250V326Z" fill="${night ? '#5d6a4c' : LEAF}"/></g><path d="M630 78V330M556 215H704" stroke="${CLAY}" stroke-width="5"/><path d="M530 60Q560 200 520 350H560Q576 200 566 60ZM730 60Q700 200 740 350H700Q684 200 694 60Z" fill="#d97b52"/>
-<ellipse cx="430" cy="486" rx="410" ry="64" fill="#f6dca4"/><ellipse cx="430" cy="486" rx="370" ry="52" fill="none" stroke="${CLAY}" stroke-width="5"/>${plant(800, 440, 1.5)}${asleep ? '' : `<circle cx="330" cy="240" r="210" fill="url(#g${u})"/>`}${asleep ? '<rect width="860" height="560" fill="#b9a68a" opacity=".42"/>' : ''}`);
-  const dog = parse(view, `<image class="sc-breathe" href="${ART}/dog_rest.webp" x="${asleep ? 380 : 470}" y="352" width="300" height="161"/>`);
-  if (asleep) return [layer(0, back), layer(10, dog)];
+<ellipse cx="430" cy="486" rx="410" ry="64" fill="#f6dca4"/><ellipse cx="430" cy="486" rx="370" ry="52" fill="none" stroke="${CLAY}" stroke-width="5"/>${plant(800, 440, 1.5)}${asleep ? '' : `<circle cx="330" cy="240" r="210" fill="url(#g${u})"/>`}${asleep ? '<rect y="-1400" width="860" height="1960" fill="#b9a68a" opacity=".42"/>' : ''}`);
+  const dog = parse(view, `<ellipse cx="642" cy="497" rx="96" ry="9" fill="#8a4a2a" opacity=".2"/><image class="sc-breathe" href="${ART}/dog_rest.webp" x="540" y="390" width="205" height="110"/>`);
   const f = `s${++count}`;
-  const person = parse(view, `<defs><linearGradient id="f${f}"><stop offset=".86" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><mask id="m${f}" maskUnits="userSpaceOnUse" x="170" y="92" width="330" height="402"><rect x="170" y="92" width="330" height="402" fill="url(#f${f})"/></mask></defs><image class="sc-rock" href="${ART}/grandma.webp" x="170" y="92" width="330" height="402" mask="url(#m${f})"/>`);
-  return [layer(0, back), layer(8, person), layer(15, dog)];
+  const voice = asleep ? '' : `<g class="sc-voice" fill="none" stroke="${PAPER}" stroke-width="5" stroke-linecap="round"><path d="M342 172q-11 19 0 38"/><path d="M326 160q-19 31 0 62"/><path d="M310 148q-27 43 0 86"/></g>`;
+  const person = parse(view, `<defs><linearGradient id="f${f}"><stop offset=".86" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><mask id="m${f}" maskUnits="userSpaceOnUse" x="262" y="126" width="305" height="371"><rect x="262" y="126" width="305" height="371" fill="url(#f${f})"/></mask></defs>${voice}<image class="sc-rock" href="${ART}/grandma.webp" x="262" y="126" width="305" height="371" mask="url(#m${f})"/>`);
+  return [layer(0, back), layer(6, dog), layer(12, person)];
 }
 
 // ---------------------------------------------------------------- page headings
