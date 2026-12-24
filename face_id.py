@@ -53,6 +53,7 @@ MODELS = {
 
 MATCH_THRESHOLD = 0.363   # OpenCV's cosine threshold for SFace
 MARGIN = 0.05             # best person must beat the next best by this much
+DETECT_MAX_PX = 480       # longest side of the picture the face detector looks at
 MIN_FACE_SCORE = 0.85    # measured: clear frontal faces score 0.90-0.95
 MIN_EYE_PX = 28           # smaller faces carry too little detail to identify
 MAX_YAW_RATIO = 0.40      # nose offset from the eye midpoint / eye distance.
@@ -190,11 +191,16 @@ class FaceID:
         if x2 - x1 < 24 or y2 - y1 < 24:
             return None, None
         crop = frame[y1:y2, x1:x2]
-        self.detector.setInputSize((crop.shape[1], crop.shape[0]))
-        _, faces = self.detector.detect(crop)
+        # someone close fills a big box: their face is found just as well in a smaller
+        # copy (14 -> 5 ms). The face itself is still cut from the full picture.
+        scale = min(1.0, DETECT_MAX_PX / max(crop.shape[:2]))
+        small = crop if scale == 1.0 else cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        self.detector.setInputSize((small.shape[1], small.shape[0]))
+        _, faces = self.detector.detect(small)
         if faces is None or len(faces) == 0:
             return None, None
-        face = max(faces, key=lambda f: f[2] * f[3])
+        face = max(faces, key=lambda f: f[2] * f[3]).copy()
+        face[:14] /= scale                     # box and landmarks back to the crop's own pixels
         return crop, face
 
     def eye_distance_px(self, frame, box):

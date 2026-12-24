@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from heading_fusion import TurnEstimator   # noqa: E402
+from heading_fusion import TurnEstimator, pick_points   # noqa: E402
 import spatial                              # noqa: E402
 
 W, H, FOV = 1280, 720, 65.0
@@ -70,6 +70,21 @@ class LK1:
             self.p0 = cv2.goodFeaturesToTrack(g, mask=mask, **FEATURES)
         self.old = g
         return dx, n
+
+
+class PickPoints(unittest.TestCase):
+    def test_half_size_picking_measures_the_same_shift(self):
+        rng = np.random.default_rng(3)
+        big = cv2.GaussianBlur(rng.integers(0, 255, (760, 1400), dtype=np.uint8), (0, 0), 6)
+        big = cv2.normalize(big, None, 0, 255, cv2.NORM_MINMAX)
+        a, b = big[20:740, 40:1320].copy(), big[20:740, 57:1337].copy()     # 17 px to the right
+        mask = np.zeros_like(a)
+        mask[:324] = 255
+        pts = pick_points(a, mask)
+        self.assertGreaterEqual(len(pts), 20)
+        self.assertLess(pts[:, 0, 1].max(), 326)                            # stays inside the mask
+        new, st, _ = cv2.calcOpticalFlowPyrLK(a, b, pts, None, **LK)
+        self.assertAlmostEqual(float(np.median((new - pts)[st == 1][:, 0])), -17.0, delta=0.1)
 
 
 def turn(deg, seconds, fps=12, fused=True):

@@ -147,8 +147,9 @@ class SceneHazardDetector:
     HANDLE_CONF = 0.30      # a handle on its own -> "door handle" (honest: that is what was seen)
     VISIBLE_S = 2.5         # how long a sighting counts as "visible now"
 
-    def __init__(self, model):
+    def __init__(self, model, options=None):
         self.model = model
+        self.options = dict(options or {})     # hardware.detector_options()
         self.class_ids = {i: n.lower() for i, n in model.names.items()
                           if n.lower() in self.HAZARD_NAMES + (self.HANDLE,)}
         self.boxes = []          # last result, for the HUD: (name, x1, y1, x2, y2)
@@ -202,7 +203,7 @@ class SceneHazardDetector:
         if not self.class_ids or frame_count % self.EVERY_N:
             return None
         res = self.model.predict(frame, classes=list(self.class_ids), conf=self.WEAK_DOOR_CONF,
-                                 imgsz=self.IMG_SIZE, verbose=False)
+                                 imgsz=self.IMG_SIZE, verbose=False, **self.options)
         frame_w = frame.shape[1]
         raw = []
         for box in (res[0].boxes if res and res[0].boxes is not None else []):

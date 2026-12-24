@@ -25,12 +25,13 @@ WORDS = {10: "TEN", 20: "TWENTY", 50: "FIFTY", 100: "ONE HUNDRED", 200: "TWO HUN
          500: "FIVE HUNDRED", 2000: "TWO THOUSAND"}
 
 _FONT_DIRS = ("/usr/share/fonts/truetype/dejavu", "/usr/share/fonts/truetype/liberation",
-              "/System/Library/Fonts/Supplemental", "/Library/Fonts")
+              "/System/Library/Fonts/Supplemental", "/Library/Fonts",
+              os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Fonts"))
 
 
 def font(size, bold=True):
-    names = (("DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf", "Arial Bold.ttf") if bold
-             else ("DejaVuSans.ttf", "LiberationSans-Regular.ttf", "Arial.ttf"))
+    names = (("DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf", "Arial Bold.ttf", "arialbd.ttf") if bold
+             else ("DejaVuSans.ttf", "LiberationSans-Regular.ttf", "Arial.ttf", "arial.ttf"))
     for d in _FONT_DIRS:
         for n in names:
             p = os.path.join(d, n)

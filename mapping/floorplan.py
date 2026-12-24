@@ -250,10 +250,6 @@ def read_changes(path=None):
         return out
 
 
-def read_moves(path=None):
-    return read_changes(path)["moved"] or {}
-
-
 def wrap(deg):
     return ((deg + 180) % 360) - 180
 
@@ -334,10 +330,6 @@ class Route:
     @property
     def total_steps(self):
         return sum(l.steps for l in self.legs)
-
-    @property
-    def final_facing(self):
-        return self.legs[-1].dir if self.legs else self.start_facing
 
 
 @dataclass

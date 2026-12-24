@@ -31,6 +31,8 @@ import re
 import subprocess
 import tempfile
 
+import platform_audio
+
 HINDI, HINGLISH, ENGLISH = "hindi", "hinglish", "english"
 
 HINDI_VOICE = os.environ.get("SENSE_HINDI_VOICE", "Lekha")
@@ -45,37 +47,33 @@ HINDI_VOICE = os.environ.get("SENSE_HINDI_VOICE", "Lekha")
 _VOICE_LINE = re.compile(r"^(?P<name>\S.*?)\s+(?P<locale>[a-z]{2,3}[_-][A-Za-z0-9]+)(?:\s+#|\s*$)")
 
 
-def parse_voice_list(output):
-    """`say -v ?` output -> {voice name: locale}. 'Lekha (Enhanced)' is kept as is."""
-    voices = {}
-    for line in (output or "").splitlines():
-        m = _VOICE_LINE.match(line)
-        if m:
-            voices[m.group("name").strip()] = m.group("locale")
-    return voices
+def parse_voice_list(output, platform="darwin"):
+    """Parse voice list output -> {voice name: locale}."""
+    return platform_audio.parse_voices(output, platform=platform)
 
 
 class VoiceCatalog:
-    """Knows which macOS voices exist. start() launches `say -v ?` as a short
-    background process; lookup() polls it and never waits."""
+    """Knows which TTS voices exist. start() launches the platform voice list
+    as a short background process; lookup() polls it and never waits."""
 
-    def __init__(self, popen=subprocess.Popen):
+    def __init__(self, popen=subprocess.Popen, platform=None):
         self._popen = popen
+        self._platform = platform
         self._proc = None
         self._out = None
-        self.voices = None          # None = not known yet; {} = none found / not a Mac
+        self.voices = None          # None = not known yet; {} = none found / unavailable
         self.error = None
 
     def start(self):
         if self._proc is not None or self.voices is not None:
             return
         try:
-            # a temporary file, not a pipe: a full pipe could stall `say` forever
+            # a temporary file, not a pipe: a full pipe could stall forever
             # binary: a voice sample in an odd encoding must not make the whole list unreadable
             self._out = tempfile.TemporaryFile(mode="w+b")
-            self._proc = self._popen(["say", "-v", "?"], stdout=self._out,
-                                     stderr=subprocess.DEVNULL)
-        except Exception as e:      # noqa: BLE001  (no `say`: not a Mac)
+            self._proc = self._popen(platform_audio.voice_list_command(self._platform),
+                                     stdout=self._out, stderr=subprocess.DEVNULL)
+        except Exception as e:      # noqa: BLE001
             self.voices, self.error = {}, str(e)
             if self._out is not None:
                 self._out.close()
@@ -95,7 +93,7 @@ class VoiceCatalog:
             self._out.close()
         except Exception:           # noqa: BLE001
             out = ""
-        self.voices = parse_voice_list(out)
+        self.voices = parse_voice_list(out, platform=self._platform)
         return True
 
     def find(self, wanted):
@@ -113,6 +111,12 @@ class VoiceCatalog:
             if n.lower().startswith(w + " ("):
                 return n
         return None
+
+    def find_hindi(self, wanted=HINDI_VOICE):
+        """Find a Hindi voice: preferred on macOS, or any installed hi-* voice on Windows."""
+        if not self.ready():
+            return None
+        return platform_audio.find_hindi_voice(self.voices, preferred=wanted, platform=self._platform)
 
 
 catalog = VoiceCatalog()
@@ -234,6 +238,9 @@ FIXED = {
     "check that it is connected, and that terminal is allowed to use it in system settings, privacy and security, microphone": (
         "देखिए कि माइक्रोफ़ोन जुड़ा है, और System Settings में Privacy and Security, Microphone में Terminal को अनुमति है",
         "Check kijiye ki microphone juda hai, aur System Settings mein Privacy and Security, Microphone mein Terminal ko permission hai"),
+    "check that it is connected, and that desktop apps are allowed to use it in windows settings, privacy and security, microphone": (
+        "देखिए कि माइक्रोफ़ोन जुड़ा है, और Windows Settings में Privacy and Security, Microphone में desktop apps को अनुमति है",
+        "Check kijiye ki microphone juda hai, aur Windows Settings mein Privacy and Security, Microphone mein desktop apps ko permission hai"),
     "obstacle warnings still work": ("रुकावट की चेतावनी अब भी काम कर रही है", "Rukawat ki chetavani ab bhi kaam kar rahi hai"),
     "sorry, i did not understand": ("माफ़ कीजिए, मैं समझ नहीं पाई", "Maaf kijiye, main samajh nahin paayi"),
     "please say it again": ("कृपया फिर से बोलिए", "Kripya phir se boliye"),
@@ -1035,14 +1042,14 @@ def translate(text, lang):
 
 
 # ----------------------------------------------------------------------
-# The `say` command
+# The speech command
 # ----------------------------------------------------------------------
-def english_command(text, rate):
-    """Exactly the command SENSE has always used."""
-    return ["say", "-r", str(rate), text]
+def english_command(text, rate, platform=None):
+    """Exactly the command SENSE uses for English speech on the current platform."""
+    return platform_audio.speak_command(text, rate, platform=platform)
 
 
-# Hinglish is SPOKEN with Lekha from Devanagari text: Roman Hinglish read by any
+# Hinglish is SPOKEN with a Hindi voice from Devanagari text: Roman Hinglish read by any
 # voice (Lekha or an English one) was hard to understand on the Mac (15 Dec test).
 # Spoken Hinglish is Hindi with everyday English words, so a few formal Hindi
 # words are swapped for the English ones people actually say.
@@ -1056,32 +1063,32 @@ def hinglish_spoken(hindi):
     return hindi
 
 
-def say_command(text, rate, lang, voices=None, english_voice=None):
+def say_command(text, rate, lang, voices=None, english_voice=None, platform=None):
     """(argv, spoken_text, used_language). Never raises: on any problem the
     English command is returned, so speech (and every safety warning) goes on.
 
     english_voice: optional fixed voice for English ('Samantha'); when it is not
-    set or not installed, English uses the Mac's System voice, as before."""
+    set or not installed, English uses the System voice, as before."""
     try:
         voices = voices or catalog
 
         def english():
             voice = voices.find(english_voice) if english_voice else None
-            return ["say"] + (["-v", voice] if voice else []) + ["-r", str(rate), text], text, ENGLISH
+            return platform_audio.speak_command(text, rate, voice=voice, platform=platform), text, ENGLISH
 
         if lang not in (HINDI, HINGLISH):
             return english()
-        voice = voices.find(HINDI_VOICE)
-        if voice is None:           # Lekha missing (or list not read yet): English
+        voice = voices.find_hindi(HINDI_VOICE) if hasattr(voices, "find_hindi") else voices.find(HINDI_VOICE)
+        if voice is None:           # Hindi voice missing (or list not read yet): English
             return english()
         spoken = translate(text, HINDI)
         if spoken is None:          # a part SENSE cannot translate: the English sentence
             return english()
         if lang == HINGLISH:
             spoken = hinglish_spoken(spoken)
-        return ["say", "-v", voice, "-r", str(rate), spoken], spoken, lang
+        return platform_audio.speak_command(spoken, rate, voice=voice, platform=platform), spoken, lang
     except Exception:   # noqa: BLE001
-        return english_command(text, rate), text, ENGLISH
+        return english_command(text, rate, platform=platform), text, ENGLISH
 
 
 def _main(argv=None):
@@ -1098,13 +1105,13 @@ def _main(argv=None):
     while not c.ready() and time.monotonic() < deadline:
         time.sleep(0.05)
     if c.voices is None:
-        print("`say -v ?` did not finish within 10 seconds.")
+        print("Voice listing did not finish within 10 seconds.")
         return 1
     print(f"{len(c.voices)} voices found." + (f" ({c.error})" if c.error else ""))
     for n, loc in sorted(c.voices.items()):
         if loc.lower().startswith("hi") or n.lower().startswith(HINDI_VOICE.lower()):
             print(f"  {n}  {loc}")
-    chosen = c.find(HINDI_VOICE)
+    chosen = c.find_hindi(HINDI_VOICE)
     print(f"Hindi voice SENSE will use: {chosen or 'none (answers stay in English)'}")
     return 0
 

@@ -35,7 +35,18 @@ def find_tesseract(config):
     found = shutil.which(config.tesseract_cmd)
     if found:
         return found
-    for path in config.tesseract_search_paths:
+    candidates = list(config.tesseract_search_paths)
+    tessdata = os.environ.get("TESSDATA_PREFIX")
+    if tessdata:
+        norm = os.path.normpath(tessdata)
+        parent = os.path.dirname(norm)
+        candidates.extend([
+            os.path.join(norm, "tesseract.exe"),
+            os.path.join(parent, "tesseract.exe"),
+            os.path.join(norm, "tesseract"),
+            os.path.join(parent, "tesseract"),
+        ])
+    for path in candidates:
         if os.path.isfile(path) and os.access(path, os.X_OK):
             return path
     return None
@@ -112,12 +123,12 @@ class TesseractEngine:
         return self._workdir
 
     def start(self, image, psm=None):
-        """Write the image to a temp PNG and launch tesseract. Returns at once."""
+        """Write the image to a temp file and launch tesseract. Returns at once."""
         if not self.available:
             raise RuntimeError("tesseract is not installed")
         if self.busy:
             raise RuntimeError("a read is already running")
-        img_path = os.path.join(self._dir(), "frame.png")
+        img_path = os.path.join(self._dir(), "frame.bmp")   # not compressed: PNG held up the camera loop
         self._out_base = os.path.join(self._dir(), "result")
         try:
             os.remove(self._out_base + ".tsv")     # never read a previous result

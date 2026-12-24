@@ -98,7 +98,7 @@ class SafetyTranslations(unittest.TestCase):
                         "Sense Master Online. Restored 3 objects and 1 people."):
             with self.subTest(english=english):
                 self.assertIsNone(tts.translate(english, tts.HINDI))
-                argv, spoken, used = tts.say_command(english, 190, tts.HINDI, WITH_LEKHA)
+                argv, spoken, used = tts.say_command(english, 190, tts.HINDI, WITH_LEKHA, platform="darwin")
                 self.assertEqual((argv, spoken, used), (["say", "-r", "190", english], english, tts.ENGLISH))
 
     def test_translation_is_instant(self):
@@ -146,50 +146,71 @@ class OrdinaryReplies(unittest.TestCase):
 class SayCommand(unittest.TestCase):
     def test_english_is_exactly_the_old_command(self):
         for lang in (tts.ENGLISH, None, "", "klingon"):
-            argv, spoken, used = tts.say_command("Careful, a chair on your left, very close", "190", lang, WITH_LEKHA)
+            argv, spoken, used = tts.say_command("Careful, a chair on your left, very close", "190", lang,
+                                                 WITH_LEKHA, platform="darwin")
             self.assertEqual(argv, ["say", "-r", "190", "Careful, a chair on your left, very close"])
             self.assertEqual(used, tts.ENGLISH)
 
     def test_hindi_uses_lekha(self):
-        argv, spoken, used = tts.say_command("Stairs ahead", 175, tts.HINDI, WITH_LEKHA)
+        argv, spoken, used = tts.say_command("Stairs ahead", 175, tts.HINDI, WITH_LEKHA, platform="darwin")
         self.assertEqual(argv, ["say", "-v", "Lekha", "-r", "175", "आगे सीढ़ियाँ हैं।"])
         self.assertEqual(used, tts.HINDI)
 
     def test_hindi_without_lekha_speaks_english(self):
-        argv, spoken, used = tts.say_command("Stairs ahead", 175, tts.HINDI, NO_LEKHA)
+        argv, spoken, used = tts.say_command("Stairs ahead", 175, tts.HINDI, NO_LEKHA, platform="darwin")
         self.assertEqual(argv, ["say", "-r", "175", "Stairs ahead"])
         self.assertEqual(used, tts.ENGLISH)
 
     def test_hinglish_is_spoken_by_lekha_from_devanagari(self):
         # Mac test, 15 Dec: Roman Hinglish read aloud was not understandable
-        argv, spoken, used = tts.say_command("Stairs ahead", 190, tts.HINGLISH, WITH_LEKHA)
+        argv, spoken, used = tts.say_command("Stairs ahead", 190, tts.HINGLISH, WITH_LEKHA, platform="darwin")
         self.assertEqual(argv, ["say", "-v", "Lekha", "-r", "190", "आगे सीढ़ियाँ हैं।"])
         self.assertEqual(used, tts.HINGLISH)
-        _, spoken, _ = tts.say_command("Your guardian has been alerted.", 190, tts.HINGLISH, WITH_LEKHA)
+        _, spoken, _ = tts.say_command("Your guardian has been alerted.", 190, tts.HINGLISH,
+                                       WITH_LEKHA, platform="darwin")
         self.assertIn("गार्डियन", spoken)                 # everyday word, not अभिभावक
-        _, spoken, _ = tts.say_command("Your guardian has been alerted.", 190, tts.HINDI, WITH_LEKHA)
+        _, spoken, _ = tts.say_command("Your guardian has been alerted.", 190, tts.HINDI,
+                                       WITH_LEKHA, platform="darwin")
         self.assertIn("अभिभावक", spoken)
-        argv, _, used = tts.say_command("Stairs ahead", 190, tts.HINGLISH, NO_LEKHA)
+        argv, _, used = tts.say_command("Stairs ahead", 190, tts.HINGLISH, NO_LEKHA, platform="darwin")
         self.assertEqual((argv, used), (["say", "-r", "190", "Stairs ahead"], tts.ENGLISH))
 
     def test_fixed_english_voice(self):
         voices = FakeVoices({"Samantha", "Lekha"})
-        argv, _, _ = tts.say_command("Stairs ahead", 190, tts.ENGLISH, voices, english_voice="Samantha")
+        argv, _, _ = tts.say_command("Stairs ahead", 190, tts.ENGLISH, voices,
+                                     english_voice="Samantha", platform="darwin")
         self.assertEqual(argv, ["say", "-v", "Samantha", "-r", "190", "Stairs ahead"])
         # a Hindi sentence with no translation falls back to that same English voice
-        argv, _, _ = tts.say_command("Sense Master Online.", 190, tts.HINDI, voices, english_voice="Samantha")
+        argv, _, _ = tts.say_command("Sense Master Online.", 190, tts.HINDI, voices,
+                                     english_voice="Samantha", platform="darwin")
         self.assertEqual(argv, ["say", "-v", "Samantha", "-r", "190", "Sense Master Online."])
         # not installed: the System voice, as before
-        argv, _, _ = tts.say_command("Stairs ahead", 190, tts.ENGLISH, voices, english_voice="Nobody")
+        argv, _, _ = tts.say_command("Stairs ahead", 190, tts.ENGLISH, voices,
+                                     english_voice="Nobody", platform="darwin")
         self.assertEqual(argv, ["say", "-r", "190", "Stairs ahead"])
         self.assertIsNone(lc.english_voice(lambda k, d: ""))
         self.assertEqual(lc.english_voice(lambda k, d: " Samantha "), "Samantha")
+
+    def test_windows_hindi_voice_and_fallback(self):
+        win_hi = tts.VoiceCatalog(platform="win32")
+        win_hi.voices = {"Microsoft David": "en-US", "Microsoft Hemant": "hi-IN"}
+        argv, spoken, used = tts.say_command("Stairs ahead", 175, tts.HINDI, win_hi, platform="win32")
+        self.assertEqual(used, tts.HINDI)
+        self.assertEqual(spoken, "आगे सीढ़ियाँ हैं।")
+        self.assertIn("-EncodedCommand", argv)
+
+        win_en_only = tts.VoiceCatalog(platform="win32")
+        win_en_only.voices = {"Microsoft David": "en-US"}
+        argv, spoken, used = tts.say_command("Stairs ahead", 175, tts.HINDI, win_en_only, platform="win32")
+        self.assertEqual(used, tts.ENGLISH)
+        self.assertEqual(spoken, "Stairs ahead")
+        self.assertIn("-EncodedCommand", argv)
 
     def test_never_raises(self):
         class Broken:
             def find(self, wanted):
                 raise RuntimeError("voice list exploded")
-        argv, spoken, used = tts.say_command("Stairs ahead", 190, tts.HINDI, Broken())
+        argv, spoken, used = tts.say_command("Stairs ahead", 190, tts.HINDI, Broken(), platform="darwin")
         self.assertEqual(argv, ["say", "-r", "190", "Stairs ahead"])
 
 
@@ -213,12 +234,12 @@ class Catalog(unittest.TestCase):
             def poll(self):
                 return None
 
-        c = tts.VoiceCatalog(popen=lambda *a, **k: SlowProc())
+        c = tts.VoiceCatalog(popen=lambda *a, **k: SlowProc(), platform="darwin")
         t0 = time.perf_counter()
         self.assertIsNone(c.find("Lekha"))
         self.assertLess(time.perf_counter() - t0, 0.05)
         # ... so a Hindi warning is spoken in English right away
-        argv, _, used = tts.say_command("Stairs ahead", 190, tts.HINDI, c)
+        argv, _, used = tts.say_command("Stairs ahead", 190, tts.HINDI, c, platform="darwin")
         self.assertEqual(used, tts.ENGLISH)
         c._out.close()
 
@@ -231,7 +252,7 @@ class Catalog(unittest.TestCase):
             stdout.write(SAY_V_OUTPUT.encode("utf-8"))
             return DoneProc()
 
-        c = tts.VoiceCatalog(popen=fake_popen)
+        c = tts.VoiceCatalog(popen=fake_popen, platform="darwin")
         self.assertEqual(c.find("Lekha"), "Lekha")
         self.assertIsNone(c.find("Nonexistent"))
 
@@ -257,13 +278,13 @@ class Catalog(unittest.TestCase):
             stdout.write(SAY_V_OUTPUT.encode("utf-8"))
             return DoneProc()
 
-        c = tts.VoiceCatalog(popen=fake_popen)
+        c = tts.VoiceCatalog(popen=fake_popen, platform="darwin")
         self.assertEqual(c.find("Lekha"), "Lekha")
 
     def test_no_say_command(self):
         def missing(*a, **k):
             raise FileNotFoundError("say")
-        c = tts.VoiceCatalog(popen=missing)
+        c = tts.VoiceCatalog(popen=missing, platform="darwin")
         self.assertIsNone(c.find("Lekha"))
         self.assertEqual(c.voices, {})
 
@@ -276,7 +297,7 @@ class NotifierStillWorks(unittest.TestCase):
         clock = [1000.0]
 
         def speak(text):
-            argv, out, _ = tts.say_command(text, 190, tts.HINDI, voices)
+            argv, out, _ = tts.say_command(text, 190, tts.HINDI, voices, platform="darwin")
             spoken.append(out)
             argvs.append(argv)
 
@@ -593,8 +614,8 @@ class SenseMasterHooks(unittest.TestCase):
         self.assertLess(body.index("multilingual_commands.normalise("),
                         body.index("ocr.handle_command(user_text"))
 
-    def _run_speak(self, lang, popen_fails_for=None, voices=WITH_LEKHA):
-        calls, settings = [], {"voice_language": lang}
+    def _run_speak(self, lang, popen_fails_for=None, voices=WITH_LEKHA, platform="darwin"):
+        calls, settings, stopped, tracked = [], {"voice_language": lang}, [], []
 
         class FakeDB:
             @staticmethod
@@ -614,21 +635,38 @@ class SenseMasterHooks(unittest.TestCase):
 
             @staticmethod
             def Popen(argv, *a, **k):
-                if popen_fails_for and popen_fails_for in argv:
+                if popen_fails_for and any(popen_fails_for in str(x) for x in argv):
                     raise OSError("voice failed")
                 calls.append(argv)
                 return object()
 
         class FakeTTS:
-            english_command = staticmethod(tts.english_command)
+            @staticmethod
+            def english_command(text, rate):
+                return tts.english_command(text, rate, platform=platform)
 
             @staticmethod
             def say_command(text, rate, lang, english_voice=None):
-                return tts.say_command(text, rate, lang, voices, english_voice=english_voice)
+                return tts.say_command(text, rate, lang, voices, english_voice=english_voice, platform=platform)
+
+        class FakeAudio:
+            @staticmethod
+            def start_speech(argv, popen_fn):
+                return popen_fn(argv)
+
+            @staticmethod
+            def stop_speech():
+                stopped.append(platform)
+
+            @staticmethod
+            def track_process(proc):
+                tracked.append(proc)
+                return proc
 
         import answers
         ns = {"memory_db": FakeDB, "answers": answers, "subprocess": FakeSub, "multilingual_tts": FakeTTS,
-              "language_config": lc, "speech_rate": 190, "speech_process": None, "print": lambda *a, **k: None}
+              "platform_audio": FakeAudio, "language_config": lc, "speech_rate": 190,
+              "speech_process": None, "print": lambda *a, **k: None}
         exec(_function("speak"), ns)
         ns["speak"]("Stairs ahead")
         return calls, settings
@@ -650,6 +688,14 @@ class SenseMasterHooks(unittest.TestCase):
     def test_speak_without_lekha(self):
         calls, _ = self._run_speak("hindi", voices=NO_LEKHA)
         self.assertEqual(calls, [["say", "-r", "190", "Stairs ahead"]])
+
+    def test_speak_windows(self):
+        win_hi = tts.VoiceCatalog(platform="win32")
+        win_hi.voices = {"Microsoft Hemant": "hi-IN"}
+        calls, settings = self._run_speak("hindi", voices=win_hi, platform="win32")
+        self.assertEqual(len(calls), 1)
+        self.assertIn("-EncodedCommand", calls[0])
+        self.assertEqual(settings["last_voice_reply"], "आगे सीढ़ियाँ हैं।")
 
 
 if __name__ == "__main__":

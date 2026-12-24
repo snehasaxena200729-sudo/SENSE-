@@ -227,7 +227,7 @@ def case_alert(rng):
     rate = rng.choice(["150", "190", "235"])
     lang = rng.choice([tts.HINDI, tts.HINGLISH, tts.ENGLISH])
     voices = LEKHA if rng.random() < 0.8 else NO_LEKHA
-    argv, spoken, used = tts.say_command(text, rate, lang, voices)
+    argv, spoken, used = tts.say_command(text, rate, lang, voices, platform="darwin")
     english = ["say", "-r", rate, text]
     if lang == tts.ENGLISH or voices is NO_LEKHA:
         return argv == english, f"{lang} {text!r}: {argv}"
@@ -251,7 +251,8 @@ def case_fuzz(rng):
     t0 = time.perf_counter()
     r = mc.normalise(text, known_names={"sneha", "my bottle"})
     mc.is_junk(text)
-    argv, spoken, used = tts.say_command(text or "x", "190", rng.choice([tts.HINDI, tts.HINGLISH]), LEKHA)
+    argv, spoken, used = tts.say_command(text or "x", "190", rng.choice([tts.HINDI, tts.HINGLISH]),
+                                         LEKHA, platform="darwin")
     lc.current(lambda k, d: text)
     ms = (time.perf_counter() - t0) * 1000
     ok = r.status in (mc.PASSTHROUGH, mc.TRANSLATED, mc.AMBIGUOUS, mc.MODE) and argv[0] == "say" and ms < 5

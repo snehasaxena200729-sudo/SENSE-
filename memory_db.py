@@ -355,16 +355,6 @@ def get_item_history(name, limit=10):
         "WHERE name LIKE ? ORDER BY ts DESC LIMIT ?", (f"%{name.lower()}%", limit))
 
 
-def get_last_event_time(event_types, session_id=None):
-    sql = "SELECT MAX(ts) FROM events WHERE event IN (%s)" % ",".join("?" * len(event_types))
-    args = list(event_types)
-    if session_id:
-        sql += " AND session_id = ?"
-        args.append(session_id)
-    row = _get_conn().execute(sql, args).fetchone()
-    return row[0] if row and row[0] else None
-
-
 # ---- Settings (O2) -----------------------------------------------------
 def get_setting(key, default=None):
     row = _get_conn().execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
@@ -441,4 +431,3 @@ def load_face_profiles():
     for d in out.values():
         d["embeddings"] = np.vstack(d["embeddings"])
     return out
-

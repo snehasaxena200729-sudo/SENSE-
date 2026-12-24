@@ -1,0 +1,15 @@
+Depth Feature Baseline Test Results (before Stage A edits)
+Environment: .venv (Python 3.14.6 on Windows; torch 2.16.0+cpu cuda=False; transformers 5.27.1; PIL 13.0.0; cv2 5.1.0; numpy 2.5.5)
+
+Command 1: .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+Result: Ran 371 tests in 11.465s — OK (skipped=8)
+Failing tests (tests/): none
+
+Command 2: .\.venv\Scripts\python.exe tools/run_checks.py
+Result: 1 failed. (14 of 15 checks passed, including tests/, reminders/tests/, whereabouts/tests/, changes/tests/, mapping/tests/, guardian/tests/, sos/tests/, portal/tests/, and all 6 10,000-case stress/accuracy checks)
+Failing suite and exact failing tests (ocr/tests/, Ran 83 tests FAILED (failures=5)):
+1. FAIL: test_reads_in_uneven_light (test_engine_real.RealTesseractTests.test_reads_in_uneven_light)
+2. FAIL: test_reads_white_on_dark_sign (test_engine_real.RealTesseractTests.test_reads_white_on_dark_sign)
+3. FAIL: test_detector_finds_text_and_reports_its_name (test_target_reading.RealReadingTests.test_detector_finds_text_and_reports_its_name)
+4. FAIL: test_held_label_is_read_not_the_small_poster (test_target_reading.RealReadingTests.test_held_label_is_read_not_the_small_poster)
+5. FAIL: test_tilted_label (test_target_reading.RealReadingTests.test_tilted_label)
