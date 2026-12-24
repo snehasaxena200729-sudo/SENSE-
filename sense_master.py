@@ -117,18 +117,14 @@ try:
 except Exception as e:
     scene_hazards = None
     print(f"🚪 Door/stairs detection off ({e}). Connect to the internet once to download {args.scene_model}.")
-from camera_guard import (
-    CameraGuard,
-    configure_capture,
-    is_live_source,
-    is_network_source,
-    stream_drop_count,
-)
+from camera_guard import CameraGuard, is_live_source, is_network_source
+from latest_frame import LatestFrameStream, open_stream
 is_live = is_live_source(video_source)
 is_network = is_network_source(video_source)
-stream_drop = stream_drop_count() if is_network else 0
-camera = cv2.VideoCapture(video_source)
-configure_capture(camera, is_network)
+if is_network:      # a phone: read in the background, so SENSE always sees the newest picture
+    camera = LatestFrameStream(lambda: open_stream(video_source))
+else:
+    camera = cv2.VideoCapture(video_source)
 
 recognizer = sr.Recognizer()
 recognizer.pause_threshold = 1.0   # silence that ends a question (was 1.3 s)
@@ -139,17 +135,16 @@ feature_params = dict(maxCorners=150, qualityLevel=0.25, minDistance=12, blockSi
 lk_params = dict(winSize=(31, 31), maxLevel=3,
                  criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 15, 0.03))
 
-ret, old_frame = camera.read()
+ret, old_frame = camera.read(wait_s=20.0) if is_network else camera.read()
 if not ret:
     raise SystemExit(f"Could not read from video source: {args.source}")
 camera_guard = CameraGuard(
     camera,
     lambda: cv2.VideoCapture(video_source),
     live=is_live,
-    stream_drop=stream_drop,
-    network=is_network,
+    self_reconnecting=is_network,
 )
-print(f"📷 Source {args.source!r}: live={is_live}, drop_stale_frames={stream_drop}")
+print(f"📷 Source {args.source!r}: live={is_live}, newest_frame_only={is_network}")
 old_gray = cv2.cvtColor(old_frame, cv2.COLOR_BGR2GRAY)
 p0 = cv2.goodFeaturesToTrack(old_gray, mask=None, **feature_params)
 
@@ -515,7 +510,8 @@ def guardian_status():
     names = sorted({v["current_label"] for v in active_people_crops.values() if v["current_label"] != "Person"})
     return {
         "camera": "on",
-        "source": "video file" if not str(args.source).isdigit() else f"camera {args.source}",
+        "source": ("phone camera" if is_network else
+                   "video file" if not str(args.source).isdigit() else f"camera {args.source}"),
         "room": guardian_hooks.room_name(now) if guardian_hooks is not None else None,
         "people_in_view": len(active_people_crops),
         "named_in_view": names,
