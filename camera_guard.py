@@ -13,8 +13,9 @@ Now, for a live camera:
   * after `give_up_s` it says so and stops, as before.
 For a video file the end of the clip still ends SENSE at once.
 
-No thread: read() is called by the main loop, which keeps answering voice
-commands while the camera is away.
+No thread here: read() is called by the main loop, which keeps answering voice
+commands while the camera is away. A phone camera (network stream) reads and
+reconnects in its own thread, see latest_frame.py.
 """
 
 import time
@@ -24,15 +25,33 @@ LOST = ("I lost the camera picture, so I can't warn you about obstacles right no
 BACK = "The camera is back."
 GIVE_UP = "The camera is still not working, so Sense will stop. Please check the camera."
 
+LIVE_SCHEMES = ("http://", "https://", "rtsp://", "rtmp://")
+
+
+def is_network_source(source):
+    """True for live network stream URLs (http, https, rtsp, rtmp)."""
+    if not isinstance(source, str):
+        return False
+    return source.strip().lower().startswith(LIVE_SCHEMES)
+
+
+def is_live_source(source):
+    """True for webcam indices and live network stream URLs; False for files."""
+    if isinstance(source, int) and not isinstance(source, bool):
+        return True
+    return is_network_source(source)
+
 
 class CameraGuard:
-    def __init__(self, camera, opener, live, retry_reads=5, reopen_every_s=2.0, give_up_s=120.0):
+    def __init__(self, camera, opener, live, retry_reads=5, reopen_every_s=2.0, give_up_s=120.0,
+                 self_reconnecting=False):
         self.camera = camera
         self.opener = opener              # () -> a new capture object
         self.live = live                  # False for a video file
         self.retry_reads = retry_reads
         self.reopen_every_s = reopen_every_s
         self.give_up_s = give_up_s
+        self.self_reconnecting = self_reconnecting   # the camera reopens itself (latest_frame.py)
         self.fails = 0
         self.lost_since = None
         self.last_reopen = None
@@ -50,7 +69,8 @@ class CameraGuard:
             self.fails = 0
             if self.lost_since is not None:
                 self.lost_since = None
-                print(f"📷 Camera back after {self.reopens} reopen(s).")
+                print("📷 Camera back." if self.self_reconnecting
+                      else f"📷 Camera back after {self.reopens} reopen(s).")
                 return "recovered", frame, BACK
             return "frame", frame, None
         if not self.live:
@@ -60,11 +80,12 @@ class CameraGuard:
             return "waiting", None, None
         if self.lost_since is None:
             self.lost_since = self.last_reopen = now
-            print("📷 Camera lost; reopening every %.0f s." % self.reopen_every_s)
+            print("📷 Camera lost; reconnecting." if self.self_reconnecting
+                  else "📷 Camera lost; reopening every %.0f s." % self.reopen_every_s)
             return "waiting", None, LOST
         if now - self.lost_since >= self.give_up_s:
             return "end", None, GIVE_UP
-        if now - self.last_reopen >= self.reopen_every_s:
+        if not self.self_reconnecting and now - self.last_reopen >= self.reopen_every_s:
             self.last_reopen = now
             self.reopens += 1
             try:

@@ -7,7 +7,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import camera_guard  # noqa: E402
-from camera_guard import CameraGuard  # noqa: E402
+from camera_guard import CameraGuard, is_live_source, is_network_source  # noqa: E402
 
 
 class Cap:
@@ -79,6 +79,42 @@ class TestCameraGuard(unittest.TestCase):
         for k in range(30):
             state, _, _ = g.read(k * 0.3)
             self.assertEqual(state, "waiting")
+
+
+class TestSourceHelpers(unittest.TestCase):
+    def test_is_live_source(self):
+        self.assertTrue(is_live_source(0))
+        self.assertTrue(is_live_source(1))
+        self.assertFalse(is_live_source(True))
+        for url in [
+            "http://192.168.1.20:8080/video",
+            "https://192.168.1.20:8443/video",
+            "rtsp://192.168.1.20:554/stream",
+            "rtmp://192.168.1.20/live/cam",
+        ]:
+            self.assertTrue(is_live_source(url), url)
+            self.assertTrue(is_network_source(url), url)
+        for mixed in [
+            "HTTP://192.168.1.20:8080/video",
+            "HtTpS://cam.local/stream",
+            "RtSp://192.168.1.20/live",
+            "rTmP://192.168.1.20/live",
+        ]:
+            self.assertTrue(is_live_source(mixed), mixed)
+            self.assertTrue(is_network_source(mixed), mixed)
+        for non_live in ["clip.mp4", "test_clips/desk.mp4", "C:\\videos\\walk.mp4", "", "   "]:
+            self.assertFalse(is_live_source(non_live), non_live)
+            self.assertFalse(is_network_source(non_live), non_live)
+        self.assertFalse(is_network_source(0))
+
+    def test_self_reconnecting_camera_is_not_reopened_or_released(self):
+        cam = Cap([False] * 10 + [True])
+        g = CameraGuard(cam, lambda: self.fail("reopened"), live=True, retry_reads=3,
+                        reopen_every_s=0.1, self_reconnecting=True)
+        got = [g.read(k * 0.4) for k in range(11)]
+        self.assertEqual([n for _, _, n in got if n], [camera_guard.LOST, camera_guard.BACK])
+        self.assertEqual(got[-1][0], "recovered")
+        self.assertFalse(cam.released)
 
 
 if __name__ == "__main__":

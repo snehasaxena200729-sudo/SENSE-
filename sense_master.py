@@ -117,7 +117,15 @@ try:
 except Exception as e:
     scene_hazards = None
     print(f"🚪 Door/stairs detection off ({e}). Connect to the internet once to download {args.scene_model}.")
-camera = cv2.VideoCapture(video_source)
+from camera_guard import CameraGuard, is_live_source, is_network_source
+from latest_frame import LatestFrameStream, StreamReport, open_stream, window_size
+is_live = is_live_source(video_source)
+is_network = is_network_source(video_source)
+if is_network:      # a phone: read in the background, so SENSE always sees the newest picture
+    camera = LatestFrameStream(lambda: open_stream(video_source))
+    stream_report = StreamReport()
+else:
+    camera = cv2.VideoCapture(video_source)
 
 recognizer = sr.Recognizer()
 recognizer.pause_threshold = 1.0   # silence that ends a question (was 1.3 s)
@@ -128,11 +136,16 @@ feature_params = dict(maxCorners=150, qualityLevel=0.25, minDistance=12, blockSi
 lk_params = dict(winSize=(31, 31), maxLevel=3,
                  criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 15, 0.03))
 
-ret, old_frame = camera.read()
+ret, old_frame = camera.read(wait_s=20.0) if is_network else camera.read()
 if not ret:
     raise SystemExit(f"Could not read from video source: {args.source}")
-from camera_guard import CameraGuard
-camera_guard = CameraGuard(camera, lambda: cv2.VideoCapture(video_source), live=isinstance(video_source, int))
+camera_guard = CameraGuard(
+    camera,
+    lambda: cv2.VideoCapture(video_source),
+    live=is_live,
+    self_reconnecting=is_network,
+)
+print(f"📷 Source {args.source!r}: live={is_live}, newest_frame_only={is_network}")
 old_gray = cv2.cvtColor(old_frame, cv2.COLOR_BGR2GRAY)
 p0 = cv2.goodFeaturesToTrack(old_gray, mask=None, **feature_params)
 
@@ -498,7 +511,8 @@ def guardian_status():
     names = sorted({v["current_label"] for v in active_people_crops.values() if v["current_label"] != "Person"})
     return {
         "camera": "on",
-        "source": "video file" if not str(args.source).isdigit() else f"camera {args.source}",
+        "source": ("phone camera" if is_network else
+                   "video file" if not str(args.source).isdigit() else f"camera {args.source}"),
         "room": guardian_hooks.room_name(now) if guardian_hooks is not None else None,
         "people_in_view": len(active_people_crops),
         "named_in_view": names,
@@ -2487,6 +2501,13 @@ while True:
         ocr.draw(frame, current_time)
     if guardian_hooks is not None:   # dashboard sync + heartbeat (throttled inside)
         guardian_hooks.per_frame(current_time, raw_frame, guardian_status)
+    if is_network:   # only the window is made smaller; detection used the full picture above
+        stream_line = stream_report.tick(current_time, camera.received, frame_width, frame_height)
+        if stream_line:
+            print(stream_line)
+        shown_size = window_size(frame_width, frame_height)
+        if shown_size != (frame_width, frame_height):
+            frame = cv2.resize(frame, shown_size, interpolation=cv2.INTER_AREA)
     cv2.imshow("SENSE Master Assistive System", frame)
 
     key = cv2.waitKey(1) & 0xFF
