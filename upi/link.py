@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 # name@handle. The handle is the bank or app ("okaxis", "ybl", "paytm").
 VPA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,255}@[A-Za-z][A-Za-z0-9.-]{1,63}$")
 VPA_IN_TEXT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{1,255}@[A-Za-z][A-Za-z0-9]{1,63}")
-AMOUNT_RE = re.compile(r"^\d{1,7}(?:\.\d{1,2})?$")
+AMOUNT_RE = re.compile(r"^[0-9]{1,7}(?:\.[0-9]{1,2})?$")      # [0-9], not \d: \d also takes Arabic and Hindi digits
 # Merchant fields kept for the UPI app: a verified shop's code is signed ("sign", "orgid"),
 # and some apps limit or warn about a shop payment without them. Never "url" (a web link).
 KEEP_FIELDS = ("mam", "tid", "mode", "purpose", "orgid", "mid", "msid", "mtid", "sign", "qrmedium")
@@ -74,7 +74,12 @@ def _clean_text(value, limit):
 
 def clean_amount(value):
     """'250', '250.5', '250.00' -> '250.00'. Anything else (negative, words, 0) -> ''."""
-    v = (value or "").strip().replace(",", "")
+    v = (value or "").strip()
+    if re.fullmatch(r"[0-9]{1,3}(?:,[0-9]{2,3})*,[0-9]{3}(?:\.[0-9]*)?", v):    # 1,50,000 or 150,000; not "1,2,5"
+        v = v.replace(",", "")
+    m = re.fullmatch(r"([0-9]*)\.([0-9]{0,2})0*", v)        # "250.", ".50", "250.000" are clear enough
+    if m and (m.group(1) or m.group(2)):
+        v = f"{m.group(1) or '0'}.{m.group(2) or '0'}"
     if not AMOUNT_RE.match(v):
         return ""
     if float(v) <= 0:
@@ -88,11 +93,12 @@ def _from_upi_uri(text):
     except ValueError:
         return NotPayment("invalid", "This QR code could not be read as a payment code.")
     action = (parsed.netloc or parsed.path.strip("/")).lower()
-    q = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+    q = {}
+    for k, vals in urllib.parse.parse_qs(parsed.query, keep_blank_values=True).items():
+        q.setdefault(k.lower(), []).extend(vals)            # "pa", "PA" and "Pa" are all in use
 
     def one(k):
-        vals = q.get(k) or q.get(k.upper()) or [""]
-        return vals[0]
+        return (q.get(k) or [""])[0]
 
     if action in ("collect", "mandate"):
         return NotPayment("collect", "Careful. This code asks you to approve a money request or an auto pay. "
@@ -102,22 +108,26 @@ def _from_upi_uri(text):
     vpa = one("pa").strip()
     if not VPA_RE.match(vpa):
         return NotPayment("invalid", "This payment code has no valid UPI ID, so I won't send it to your phone.")
+    if len({v.strip().lower() for v in q["pa"]}) > 1:       # apps differ on which one they'd pay
+        return NotPayment("invalid", "Careful. This payment code names two different UPI IDs, so I can't tell who it "
+                          "pays. I won't send it to your phone.")
     raw_amount = one("am").strip()
     p = Payment(vpa=vpa, name=_clean_text(one("pn"), MAX_NAME), amount=clean_amount(raw_amount),
                 note=_clean_text(one("tn"), MAX_NOTE), merchant_code=re.sub(r"\D", "", one("mc"))[:4],
                 ref=re.sub(r"[^A-Za-z0-9._-]", "", one("tr"))[:35], source="upi")
-    if p.amount:
+    if len({clean_amount(v) for v in q.get("am", [])}) > 1:
+        p.amount = ""
+    if p.amount and AMOUNT_RE.match(raw_amount):
         p.amount_raw = raw_amount
     for k in KEEP_FIELDS:
-        for key in q:
-            if key.lower() == k and SAFE_VALUE.match(q[key][0] or ""):
-                p.extra.append((key, q[key][0]))
-                break
+        if SAFE_VALUE.match(one(k)):
+            p.extra.append((k, one(k)))
     cur = one("cu").strip().upper()
     if cur and cur != "INR":
-        p.warnings.append(f"The amount is in {cur}, not rupees.")
-    if raw_amount and not p.amount:
-        p.warnings.append("The amount in this code is not a valid number, so you'll type the amount in your app.")
+        p.warnings.append(f"The amount is in {_clean_text(cur, 10)}, not rupees, so I left it out.")
+        p.amount = p.amount_raw = ""          # never 100 dollars sent on as 100 rupees
+    elif raw_amount and not p.amount and not re.fullmatch(r"0*\.?0*", raw_amount):     # "am=0" is how some shops say "you choose"
+        p.warnings.append("The amount in this code is not a valid number, so I left it out.")
     return p
 
 
@@ -137,8 +147,16 @@ def _tlv(text):
     return out
 
 
+def _tlv_bytes(text):
+    """The same, for codes that count a Hindi shop name in bytes instead of letters."""
+    if text.isascii():
+        return None
+    fields = _tlv(text.encode("utf-8").decode("latin-1"))
+    return fields and {k: v.encode("latin-1").decode("utf-8", "ignore") for k, v in fields.items()}
+
+
 def _from_emv(text):
-    fields = _tlv(text.strip())
+    fields = _tlv(text.strip()) or _tlv_bytes(text.strip())
     if not fields or fields.get("00") != "01":
         return None
     vpa = ""
@@ -157,16 +175,22 @@ def _from_emv(text):
                 amount=clean_amount(fields.get("54", "")), merchant_code=re.sub(r"\D", "", fields.get("52", ""))[:4],
                 source="bharatqr")
     if fields.get("53") and fields["53"] != "356":   # ISO 4217: 356 = rupee
-        p.warnings.append("The amount in this code is not in rupees.")
+        p.warnings.append("The amount in this code is not in rupees, so I left it out.")
+        p.amount = ""
     return p
 
 
 def parse_payload(text):
     """Whatever a QR code held -> Payment or NotPayment."""
-    t = (text or "").strip()
+    t = (text or "").strip("\ufeff\u200b\x00 \t\r\n")
     if not t:
         return NotPayment("invalid", "I found a QR code but couldn't read it.")
     low = t.lower()
+    for app in ("tez://upi/", "phonepe://", "paytmmp://", "gpay://upi/", "bhim://"):    # one app's own link: same fields
+        if low.startswith(app):
+            t = "upi://" + t[len(app):]
+            low = t.lower()
+            break
     if low.startswith("upi:"):
         return _from_upi_uri(t)
     if t[:6] == "000201":
@@ -182,6 +206,10 @@ def parse_payload(text):
                           "I won't open it.")
     if VPA_RE.match(t):     # some stickers hold just the UPI ID
         return Payment(vpa=t, source="upi")
+    if low.startswith("wifi:"):         # never read a password out in a shop
+        return NotPayment("text", "This QR code is a Wi-Fi login, not a payment code.")
+    if low.startswith(("begin:vcard", "mecard:")):
+        return NotPayment("text", "This QR code is a contact card, not a payment code.")
     return NotPayment("text", "This QR code is not a payment code. It says: " + _clean_text(t, 120))
 
 
@@ -254,7 +282,8 @@ def describe(p):
     if p.amount:
         parts.append(f"Amount: {rupees(p.amount)}.")
     else:
-        parts.append("No amount in the code; you'll type it in your UPI app.")
+        parts.append("No amount in the code; you'll type it in your UPI app." if not p.warnings else
+                     "You'll type the amount in your UPI app.")
     if p.note:
         parts.append(f"Note: {p.note}.")
     parts.extend(p.warnings)

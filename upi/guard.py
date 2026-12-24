@@ -30,6 +30,8 @@ What counts as a scam sign (each one is a code):
     brand_personal  a bank, company or government name on a personal UPI ID
     mixed_script    Latin letters mixed with Cyrillic or Greek look-alikes
     wanted_mismatch the user said "pay Mom" and this isn't Mom's UPI ID
+    name_unchecked  the name of someone saved with only a phone number, on a UPI ID that
+                    isn't that number (caution)
     handle_changed  a regular payee's name before the @, at a different bank (caution)
     name_changed    a known UPI ID whose name is now different (caution)
     unusual_amount  much more than the user usually pays this payee (caution; an
@@ -58,14 +60,16 @@ UNUSUAL_RATIO = 3.0             # more than 3x the most ever paid to this payee.
 UNUSUAL_MIN_GAP = 300.0         # ...and at least 300 rupees more
 
 DANGER = ("wanted_mismatch", "lookalike", "impersonation", "scam_words", "brand_personal", "mixed_script")
-CAUTION = ("handle_changed", "name_changed", "unusual_amount", "repeat", "over_limit", "big_new", "no_name")
+CAUTION = ("handle_changed", "name_unchecked", "name_changed", "unusual_amount", "repeat", "over_limit", "big_new", "no_name")
 
 # ------------------------------------------------------------------ words
 # Phrases scammers put in a QR's name or note. Whole words, any case. A QR code never
 # gives you money, banks never take a "KYC fee" by UPI, and police never ask for a UPI payment.
 _SCAM = re.compile(
-    r"\b(?:refunds?|refund(?:ed|ing)?|cash ?back|cash ?bak|reward(?:s)?|prizes?|lotter(?:y|ies)|lucky ?draw|"
+    r"\b(?:refunds?|refund(?:ed|ing)?|re fund|reversal|cash ?back|cash ?bak|reward(?:s)?|prizes?|lotter(?:y|ies)|lucky ?draw|"
     r"winners?|jackpot|inaam|inam|kyc|k\.y\.c|re-?kyc|customer ?care|customer ?support|customer ?service|"
+    r"(?:phone ?pe|paytm|google ?pay|g ?pay|bhim|upi|amazon ?pay) ?(?:care|support|help|team|kyc|agent|office)|bank manager|"
+    r"(?:traffic|e) ?challan|court fine|bijli (?:bill|office|board|vibhag)|accept (?:payment|money)|(?:money|payment|cash) receive|"
     r"help ?line|helpdesk|help desk|support ?team|tech ?support|bank ?officer|police|cyber ?cell|cyber ?crime|"
     r"income ?tax|customs|arrest|warrant|penalty|otp|upi ?pin|atm ?pin|processing ?fee|registration ?fee|"
     r"verification ?fee|verify (?:your )?(?:account|kyc|upi)|account ?(?:block(?:ed)?|suspend(?:ed)?|verification)|"
@@ -75,6 +79,17 @@ _SCAM = re.compile(
     r"work ?from ?home|task ?(?:job|income)|double (?:your )?money|loan ?approv\w*|instant ?loan)\b"
     r"|\b(?:paise?|paisa|rupay\w*) (?:paane|pane|milenge|milega|prapt)\b|\b(?:inaam|inam|lottery) (?:jeeta|jeete|mila)\b"
     r"|इनाम|लॉटरी|रिफंड|कैशबैक|केवाईसी|पैसे पाने|पैसा पाने|पैसे प्राप्त|राशि प्राप्त|प्राप्त करने|पुलिस|जुर्माना", re.I)
+
+# On their own these are scam words, but they are also in ordinary shop names ("Prize Bakery",
+# "Police Canteen", "Winner Sports"): with a shop word in the name, and nothing in the note, they pass.
+_WEAK = re.compile(r"(?:prizes?|winners?|rewards?|police|customs|penalty|warrant|jackpot|inaam|inam|help ?line|power ?cut)$", re.I)
+_SHOP_WORD = re.compile(r"\b(?:bakery|sports?|gym|canteen|sweets?|cafe|restaurant|dhaba|medicals?|medicos|pharmacy|chemists?|"
+                        r"tailors?|salon|parlou?r|dairy|kirana|general|garments?|textiles?|footwear|shoes|electricals?|"
+                        r"electronics|hardware|stationery|books?|toys|jewell?ers|mobiles?|tea|juice|fruits?|vegetables?|"
+                        r"hotel|studio|furniture|opticals?|clearing)\b", re.I)
+# In the UPI ID itself: "refund.dept@ybl", "customercare99@paytm". "kyc" only as its own word ("skycafe").
+_SCAM_ID = re.compile(r"refund|cashback|lottery|luckydraw|customercare|customersupport|helpline|helpdesk|"
+                      r"(?:^|[^a-z])kyc(?![a-z]*cafe)|(?:sbi|hdfc|icici|axis|paytm|phonepe|bank)[._-]?kyc", re.I)
 
 # Names of banks, payment apps, companies and the government. On a code with a personal
 # UPI ID (a phone number, or a name that isn't the organisation's) they are a scam sign.
@@ -89,7 +104,12 @@ _ORGS = {
 }
 # Shops often carry a brand's name ("Airtel Gallery", "Jio Point", "Paytm recharge"), so only
 # banks, the government and the like are listed: they never take payments on a personal UPI ID.
-_ORG_RE = re.compile(r"\b(?:" + "|".join(re.escape(k) for k in sorted(_ORGS, key=len, reverse=True)) + r")\b", re.I)
+_ORG_RE = re.compile(r"\b(" + "|".join(re.escape(k) for k in sorted(_ORGS, key=len, reverse=True))
+                     + r")(?:bank)?\b", re.I)
+# Bank handles any person gets from Google Pay, PhonePe or Amazon Pay: "sbi.help@ybl" is a person, not SBI.
+_PERSONAL_HANDLES = {"okaxis", "okhdfcbank", "okicici", "oksbi", "ybl", "ibl", "axl", "apl", "yapl", "ptyes", "ptaxis",
+                     "pthdfc", "ptsbi"}
+SURE_AFTER = 3        # payments before an unsaved payee that looks like a known one stops being questioned
 _SIGNED = {"sign", "orgid", "mid"}        # a registered merchant's code carries these
 
 # Words that say what kind of shop it is, not which one ("Sharma Stores" and "Sharma General
@@ -144,6 +164,39 @@ def _letters(s):
     return re.sub(r"[^a-z0-9]", "", (s or "").lower())
 
 
+_LEET = str.maketrans("0134578$@", "oieastbsa")
+
+
+def _readings(text):
+    """The ways a person could read a name written to slip past a word check: as it is, with
+    "KYC_UPDATE2024" taken apart, with "R3FUND" as letters, and with "R E F U N D" joined."""
+    t = unicodedata.normalize("NFKC", text or "")
+    t = "".join(ch for ch in unicodedata.normalize("NFD", t) if not "\u0300" <= ch <= "\u036f")
+    t = unicodedata.normalize("NFC", t)
+    apart = re.sub(r"[_\-./|*~+:]+", " ", t)
+    apart = re.sub(r"(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])|(?<=[a-z])(?=[A-Z])", " ", apart)
+    apart = re.sub(r"\s+", " ", apart).strip()
+    leet = " ".join(w.translate(_LEET) if re.search(r"[A-Za-z]", w) else w for w in re.split(r"[\s_\-./|]+", t))
+    joined = re.sub(r"\b(?:[A-Za-z0-9] ){2,}[A-Za-z0-9]\b", lambda m: m.group(0).replace(" ", "").translate(_LEET),
+                    re.sub(r"\s+", " ", re.sub(r"[_\-./|*~+:]+", " ", t)))
+    out = []
+    for x in (t, apart, leet, joined):
+        if x and x not in out:
+            out.append(x)
+    return out
+
+
+def _scam_word(name, note):
+    """The scam word in a payee's name or note ("" when there is none)."""
+    for where, text in (("note", note), ("name", name)):
+        for x in _readings(text):
+            for m in _SCAM.finditer(x):
+                if where == "name" and _WEAK.match(m.group(0)) and _SHOP_WORD.search(x):
+                    continue
+                return m.group(0)
+    return ""
+
+
 def skeleton(user):
     """What a UPI ID's name part looks like, with look-alike letters made the same:
     'sharrna.st0res' -> 'shamastoes'... used only to compare two IDs."""
@@ -171,6 +224,14 @@ def _distance(a, b, limit=3):
     return prev[-1]
 
 
+_ADDED = re.compile(r"^(?:the|real|new|my)?\0(?:official|real|new|pay|payments?|upi|qr|shop|store|stores|india|in|online)?$")
+
+
+def _padded(l1, l2):
+    """'sharmastoresofficial' for 'sharmastores': the real name with a word stuck on."""
+    return len(l2) >= 6 and not l2.isdigit() and l1 != l2 and l2 in l1 and bool(_ADDED.match(l1.replace(l2, "\0", 1)))
+
+
 def looks_like(vpa, known):
     """Is `vpa` a near copy of `known` (both 'user@handle', lower case), and not the same?"""
     if vpa == known:
@@ -183,6 +244,8 @@ def looks_like(vpa, known):
     if l1 == l2 and h1 != h2:            # same name, different bank: handle_changed, not a look-alike...
         return _letters(h1) != _letters(h2) and skeleton(h1) == skeleton(h2)   # ...unless the bank is faked too
     if l1 == l2:                          # only dots / dashes differ: sharma.stores vs sharmastores
+        return True
+    if _padded(l1, l2):
         return True
     if skeleton(u1) == skeleton(u2) and (h1 == h2 or skeleton(h1) == skeleton(h2)):
         return True
@@ -210,6 +273,9 @@ def same_name(a, b):
         return False
     ja, jb = "".join(wa), "".join(wb)
     if ja == jb:
+        return True
+    full_a, full_b = skeleton(unicodedata.normalize("NFKC", a)), skeleton(unicodedata.normalize("NFKC", b))
+    if len(full_a) >= 6 and full_a == full_b:          # "sharmastores" for "Sharma Stores", "Sharrna Stores"
         return True
     if len(ja) >= 4 and len(jb) >= 4 and difflib.SequenceMatcher(None, ja, jb).ratio() >= 0.85:
         return True
@@ -240,13 +306,19 @@ def _mixed_script(name):
 
 
 def _org_in(name, note):
-    m = _ORG_RE.search(f"{name} {note}")
-    return m.group(0) if m else ""
+    for x in _readings(f"{name} {note}"):
+        m = _ORG_RE.search(x)
+        if m:
+            return m.group(1)
+    return ""
 
 
 def _org_account(vpa, org):
     """Does the UPI ID belong to the organisation the name claims (sbi.bills@sbi, airtel@icici)?"""
-    user = _letters(vpa.partition("@")[0])
+    user, _, handle = vpa.partition("@")
+    if handle in _PERSONAL_HANDLES:
+        return False
+    user = _letters(user)
     hints = _ORGS.get(org.lower(), (_letters(org),))
     # Not the bank part: "@sbi" or "@kotak" is every customer of that bank, not the bank itself.
     return any(h in user for h in hints)
@@ -254,11 +326,11 @@ def _org_account(vpa, org):
 
 def _why_scam(word):
     w = word.lower()
-    if re.search(r"police|cyber|tax|customs|arrest|warrant|penalty|court|army|electricity|power|sim|aadha|pan", w):
+    if re.search(r"police|challan|court fine|bijli|cyber|tax|customs|arrest|warrant|penalty|court|army|electricity|power|sim|aadha|pan", w):
         return "Police and government offices never ask for money by QR code."
     if re.search(r"job|work|task|loan|double", w):
         return "A job or a loan that asks you to pay first is a common scam."
-    if re.search(r"kyc|k\.y|care|support|service|help|officer|otp|pin|fee|verif|block|suspend|केवाईसी", w):
+    if re.search(r"kyc|k\.y|care|support|service|help|manager|agent|team|officer|otp|pin|fee|verif|block|suspend|केवाईसी", w):
         return "Banks and customer care never ask you to pay by QR code, and never need your PIN."
     return "Scanning a QR code never gives you money. Entering your PIN only ever sends money."
 
@@ -318,6 +390,9 @@ def check(payment, trusted=(), history=(), now=0.0, wanted_payee=None, amount=No
     elif mine:
         v.known_as = nice_name(next((h["name"] for h in reversed(mine) if h.get("name")), "")) or ""
     known = t is not None or bool(mine)
+    # Paying a fake once must not make it a friend: until an unsaved payee has been paid a few times,
+    # it is still compared with the trusted payees and with everyone paid more often.
+    unsure = t is None and 0 < len(mine) < SURE_AFTER
 
     # --- the payee the user asked for ("pay Mom 500")
     if wanted_payee is not None:
@@ -331,7 +406,12 @@ def check(payment, trusted=(), history=(), now=0.0, wanted_payee=None, amount=No
         # no UPI ID or phone saved for them: nothing to compare (said in describe())
 
     # --- look-alike UPI IDs and borrowed names
-    if not known:
+    if not known or unsure:
+        counts = {}
+        for h in history:
+            counts[h["vpa"].lower()] = counts.get(h["vpa"].lower(), 0) + 1
+        if unsure:
+            history = [h for h in history if counts[h["vpa"].lower()] > len(mine)]
         others = [(tt["label"], tv) for tt in trusted for tv in _trusted_vpas(tt)]
         seen_names = {}
         for h in history:
@@ -346,11 +426,14 @@ def check(payment, trusted=(), history=(), now=0.0, wanted_payee=None, amount=No
                 v.add("lookalike", f"This UPI ID looks like {possessive(label)}, {_said_vpa(other)}, but it is not the same. "
                                    "It could be a fake sticker over the real code.")
                 break
-        if "lookalike" not in v.codes:
+        if "lookalike" not in v.codes and not unsure:
             u = _letters(vpa.partition("@")[0])
             for label, other in others:
-                if u and len(u) >= 4 and _letters(other.partition("@")[0]) == u and other != vpa:
-                    v.add("handle_changed", f"{label} used {_said_vpa(other)} before. This code has the same name "
+                k = _letters(other.partition("@")[0])
+                near = len(k) >= 8 and not (u.isdigit() or k.isdigit()) and \
+                    (skeleton(u) == skeleton(k) or _distance(u, k, 1) <= 1)
+                if u and len(u) >= 4 and (k == u or near) and other != vpa:
+                    v.add("handle_changed", f"{label} used {_said_vpa(other)} before. This code has {'the same' if k == u else 'nearly the same'} name "
                                             "at a different bank. Check with them.")
                     break
         if name and not v.codes:
@@ -362,7 +445,17 @@ def check(payment, trusted=(), history=(), now=0.0, wanted_payee=None, amount=No
                     v.add("impersonation", f"The code says {nice_name(name)}, but the UPI ID is not the one "
                                            f"you've paid {nice_name(hit)} at before. It could be a fake code.")
                     break
-    else:
+        if name and not v.codes:          # saved with a phone number only: the name fits, the number doesn't
+            hit = next((tt for tt in trusted if not tt.get("vpa") and tt.get("phone")
+                        and any(same_name(name, n) for n in (tt.get("payee_name"), tt["label"]) if n)), None)
+            if hit:
+                v.add("name_unchecked", f"The code says {nice_name(name)}, like your trusted payee {hit['label']}, but it "
+                                        f"doesn't use the phone number you saved. Check with {hit['label']}.")
+        if unsure and v.codes:
+            last = max(mine, key=lambda h: h["at"])
+            v.reasons[-1] += (f" You {'opened a payment to' if last.get('source') == 'opened' else 'paid'} this UPI ID before, "
+                              "but that doesn't make it safe. If you have checked it is really them, say: trust this shop.")
+    if known:
         # A known UPI ID whose name changed.
         names = {h["name"] for h in mine if h.get("name")}
         if t is not None and t.get("payee_name"):
@@ -372,9 +465,13 @@ def check(payment, trusted=(), history=(), now=0.0, wanted_payee=None, amount=No
             v.add("name_changed", f"This UPI ID was {was} before, but the code now says {nice_name(name)}.")
 
     # --- what the code says about itself
-    words = _SCAM.search(f"{name} | {note}")
-    if words:
-        v.add("scam_words", f"The code says \"{words.group(0).lower()}\". " + _why_scam(words.group(0)))
+    word = _scam_word(name, note)
+    in_id = None if t is not None else _SCAM_ID.search(vpa.partition("@")[0])
+    if word:
+        v.add("scam_words", f"The code says \"{word.lower()}\". " + _why_scam(word))
+    elif in_id:
+        w = re.sub(r"[^a-z]", "", in_id.group(0))
+        v.add("scam_words", f"The UPI ID has \"{w}\" in it. " + _why_scam(w))
     org = _org_in(name, note)
     if org and not _org_account(vpa, org) and not (set(k.lower() for k, _ in payment.extra) & _SIGNED):
         v.add("brand_personal", f"The code uses the name {org}, but its UPI ID, {_said_vpa(vpa)}, is not {possessive(org)}. "
@@ -398,7 +495,7 @@ def check(payment, trusted=(), history=(), now=0.0, wanted_payee=None, amount=No
                 zero = " That's one zero more than usual." if abs(ratio - 10) < 0.01 else \
                     " That's two zeros more than usual." if abs(ratio - 100) < 0.01 else ""
                 who = v.known_as or "this payee"
-                v.add("unusual_amount", f"You usually pay {who} about {rupees(f'{int(mid + 0.5)}.00')}. "
+                v.add("unusual_amount", f"You usually pay {who} about {rupees(f'{max(1, int(mid + 0.5))}.00')}. "
                                         f"This one is {rupees(amount)}.{zero}")
         elif not known and amt >= BIG_NEW:
             v.add("big_new", f"{rupees(amount)} is a lot for someone you haven't paid before.")
@@ -411,11 +508,13 @@ def check(payment, trusted=(), history=(), now=0.0, wanted_payee=None, amount=No
     if recent:
         last = recent[-1]
         who = v.known_as or "this UPI ID"
+        opened = last.get("source") == "opened"       # the UPI app was opened; no bank message came
         if last.get("amount"):
             same = ", the same amount," if amt and float(last["amount"]) == amt else ""
-            did = f"You paid {who} {rupees(last['amount'])}{same} {_ago(now - last['at'])}."
+            did = f"{rupees(last['amount'])}{same} {_ago(now - last['at'])}."
+            did = f"You opened a payment to {who}, {did}" if opened else f"You paid {who} {did}"
         else:
-            did = f"You paid {who} {_ago(now - last['at'])}."
+            did = f"You {'opened a payment to' if opened else 'paid'} {who} {_ago(now - last['at'])}."
         v.add("repeat", did + " Make sure you're not paying twice.")
     return v.finish()
 

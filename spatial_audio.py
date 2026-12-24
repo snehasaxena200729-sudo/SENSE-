@@ -233,10 +233,15 @@ def wav_bytes(stereo, sr=SAMPLE_RATE):
 # ----------------------------------------------------------------------
 # Pacing: when to ping and how
 # ----------------------------------------------------------------------
+def _usable(dist_m):
+    """A real distance: not missing, not NaN (which would switch the pacing off: a ping every frame)."""
+    return dist_m is not None and math.isfinite(dist_m) and dist_m > 0
+
+
 def ping_interval(band, dist_m=None, mode=GUIDE):
     if mode == MEMORY:
         return MEMORY_INTERVAL_S
-    if dist_m is not None and dist_m > 0:
+    if _usable(dist_m):
         # smooth parking-sensor pace: 0.3 s at arm's length up to 1.1 s at 3.5 m+
         return float(np.clip(0.3 + (dist_m - 0.8) * (0.8 / 2.7), MIN_INTERVAL_S, MAX_INTERVAL_S))
     return INTERVAL.get(band, INTERVAL[None])
@@ -245,7 +250,7 @@ def ping_interval(band, dist_m=None, mode=GUIDE):
 def ping_volume(band, dist_m=None, mode=GUIDE):
     if mode == MEMORY:
         return MEMORY_VOLUME
-    if dist_m is not None and dist_m > 0:
+    if _usable(dist_m):
         return float(np.clip(0.85 - (dist_m - 0.8) * (0.45 / 2.7), 0.4, 0.85))
     return VOLUME.get(band, VOLUME[None])
 
@@ -267,12 +272,16 @@ class PingPacer:
         """target: None or {"rel_angle", "band", "dist_m", "mode"} (FindGuide.ping_target).
         can_ping: False while SENSE talks or listens or a hazard alert is pending.
         Returns None or {"az", "volume", "mode", "interval"}."""
+        if now < self.last_ping_at:          # the computer's clock was set back: don't go silent until it catches up
+            self.last_ping_at, self.quiet_since = -1e9, None
         if not can_ping:
             self.quiet_since = None
             return None
+        if self.quiet_since is not None and now < self.quiet_since:
+            self.quiet_since = now
         if self.quiet_since is None:
             self.quiet_since = now
-        if not self.enabled or target is None:
+        if not self.enabled or target is None or not math.isfinite(target["rel_angle"]):
             self.last_mode = None
             return None
         mode = target.get("mode", GUIDE)
@@ -294,38 +303,66 @@ class PingPacer:
 # ----------------------------------------------------------------------
 # Output
 # ----------------------------------------------------------------------
+class _Sound:
+    """One ping being played: its samples and how far the callback has got. Kept together, so a new
+    ping can never start in the middle (with separate fields the audio thread could write the old
+    ping's position over the new one's 0, and the new ping lost its beginning, with a click)."""
+    __slots__ = ("pcm", "pos", "fade")
+
+    def __init__(self, pcm):
+        self.pcm, self.pos, self.fade = pcm, 0, False
+
+
 class _PyAudioOut:
     def __init__(self):
         import pyaudio  # already a SENSE dependency (microphone)
         self._pa = pyaudio.PyAudio()
-        self._buf = None
-        self._pos = 0
+        self._sound = None
         self._continue = pyaudio.paContinue
 
         def callback(_in, frames, _info, _status):
-            buf, pos = self._buf, self._pos
+            snd = self._sound             # read once: play() may swap it at any moment
             out = np.zeros((frames, 2), dtype="<i2")
-            if buf is not None and pos < len(buf):
-                chunk = buf[pos:pos + frames]
+            if snd is not None and snd.pos < len(snd.pcm):
+                chunk = snd.pcm[snd.pos:snd.pos + frames]
+                if snd.fade:              # stopped in the middle: fade out over this block, no click
+                    chunk = (chunk * np.linspace(1.0, 0.0, len(chunk))[:, None]).astype("<i2")
+                    snd.pos = len(snd.pcm)
+                else:
+                    snd.pos += frames
                 out[:len(chunk)] = chunk
-                self._pos = pos + frames
             return out.tobytes(), self._continue
 
-        self._stream = self._pa.open(format=pyaudio.paInt16, channels=2, rate=SAMPLE_RATE,
-                                     output=True, frames_per_buffer=512, stream_callback=callback)
-        self._stream.start_stream()
+        try:
+            self._stream = self._pa.open(format=pyaudio.paInt16, channels=2, rate=SAMPLE_RATE,
+                                         output=True, frames_per_buffer=512, stream_callback=callback)
+            self._stream.start_stream()
+        except Exception:
+            self._pa.terminate()
+            raise
+
+    def alive(self):
+        """False once the output device is gone (Bluetooth earphones switched off, a cable pulled)."""
+        try:
+            return bool(self._stream.is_active())
+        except Exception:  # noqa: BLE001
+            return False
 
     def play(self, stereo):
-        self._pos = 0
-        self._buf = to_int16(stereo)    # one assignment: the callback sees old or new, never half
+        self._sound = _Sound(to_int16(stereo))    # one assignment: the callback sees old or new, never half
 
     def stop(self):
-        self._buf = None
+        snd = self._sound
+        if snd is not None:
+            snd.fade = True
 
     def close(self):
         try:
             self._stream.stop_stream()
             self._stream.close()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
             self._pa.terminate()
         except Exception:  # noqa: BLE001
             pass
@@ -333,19 +370,28 @@ class _PyAudioOut:
 
 class _FileOut:
     """afplay (macOS) / paplay / aplay with cached WAV files."""
+    MAX_FILES = 256
 
     def __init__(self, player):
+        self._files = OrderedDict()
         self.player = player
         self.dir = tempfile.mkdtemp(prefix="sense_pings_")
         self.proc = None
 
     def play(self, stereo, key=None):
-        path = os.path.join(self.dir, f"{abs(hash(key))}.wav") if key is not None else \
-            os.path.join(self.dir, "ping.wav")
+        name = "ping.wav" if key is None else "_".join(str(k) for k in key).replace(os.sep, "") + ".wav"
+        path = os.path.join(self.dir, name)
+        self.stop()
         if key is None or not os.path.exists(path):
             with open(path, "wb") as f:
                 f.write(wav_bytes(stereo))
-        self.stop()
+        if key is not None:                       # a long day of searching must not fill the disk
+            self._files[path] = True
+            self._files.move_to_end(path)
+            while len(self._files) > self.MAX_FILES:
+                old, _ = self._files.popitem(last=False)
+                if os.path.exists(old):
+                    os.remove(old)
         self.proc = subprocess.Popen([self.player, path], stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL)
 
@@ -388,7 +434,14 @@ class PingPlayer:
         self._backend = None
 
     def key(self, ping):
-        az = round(wrap(ping["az"]) / QUANT_DEG) * QUANT_DEG
+        real = wrap(ping["az"])
+        az = round(real / QUANT_DEG) * QUANT_DEG
+        # Rounding must not change what the ping MEANS: 11 degrees is not "straight ahead"
+        # (the words say "a little to your right"), and 92 degrees is behind, not beside.
+        if abs(az) <= AHEAD_DEG < abs(real):
+            az = math.copysign(AHEAD_DEG + QUANT_DEG, real)
+        elif is_behind(real) and not is_behind(az):
+            az = math.copysign(90.0 + QUANT_DEG, real)
         if az == -180.0:
             az = 180.0
         return (az, round(ping["volume"] * self.master_volume, 2), ping.get("mode", GUIDE))
@@ -410,6 +463,12 @@ class PingPlayer:
         if self._backend is None:
             return False
         k, stereo = self.render(ping)
+        if not getattr(self._backend, "alive", lambda: True)():     # earphones changed: open the output that is there now
+            print("Spatial sound: the audio output stopped; opening it again.")
+            self._backend.close()
+            self._open()
+            if self._backend is None:
+                return False
         try:
             if isinstance(self._backend, _FileOut):
                 self._backend.play(stereo, key=k)
@@ -437,16 +496,31 @@ class PingPlayer:
 # ----------------------------------------------------------------------
 # Voice commands: "pings off", "turn on spatial sound"
 # ----------------------------------------------------------------------
-_SOUND = r"(?:pings?|pinging|beeps?|beeping|spatial sound|spatial audio|direction sounds?|sound guide|guide sounds?)"
-_OFF_RE = re.compile(r"\b(?:(?:turn|switch|put)\s+(?:the\s+)?" + _SOUND + r"\s+off|(?:turn|switch)\s+off\s+(?:the\s+)?"
+_SOUND = r"(?:pings?|pinging|beeps?|beeping|spatial sound|spatial audio|direction (?:sounds?|pings?)|sound guide|guide sounds?)"
+_OFF_RE = re.compile(r"\b(?:(?:turn|switch|put)\s+(?:the\s+)?" + _SOUND + r"\s+off|(?:turn|switch)\s+off\s+(?:(?:the|that|this|those|these|all|all the|my)\s+)?"
                      + _SOUND + r"|" + _SOUND + r"\s+off|(?:no|mute|disable|stop)\s+(?:the\s+)?" + _SOUND + r")\b")
-_ON_RE = re.compile(r"\b(?:(?:turn|switch|put)\s+(?:the\s+)?" + _SOUND + r"\s+(?:back\s+)?on|(?:turn|switch)\s+(?:back\s+)?on\s+(?:the\s+)?"
+_ON_RE = re.compile(r"\b(?:(?:turn|switch|put)\s+(?:the\s+)?" + _SOUND + r"\s+(?:back\s+)?on|(?:turn|switch)\s+(?:back\s+)?on\s+(?:(?:the|that|this|those|these|all|all the|my)\s+)?"
                     + _SOUND + r"|" + _SOUND + r"\s+(?:back\s+)?on|(?:unmute|enable|use|start)\s+(?:the\s+)?" + _SOUND + r")\b")
+
+
+# "Why are the pings off?", "are the beeps on?", "don't turn off the pings": not an order to change it.
+_NOT_A_COMMAND = re.compile(r"^\s*(?:why|are|is|were|was|when|how|did|do i|does)\b|\b(?:don'?t|do not|never|mat)\b|मत ")
+_HI_SOUND = r"(?:pings?|beeps?|पिंग|बीप)(?: (?:sound|ki awaz|ki aawaz|की आवाज़|की आवाज))?"
+_HI_OFF = re.compile(r"(?<![\w])" + _HI_SOUND + r" (?:ko )?(?:band|bandh|बंद|बन्द) (?:karo|kar do|kardo|kijiye|करो|कर दो|कीजिए)")
+_HI_ON = re.compile(r"(?<![\w])" + _HI_SOUND + r" (?:ko )?(?:chalu|chaalu|shuru|on|चालू|शुरू) (?:karo|kar do|kardo|kijiye|करो|कर दो|कीजिए)")
 
 
 def sound_command(text):
     """'off', 'on' or None for 'pings off' / 'turn on spatial sound' / ..."""
-    t = re.sub(r"[,.!?]+", " ", (text or "").lower())
+    t = (text or "").lower().strip()
+    t = re.sub(r"^(?:(?:hey |ok |okay )?sense\b[\s,]*|(?:okay|ok|yes|please|can you|could you)\b[\s,]*|no\s*,\s*)+", "", t)  # "no, beeps on"
+    t = re.sub(r"[,.!?]+", " ", t.replace("\u2019", "'"))
+    if _NOT_A_COMMAND.search(t):
+        return None
+    if _HI_OFF.search(t):
+        return "off"
+    if _HI_ON.search(t):
+        return "on"
     if _OFF_RE.search(t):
         return "off"
     if _ON_RE.search(t):
