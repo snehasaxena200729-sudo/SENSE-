@@ -1,8 +1,10 @@
-name: Android test app
+name: Android app
 
 on:
   push:
-    paths: ["android/**", "tools/export_phone_models.py", ".github/workflows/android.yml"]
+    paths: ["android/**", "tools/export_phone_models.py", ".github/workflows/android.yml", "*.py", "changes/**",
+            "diary/**", "guardian/**", "interactive/**", "lostfound/**", "mapping/**", "ocr/**", "personal/**",
+            "portal/**", "reminders/**", "sos/**", "upi/**", "whereabouts/**"]
     branches: [mobile-app]
   workflow_dispatch:
 
@@ -16,7 +18,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -25,20 +27,45 @@ jobs:
         with: {python-version: "3.12", cache: pip, cache-dependency-path: .github/workflows/android.yml}
       - name: Make the phone models
         run: |
-          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-          pip install ultralytics onnx onnxslim "litert-torch>=0.11.0"
+          sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr fonts-dejavu-core > /dev/null
+          pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -q ultralytics onnx onnxslim lap pillow
           python tools/export_phone_models.py
-      - uses: actions/setup-python@v7       # Chaquopy needs the same Python on the build computer
+          mkdir photos && cp "$(python -c 'from ultralytics.utils import ASSETS; print(ASSETS)')"/*.jpg photos/
+      - uses: actions/setup-python@v7       # the Python version inside the app
         with: {python-version: "3.10"}
+      - name: Test the phone's Python with a stand-in phone
+        env:
+          SENSE_PHONE_MODELS: ${{ github.workspace }}/android/app/src/main/assets
+          SENSE_FACE_PHOTOS: ${{ github.workspace }}/photos
+        run: |
+          python -m venv "$RUNNER_TEMP/phone"
+          "$RUNNER_TEMP/phone/bin/pip" install -q "numpy<2" opencv-python-headless==4.5.5.64
+          "$RUNNER_TEMP/phone/bin/python" -m unittest discover -s android/tests > phone-python.txt 2>&1 || touch failed
+          tail -n 60 phone-python.txt
+          test ! -f failed
       - uses: gradle/actions/setup-gradle@v6
+      - uses: actions/cache/restore@v5      # the same signature each time, so a new version keeps what SENSE learned
+        with: {path: ~/.android/debug.keystore, key: signing-v1}
+        id: signature
+      - name: Make the signature
+        if: steps.signature.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.android
+          keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -dname "CN=SENSE" -keyalg RSA -keysize 2048 -validity 10000
+      - uses: actions/cache/save@v5
+        if: steps.signature.outputs.cache-hit != 'true'
+        with: {path: ~/.android/debug.keystore, key: signing-v1}
       - name: Build the app for phones
         working-directory: android
         run: |
           ./gradlew --no-daemon assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/SENSE-phone-test.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/SENSE.apk"
           ls -la "$RUNNER_TEMP"/*.apk
+          keytool -list -keystore ~/.android/debug.keystore -storepass android | grep -i sha
       - uses: actions/upload-artifact@v7
-        with: {name: SENSE-phone-test, path: "${{ runner.temp }}/SENSE-phone-test.apk", compression-level: 0}
+        with: {name: SENSE-app, path: "${{ runner.temp }}/SENSE.apk", compression-level: 0}
       - name: Build it again for the emulator
         working-directory: android
         run: ./gradlew --no-daemon -Pabis=x86_64 assembleDebug assembleDebugAndroidTest
@@ -54,15 +81,10 @@ jobs:
           target: google_apis
           cores: 4
           ram-size: 4096M
-          disk-size: 6000M
+          disk-size: 8000M
           working-directory: android
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back virtualscene
-          script: |
-            adb logcat -c
-            ./gradlew --no-daemon -Pabis=x86_64 connectedDebugAndroidTest || touch failed
-            adb logcat -d -s PhoneTest SensePhoneTest python.stdout python.stderr AndroidRuntime > logcat.txt
-            tail -n 150 logcat.txt
-            test ! -f failed
+          script: bash tests/on_emulator.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -70,4 +92,5 @@ jobs:
           path: |
             android/logcat.txt
             android/app/build/reports/androidTests/
+            android/app/build/outputs/connected_android_test_additional_output/
           if-no-files-found: ignore

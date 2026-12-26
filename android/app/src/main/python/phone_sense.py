@@ -1,0 +1,663 @@
+"""Runs SENSE's own main program (sense_master.py, unchanged) inside the Android app.
+
+sense_master.py expects a computer. This file gives it phone parts with the same shape:
+
+    computer                      phone
+    webcam (latest_frame.py)      bridge.take(), the newest picture of the phone's camera
+    Ultralytics YOLO, ByteTrack   bridge.detect() (ONNX Runtime) and phone_tracker.py
+    the `say` program             bridge.say(), Android's own voices
+    microphone and Whisper        Android's speech recognition, through heard()
+    window and keys               bridge.show() and stop()
+    the `tesseract` program       bridge.readText(), the same Tesseract built for Android
+    the linked phone for UPI      this phone: payment(), payment_opened()
+    turning seen by the camera    bridge.turned(), the phone's gyroscope
+    steps the user counts         bridge.steps(), the phone's step counter
+    earphones for the pings       bridge.ping()
+
+`bridge` is PhoneBridge.kt in the app, and a stand-in in the tests. Everything SENSE decides, says
+and remembers is therefore the same code as on the computer.
+"""
+import json
+import os
+import sys
+import threading
+import time
+import traceback
+import types
+
+import numpy as np
+
+VERSION = "8.4.0"                    # the Ultralytics interface this looks like
+MODELS = {"yolov8s": "objects", "yolov8n-oiv7": "scene"}
+SHOW_EVERY_S = 0.2
+LAPTOP_WORDS = (("press space", "double tap"), ("Press space", "Double tap"), ("स्पेस दबाइए", "दो बार टैप कीजिए"),
+                ("on this computer", "on this phone"),
+                ("I've sent it to your phone. On the SENSE page, double-tap Pay to open your UPI app.",
+                 "Double tap to open your UPI app, or press and hold to cancel."),
+                ("I haven't sent it to your phone.", "I won't open your UPI app."),
+                ("Okay, I've taken the payment off your phone.", "Okay, I've cancelled the payment."),
+                ("Your UPI app is opening on your phone.", "Your UPI app is opening."))
+MIC_HELP = ("I still can't use the microphone. Please allow it in the phone's Settings, Apps, SENSE, "
+            "Permissions. Obstacle warnings still work.")
+NO_READING = "Reading text is not working on this phone."
+NO_HINDI = ("Hindi mode on. I will understand Hindi, but this phone has no Hindi voice, so I will answer in "
+            "English. You can add one in Settings, Text to speech.")
+RESTARTED = "Sense had a problem and is starting again. Please stop walking for a moment."
+
+bridge = None
+_stop = threading.Event()
+_running = threading.Lock()
+status = {"loops": 0, "last_loop": 0.0, "said": [], "error": None, "ready": False}
+
+
+# ---------------------------------------------------------------- called by the app
+def _upright(p):
+    """One camera picture, RGBA bytes lying on their side, as SENSE wants it. OpenCV works on SENSE's own thread."""
+    import cv2
+    width, height, row_stride = p.width, p.height, p.rowStride
+    pixels = np.asarray(p.pixels).view(np.uint8) if not isinstance(p.pixels, bytes) else np.frombuffer(p.pixels, np.uint8)
+    rgba = pixels[: row_stride * height].reshape(height, row_stride)[:, : width * 4]
+    picture = cv2.cvtColor(np.ascontiguousarray(rgba).reshape(height, width, 4), cv2.COLOR_RGBA2BGR)
+    turn = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}.get(p.rotation)
+    return picture if turn is None else cv2.rotate(picture, turn)
+
+
+def _program():
+    return sys.modules.get("sense_master") if status["ready"] else None
+
+
+def listening(on):
+    """The microphone is open: SENSE holds back everything except safety warnings."""
+    p = _program()
+    if p is not None:
+        p.is_listening = bool(on)
+
+
+def heard(text):
+    """What the user said. Answered by SENSE's main loop, as on the computer."""
+    p = _program()
+    if p is not None:
+        p.voice_queue.put(("text", text))
+    return p is not None
+
+
+def tell(text):
+    """Something the app itself wants to say, in SENSE's voice and language."""
+    p = _program()
+    if p is not None:
+        p.voice_queue.put(("error", text))
+    return p is not None
+
+
+def language():
+    import language_config
+    import memory_db
+    return language_config.current(memory_db.get_setting)
+
+
+def next_language():
+    """English and Hindi take turns; Hinglish is chosen by voice."""
+    return heard("english mode" if language() != "english" else "hindi mode")
+
+
+def stop():
+    _stop.set()
+
+
+def state():
+    """For the screen and the tests."""
+    return json.dumps(dict(status, said=status["said"][-20:], age=time.time() - status["last_loop"]))
+
+
+def run(phone, folder, focal_ratio=0.0):
+    """Runs SENSE until stop(). Returns when it has saved its memory. One at a time."""
+    global bridge
+    with _running:
+        bridge = phone
+        _stop.clear()
+        prepare(folder, focal_ratio)
+        while not _stop.is_set():
+            status.update(ready=False, error=None)
+            sys.modules.pop("sense_master", None)
+            try:
+                import sense_master  # noqa: F401  its main loop runs during the import
+            except (Exception, SystemExit) as e:  # noqa: BLE001  warnings must come back by themselves
+                status["error"] = repr(e)
+                traceback.print_exc()
+            status["ready"] = False
+            if not _stop.is_set():
+                bridge.say(RESTARTED, "en", 1.0)
+                _stop.wait(3.0)
+
+
+# ---------------------------------------------------------------- phone parts
+class PhoneCamera:
+    """latest_frame.LatestFrame for the phone's camera: always the newest picture, never the same one twice."""
+
+    def __init__(self):
+        self.frame_time = None
+        self.received = 0
+
+    def read(self, wait_s=0.5):
+        end = time.time() + wait_s
+        while not _stop.is_set():
+            picture = bridge.take(max(1, min(200, int((end - time.time()) * 1000))))
+            if picture is not None:
+                self.received += 1
+                self.frame_time = time.time() - picture.age()
+                return True, _upright(picture)
+            if time.time() >= end:
+                break
+        return False, None
+
+    def wait_first(self, seconds):
+        return self.read(seconds)
+
+    def set(self, _prop, _value):
+        return False
+
+    def release(self):
+        pass
+
+
+class Numbers(np.ndarray):
+    """A NumPy array that also answers to the few PyTorch calls SENSE makes."""
+
+    def cpu(self):
+        return self
+
+    def numpy(self):
+        return np.asarray(self)
+
+
+def _numbers(a, *shape):
+    return np.asarray(a, np.float32).reshape(*shape).view(Numbers)
+
+
+class Boxes:
+    def __init__(self, rows, ids=None):
+        rows = np.asarray(rows, np.float32).reshape(-1, 6)
+        self.xyxy, self.conf, self.cls = _numbers(rows[:, :4], -1, 4), _numbers(rows[:, 4], -1), _numbers(rows[:, 5], -1)
+        self.id = None if ids is None else _numbers(ids, -1)
+        self._rows, self._ids = rows, ids
+
+    def __len__(self):
+        return len(self._rows)
+
+    def __iter__(self):
+        for i, row in enumerate(self._rows):
+            yield Boxes(row, None if self._ids is None else self._ids[i:i + 1])
+
+
+class PhoneYOLO:
+    """The part of ultralytics.YOLO that SENSE uses."""
+
+    def __init__(self, weights, task=None):  # noqa: ARG002
+        name = os.path.splitext(os.path.basename(str(weights)))[0]
+        if name not in MODELS:
+            raise FileNotFoundError(f"{name} is not in the app")
+        self.kind, self.ckpt_path, self.predictor = MODELS[name], str(weights), None
+        self.names = dict(enumerate(str(bridge.names(self.kind)).split("\n")))
+        self._callbacks, self._tracker = [], None
+
+    def add_callback(self, event, fn):
+        if event == "on_predict_postprocess_end":
+            self._callbacks.append(fn)
+
+    def _find(self, frame, conf, classes):
+        import cv2
+        h, w = frame.shape[:2]
+        rgba = cv2.cvtColor(frame, cv2.COLOR_BGR2RGBA).tobytes()
+        rows = np.array(bridge.detect(self.kind, rgba, w, h, float(conf)), np.float32).reshape(-1, 6)
+        return rows if classes is None else rows[np.isin(rows[:, 5], classes)]
+
+    def _result(self, boxes):
+        result = types.SimpleNamespace(boxes=boxes, names=self.names)
+        return types.SimpleNamespace(results=[result])
+
+    def predict(self, frame, conf=0.25, classes=None, **_options):
+        done = self._result(Boxes(self._find(frame, conf, classes)))
+        for fn in self._callbacks:
+            fn(done)
+        return done.results
+
+    def track(self, frame, conf=0.10, classes=None, persist=True, **_options):  # noqa: ARG002
+        from phone_tracker import Tracker
+        done = self.predict(frame, conf=conf, classes=classes)
+        self._tracker = self._tracker or Tracker()
+        rows = np.asarray(self._tracker.update(done[0].boxes._rows), np.float32).reshape(-1, 7)
+        if len(rows):       # x1 y1 x2 y2 number score class
+            done[0].boxes = Boxes(rows[:, [0, 1, 2, 3, 5, 6]], rows[:, 4])
+        return done
+
+
+class Sentence:
+    """Looks like the `say` process: poll() is None while it is being spoken."""
+
+    def __init__(self, number):
+        self.number = number
+
+    def poll(self):
+        return None if bridge.talking(self.number) else 0
+
+    def terminate(self):
+        bridge.hush()
+
+    kill = terminate
+
+
+def _start_speech(argv, _popen=None):
+    text = argv[-1]
+    for old, new in LAPTOP_WORDS:
+        text = text.replace(old, new)
+    hindi = "-v" in argv and argv[argv.index("-v") + 1] == HINDI
+    rate = float(argv[argv.index("-r") + 1]) / 190.0 if "-r" in argv else 1.0     # 190 words a minute is normal
+    status["said"] = status["said"][-99:] + [text]
+    return Sentence(bridge.say(text, "hi" if hindi else "en", rate))
+
+
+HINDI = "Lekha"                      # the name SENSE knows its Hindi voice by
+
+
+def _module(name, **parts):
+    m = types.ModuleType(name)
+    m.__dict__.update(parts)
+    sys.modules[name] = m
+    return m
+
+
+def _show(_title, frame):
+    now = time.time()
+    if now - _show.last >= SHOW_EVERY_S and bridge.watching():
+        import cv2
+        _show.last = now
+        ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
+        if ok:
+            bridge.show(jpeg.tobytes())
+
+
+_show.last = 0.0
+
+
+def _wait_key(_ms=0):
+    if time.time() - _wait_key.phone_seen > 5:         # this phone is the one payments are handed to
+        _wait_key.phone_seen = time.time()
+        _phone_is_linked()
+    status.update(loops=status["loops"] + 1, last_loop=time.time(), ready=True)
+    return ord("q") if _stop.is_set() else 255
+
+
+_wait_key.phone_seen = 0.0
+
+
+def use_folder(folder):
+    """Everything SENSE learns stays in the app's private folder."""
+    os.makedirs(os.path.join(folder, "models"), exist_ok=True)
+    os.environ["SENSE_PRIVATE_DIR"] = os.path.join(folder, "private_data")
+    os.environ["SENSE_DB_PATH"] = os.path.join(folder, "sense_memory.db")
+    os.environ.update(SENSE_FAST_OBJECTS="off", SENSE_LLM="off")       # both need a computer
+    import memory_db
+    memory_db.DB_PATH = os.environ["SENSE_DB_PATH"]
+    _send_sos_from_a_thread()
+
+
+_prepared = False
+
+
+def _create_embedder(download=False):  # noqa: ARG001
+    """The room pictures model; this OpenCV calls its pooled layer by the name of its result."""
+    import cv2
+    from mapping import fingerprint
+    try:
+        path = fingerprint.ensure_model()
+        if path is None:
+            return None
+        made = fingerprint.Embedder.__new__(fingerprint.Embedder)
+        made.net, made.out_name = cv2.dnn.readNetFromONNX(path), fingerprint.POOL_TENSOR
+        if made.embed(np.zeros((64, 64, 3), np.uint8)).shape == (fingerprint.EMBED_DIM,):
+            return made
+    except cv2.error as e:
+        print(f"🏠 Room image model off ({e}); using corner features and landmarks only.")
+    return None
+
+
+def prepare(folder, focal_ratio=0.0):
+    global _prepared
+    use_folder(folder)
+    sys.argv = ["sense_master.py", "--source", "0", "--household-model", "off"]
+    _use_lens(focal_ratio)
+    _wait_key.phone_seen = 0.0
+    import multilingual_tts
+    multilingual_tts.catalog.voices = {HINDI: "hi_IN"} if bridge.hasHindiVoice() else {}
+    # the models come with the app (SenseService.kt puts them there), so nothing is downloaded
+    import face_id
+    from mapping import fingerprint
+    face_id.MODEL_DIR = os.path.join(folder, "models")
+    fingerprint.ensure_model.__defaults__ = (False, face_id.MODEL_DIR)
+    fingerprint.Embedder.create = staticmethod(_create_embedder)
+    if _prepared:
+        return
+    _prepared = True
+
+    import cv2
+    cv2.setNumThreads = lambda _n: None      # changing it while another thread is in OpenCV crashes the app
+    cv2.imshow, cv2.waitKey, cv2.destroyAllWindows = _show, _wait_key, lambda: None
+
+    class Recognizer:                # listening is done by Android, see heard()
+        pause_threshold = energy_threshold = 0
+
+    _module("ultralytics", YOLO=PhoneYOLO, __version__=VERSION)
+    _module("speech_recognition", Recognizer=Recognizer, Microphone=object, WaitTimeoutError=TimeoutError)
+
+    import latest_frame
+    latest_frame.open_live = lambda _source, _cv2: PhoneCamera()
+
+    _use_gyroscope()
+    _use_step_counter()
+
+    import spatial_audio
+    spatial_audio._PyAudioOut = Earphones
+
+    import camera_guard
+    keep_trying = camera_guard.CameraGuard.__init__
+
+    def init(self, *a, **k):
+        keep_trying(self, *a, **dict(k, give_up_s=float("inf")))
+    camera_guard.CameraGuard.__init__ = init
+
+    import platform_audio
+    platform_audio.start_speech = _start_speech
+    platform_audio.stop_speech = lambda *a, **k: bridge.hush()
+    platform_audio.missing_hindi_notice = lambda *a: NO_HINDI
+    platform_audio.ocr_unavailable_reply = lambda *a: NO_READING
+    platform_audio.mic_guide_message = lambda *a: MIC_HELP
+
+    import phone_faces
+    cv2.FaceDetectorYN, cv2.FaceRecognizerSF = phone_faces.FaceDetectorYN, phone_faces.FaceRecognizerSF
+    face_id.ensure_models.__defaults__ = (False,)
+    face_id.FaceID.create.__func__.__defaults__ = (False,)
+    face_id.FaceID.unavailable_reason = staticmethod(lambda: None)
+
+    from ocr import ocr_controller, ocr_engine, text_detector
+    ocr_engine.find_tesseract = lambda _config: "tesseract" if bridge.canReadText() else None
+    ocr_engine.subprocess = Reader
+    # EAST crashes this OpenCV, so the classic text finder is used
+    ocr_controller.ensure_east_model = text_detector.ensure_east_model = lambda *a, **k: None
+
+    import notifier
+    push = notifier.Notifier.push
+
+    def push_and_buzz(self, priority, key, text):
+        taken = push(self, priority, key, text)
+        if taken and priority == notifier.P1 and text.startswith(("Stop", "Careful")):
+            bridge.buzz(text.startswith("Stop"))
+        return taken
+    notifier.Notifier.push = push_and_buzz
+
+
+_view = 65.0                         # degrees across the picture
+
+
+def _use_lens(focal_ratio):
+    """The phone knows its own lens, so SENSE does not have to assume a 65 degree view."""
+    global _view
+    import memory_db
+    import spatial
+    if not 0.5 <= focal_ratio <= 2.0:
+        return
+    memory_db.init_database()
+    before = memory_db.get_setting("focal_ratio", "")
+    if not before or before == memory_db.get_setting("phone_focal_ratio", ""):      # never over a measured one
+        for key in ("focal_ratio", "phone_focal_ratio"):
+            memory_db.set_setting(key, f"{focal_ratio:.4f}")
+    view = _view = float(np.degrees(2 * np.arctan(0.5 / focal_ratio)))
+    spatial.CAMERA_FOV_DEG = view
+    for fn in (spatial.pixel_to_angle, spatial.world_angle):
+        fn.__defaults__ = (view,)
+    spatial.is_in_view.__defaults__ = (view, *spatial.is_in_view.__defaults__[1:])
+
+
+def _use_gyroscope():
+    """Turning measured by the phone itself. The camera estimate is used when there is no gyroscope."""
+    import heading_fusion
+
+    class PhoneTurns(heading_fusion.TurnEstimator):
+        def __init__(self):
+            super().__init__()
+            self._last = bridge.turned()
+
+        def update(self, gray, lk_dx, lk_points):
+            now, before = bridge.turned(), self._last
+            self._last = now
+            if now != now or before != before:                      # NaN: no gyroscope
+                return super().update(gray, lk_dx, lk_points)
+            self.last_source = "gyroscope"
+            self._exact = now - before
+            return -self._exact * gray.shape[1] / 65.0              # sense_master.py turns this back into degrees
+
+        def add_turn(self, deg):
+            exact, self._exact = getattr(self, "_exact", None), None
+            return super().add_turn(deg * _view / 65.0) if exact is None else self._count(exact)
+
+        def _count(self, deg):
+            self.total_deg += deg
+            return deg
+    heading_fusion.TurnEstimator = PhoneTurns
+
+
+def _use_step_counter():
+    """Home directions: SENSE counts the steps of each stretch and says when to turn."""
+    from mapping import navigate
+    from mapping.floorplan import turn_words
+    observe = navigate.Navigator.observe
+
+    def observe_and_count(self, heading, now, room_seen=None):
+        cue = observe(self, heading, now, room_seen)
+        walked = bridge.steps()
+        stretch = (id(self.route), self.i) if self.state == "guiding" and self.i > 0 else None
+        if stretch != getattr(self, "_stretch", None):
+            self._stretch, self._from = stretch, walked
+        if cue or stretch is None or walked < 0 or self._from is None:         # -1: no step counter
+            return cue
+        step, planned = self.steps[self.i], self.route.legs[self.i - 1].steps
+        if walked - self._from < planned:
+            return None
+        self._from = None                                                      # said once for each stretch
+        self.last_activity = now
+        if step.arrive:
+            return f"You should be at {navigate.the(self.goal.name)} now. Say next when you are there."
+        before = step.targets[-2] if len(step.targets) > 1 else 0.0
+        return f"Now {turn_words(step.targets[-1] - before)}." if step.targets else None
+    navigate.Navigator.observe = observe_and_count
+
+
+class Earphones:
+    """spatial_audio's sound output: the ping is finished stereo sound, Android plays it."""
+
+    def alive(self):
+        return True
+
+    def play(self, stereo):
+        import spatial_audio
+        bridge.ping(np.asarray(spatial_audio.to_int16(stereo)).astype("<i2").tobytes())
+
+    def stop(self):
+        bridge.ping(b"")
+
+    close = stop
+
+
+class Reader:
+    """The `tesseract` program for ocr/ocr_engine.py: reads in the background, writes the same table."""
+    DEVNULL = None
+
+    class Popen:
+        def __init__(self, command, **_options):
+            self._code, self._killed = None, False
+            _, picture, out, *options = command
+            mode = int(options[options.index("--psm") + 1])
+            threading.Thread(target=self._read, args=(picture, out + ".tsv", mode), name="reading", daemon=True).start()
+
+        def _read(self, picture, table, mode):
+            try:
+                text = hocr_to_tsv(str(bridge.readText(picture, mode)))
+                if not self._killed:
+                    with open(table, "w", encoding="utf-8") as f:
+                        f.write(text)
+                self._code = 0
+            except Exception as e:  # noqa: BLE001
+                print(f"📖 Reading failed: {e!r}")
+                self._code = 1
+
+        def poll(self):
+            return self._code
+
+        def kill(self):
+            self._killed = True
+            bridge.stopReading()
+
+        def wait(self, timeout=None):
+            end = time.time() + (timeout or 0)
+            while self._code is None and time.time() < end:
+                time.sleep(0.02)
+            return self._code
+
+
+def hocr_to_tsv(page):
+    """Tesseract's web page of words -> its table of words (the Android build only makes the first)."""
+    import re
+    from html.parser import HTMLParser
+
+    rows = ["level page_num block_num par_num line_num word_num left top width height conf text".replace(" ", "\t")]
+    at = {"block": 0, "par": 0, "line": 0, "word": 0}
+
+    class Page(HTMLParser):
+        word, depth = None, 0
+
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            kind, title = attrs.get("class", ""), attrs.get("title", "")
+            if kind == "ocrx_block" or kind == "ocr_photo":
+                at.update(block=at["block"] + 1, par=0, line=0, word=0)
+            elif kind == "ocr_par":
+                at.update(par=at["par"] + 1, line=0, word=0)
+            elif kind == "ocrx_word":
+                at["word"] += 1
+                box = [int(v) for v in re.search(r"bbox (\d+) (\d+) (\d+) (\d+)", title).groups()]
+                self.word, self.depth = [box, float(re.search(r"x_wconf (\d+)", title)[1]), ""], 0
+                return
+            elif kind.startswith("ocr_"):                     # ocr_line, ocr_header, ocr_caption, ocr_textfloat
+                if kind not in ("ocr_page", "ocr_carea"):
+                    at.update(line=at["line"] + 1, word=0)
+                elif kind == "ocr_carea":
+                    at.update(block=at["block"] + 1, par=0, line=0, word=0)
+            if self.word is not None:
+                self.depth += 1                               # <strong>, <em> inside a word
+
+        def handle_data(self, data):
+            if self.word is not None:
+                self.word[2] += data
+
+        def handle_endtag(self, _tag):
+            if self.word is None:
+                return
+            if self.depth:
+                self.depth -= 1
+                return
+            (x1, y1, x2, y2), conf, text = self.word
+            self.word = None
+            if text.strip():
+                rows.append("\t".join(map(str, (5, 1, at["block"], at["par"], at["line"], at["word"],
+                                                x1, y1, x2 - x1, y2 - y1, conf, " ".join(text.split())))))
+    Page().feed(page)
+    return "\n".join(rows) + "\n"
+
+
+def _payments():
+    import memory_db
+    from portal.db import connect
+    conn = connect(memory_db.DB_PATH)
+    return conn
+
+
+def _phone_is_linked():
+    import memory_db
+    from upi import store
+    conn = memory_db._get_conn()
+    if not store.has_phone(conn):
+        store.new_phone_token(conn)
+    store.phone_seen(conn)
+
+
+def payment():
+    """The payment that waits for the user's double tap, as JSON, or "" (called by the app)."""
+    from upi import store
+    conn = _payments()
+    try:
+        waiting = store.ready_handoff(conn, time.time())
+        return json.dumps(waiting) if waiting else ""
+    finally:
+        conn.close()
+
+
+def payment_opened(number):
+    """The app has opened the user's own UPI app. The money moves only there, with their PIN."""
+    from upi import store
+    conn = _payments()
+    try:
+        store.mark_opened(conn, number, time.time())
+    finally:
+        conn.close()
+
+
+def payment_message(text):
+    """A bank or UPI message the user shared with the app. Only its kind, amount and name are kept."""
+    from upi import confirm, store
+    found = confirm.parse_message(text[:1000])
+    if found is None:
+        return False
+    conn = _payments()
+    try:
+        store.add_confirmation(conn, found, time.time())
+    finally:
+        conn.close()
+    return True
+
+
+def _send_sos_from_a_thread():
+    """On the computer the SOS sender is its own process; an app can't start Python again."""
+    from sos import dispatch, trigger
+
+    class Sender:
+        DEVNULL = None
+
+        @staticmethod
+        def Popen(cmd, **_options):
+            t = threading.Thread(target=dispatch.main, args=(cmd[cmd.index("--db"):],), name="sos", daemon=True)
+            t.start()
+            return t
+    trigger.subprocess = Sender
+
+
+# ---------------------------------------------------------------- the guardian's screen
+_guardian = None
+
+
+def start_guardian(folder, port=8000):
+    """The same dashboard as on the computer, for this phone only. Returns its address."""
+    global _guardian
+    if _guardian is None:
+        use_folder(folder)
+        import memory_db
+        if not _running.locked():
+            memory_db.init_database()
+            memory_db.close()
+        from portal import server
+        for p in (port, port + 1, port + 2, 0):
+            try:
+                _guardian, _ = server.make_server("127.0.0.1", p, os.environ["SENSE_DB_PATH"])
+                break
+            except OSError:          # another app has this number
+                continue
+        threading.Thread(target=_guardian.serve_forever, name="guardian", daemon=True).start()
+    return f"http://localhost:{_guardian.server_address[1]}/"

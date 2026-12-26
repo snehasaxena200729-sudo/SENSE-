@@ -9,7 +9,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven("https://jitpack.io") { content { includeGroupByRegex("cz\\.adaptech.*") } }     // Tesseract
     }
 }
-rootProject.name = "sense-phone-test"
+rootProject.name = "sense"
 include(":app")

@@ -1,0 +1,174 @@
+package app.sense
+
+import android.os.VibrationAttributes
+import android.content.Context
+import android.media.AudioAttributes
+import android.os.Build
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.util.Log
+import com.googlecode.tesseract.android.TessBaseAPI
+import java.io.File
+import java.nio.ByteBuffer
+
+/** One camera picture for phone_sense.py. Its bytes are used again once the next picture is taken. */
+class Picture {
+    @JvmField var pixels = ByteArray(0)
+    @JvmField var width = 0
+    @JvmField var height = 0
+    @JvmField var rowStride = 0
+    @JvmField var rotation = 0
+    @JvmField var at = 0L
+
+    /** Seconds since the camera delivered it. */
+    fun age() = (SystemClock.elapsedRealtime() - at) / 1000.0
+}
+
+/** What SENSE's Python (phone_sense.py) can ask of the phone. Called from Python's threads. */
+class PhoneBridge(private val context: Context, val voice: Voice, private val motion: Motion,
+                  private val screen: () -> SenseScreen?) : AutoCloseable {
+
+    private val xnnpack = Finder.faster(context)
+    private val names = mapOf("objects" to Files.names(context, "coco.txt"), "scene" to Files.names(context, "oiv7.txt"))
+    private val finders = mapOf(
+        "objects" to Finder(context, "yolov8s.onnx", names.getValue("objects"), xnnpack),
+        "scene" to Finder(context, "yolov8n-oiv7.onnx", names.getValue("scene"), xnnpack))
+
+    fun names(kind: String): String = names.getValue(kind).joinToString("\n")
+
+    fun detect(kind: String, rgba: ByteArray, width: Int, height: Int, minScore: Double): FloatArray =
+        finders.getValue(kind).find(rgba, width, height, minScore.toFloat())
+
+    // ------------------------------------------------------------------ camera
+    private val lock = Object()
+    private var filling = Picture()
+    private var newest = Picture()
+    private var inUse = Picture()
+    private var fresh = false
+
+    /** When SENSE last asked for a picture: it does so all the time, unless it hangs. */
+    @Volatile var lastAsked = 0L
+        private set
+    @Volatile var pictures = 0
+        private set
+
+    /** From the camera's thread, the only one that touches [filling] outside the lock. */
+    fun camera(rgba: ByteBuffer, width: Int, height: Int, rowStride: Int, rotation: Int) {
+        val p = filling
+        rgba.rewind()
+        val size = rowStride * height
+        if (p.pixels.size != size) p.pixels = ByteArray(size)
+        rgba.get(p.pixels, 0, minOf(size, rgba.remaining()))        // the last line can be shorter
+        p.width = width; p.height = height; p.rowStride = rowStride; p.rotation = rotation
+        p.at = SystemClock.elapsedRealtime()
+        synchronized(lock) {
+            filling = newest
+            newest = p
+            fresh = true
+            pictures++
+            lock.notifyAll()
+        }
+    }
+
+    /** The newest picture, or null when none came within [waitMs]. */
+    fun take(waitMs: Int): Picture? {
+        lastAsked = SystemClock.elapsedRealtime()
+        val end = lastAsked + waitMs
+        synchronized(lock) {
+            while (!fresh) {
+                val left = end - SystemClock.elapsedRealtime()
+                if (left <= 0) return null
+                lock.wait(left)
+            }
+            fresh = false
+            val p = newest
+            newest = inUse
+            inUse = p
+            return p
+        }
+    }
+
+    fun turned(): Double = motion.turned
+
+    fun steps(): Int = motion.steps
+
+    // ------------------------------------------------------------------ voice, sound, vibration
+    fun say(text: String, language: String, rate: Double): Int {
+        Log.i("Sense", "SENSE says: $text")
+        screen()?.words(text)
+        return voice.say(text, language, rate)
+    }
+
+    fun talking(id: Int): Boolean = voice.talking(id)
+
+    fun hush() = voice.hush()
+
+    fun hasHindiVoice(): Boolean = voice.has("hi")
+
+    fun ping(sound: ByteArray) = voice.ping(sound)
+
+    /** Strong and long for "Stop", two short ones for "Careful". */
+    fun buzz(strong: Boolean) = buzz(context, if (strong) longArrayOf(0, 400, 100, 400, 100, 400) else longArrayOf(0, 150, 100, 150))
+
+    // ------------------------------------------------------------------ the screen
+    fun watching(): Boolean = screen()?.watching == true
+
+    fun show(jpeg: ByteArray) {
+        screen()?.picture(jpeg)
+    }
+
+    // ------------------------------------------------------------------ reading text
+    @Volatile private var reader: TessBaseAPI? = null
+    private val reading = Any()
+
+    fun canReadText(): Boolean = File(Files.folder(context), "tessdata/eng.traineddata").exists()
+
+    /** The words with their places, as Tesseract's hOCR page. */
+    fun readText(path: String, mode: Int): String = synchronized(reading) {
+        val tess = reader ?: TessBaseAPI().also {
+            check(it.init(Files.folder(context).path, "eng")) { "Tesseract did not start" }
+            reader = it
+        }
+        tess.setPageSegMode(mode)
+        tess.setImage(File(path))
+        try {
+            tess.getHOCRText(0) ?: ""
+        } finally {
+            tess.clear()
+        }
+    }
+
+    fun stopReading() {
+        reader?.stop()
+    }
+
+    override fun close() {
+        finders.values.forEach { it.close() }
+        synchronized(reading) {
+            reader?.recycle()
+            reader = null
+        }
+    }
+
+    companion object {
+        /** Also when the phone is silent: these are safety warnings. */
+        fun buzz(context: Context, pattern: LongArray) {
+            val vibrator = context.getSystemService(Vibrator::class.java) ?: return
+            val effect = VibrationEffect.createWaveform(pattern, -1)
+            if (Build.VERSION.SDK_INT >= 33) {
+                vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ACCESSIBILITY))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(effect, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY).build())
+            }
+        }
+    }
+}
+
+/** What the SENSE screen shows, for a helper who can see. */
+interface SenseScreen {
+    val watching: Boolean
+    fun words(text: String)
+    fun picture(jpeg: ByteArray)
+}

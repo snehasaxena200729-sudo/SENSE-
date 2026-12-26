@@ -9,25 +9,23 @@ val sensePython = layout.buildDirectory.dir("sense-python")
 val copySensePython by tasks.registering(Sync::class) {
     from(rootDir.parentFile) {
         include("*.py")
-        // need PyTorch or a computer with a webcam: replaced by Android parts
-        exclude("sense_master.py", "hardware.py", "depth_cue.py")
         listOf("changes", "diary", "guardian", "interactive", "lostfound", "mapping", "ocr", "personal",
-               "reminders", "sos", "upi", "whereabouts").forEach { include("$it/**") }
+               "portal", "reminders", "sos", "upi", "whereabouts").forEach { include("$it/**") }
         exclude("**/__pycache__/**", "mapping/home_layout*/**", "mapping/*.local.json", "**/*.db*")
     }
     into(sensePython)
 }
 
 android {
-    namespace = "app.sense.phonetest"
+    namespace = "app.sense"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "app.sense.phonetest"
+        applicationId = "app.sense"
         minSdk = 26
         targetSdk = 36
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.1.$versionCode"
+        versionName = "1.0.$versionCode"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // arm64-v8a = phones. The CI emulator is a PC, so it adds x86_64.
         ndk { abiFilters += (findProperty("abis") as String? ?: "arm64-v8a").split(",") }
@@ -38,7 +36,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    androidResources { noCompress += listOf("onnx", "tflite") }
+    androidResources { noCompress += listOf("onnx", "traineddata") }
 }
 
 chaquopy {
@@ -50,7 +48,7 @@ chaquopy {
         }
         // these read files next to their code
         extractPackages("mapping", "upi", "ocr", "diary", "lostfound", "whereabouts", "changes", "reminders",
-                        "guardian")
+                        "guardian", "portal", "personal", "sos")
     }
     sourceSets {
         getByName("main") { srcDir(sensePython) }
@@ -64,11 +62,9 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.camera:camera-camera2:$camerax")
     implementation("androidx.camera:camera-lifecycle:$camerax")
-    implementation("androidx.camera:camera-view:$camerax")
+    implementation("androidx.lifecycle:lifecycle-service:2.9.4")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
-    implementation("org.tensorflow:tensorflow-lite:2.17.0")
-    implementation("org.tensorflow:tensorflow-lite-gpu:2.17.0")
-    implementation("org.tensorflow:tensorflow-lite-gpu-api:2.17.0")
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
 
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")

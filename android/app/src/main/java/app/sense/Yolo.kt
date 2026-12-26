@@ -1,4 +1,4 @@
-package app.sense.phonetest
+package app.sense
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -7,15 +7,15 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** One found object, in pixels of the upright picture. */
-data class Detection(val name: String, val score: Float, val x1: Float, val y1: Float, val x2: Float, val y2: Float)
+data class Detection(val name: String, val cls: Int, val score: Float, val x1: Float, val y1: Float, val x2: Float, val y2: Float)
 
 /**
  * The picture work around a YOLOv8 model. Tested
  * against the results of the original PyTorch model (PhoneTest).
  */
-class Yolo(private val names: List<String>, val size: Int) {
+class Yolo(private val names: List<String>, val inputWidth: Int, val inputHeight: Int) {
 
-    private val plane = size * size
+    private val plane = inputWidth * inputHeight
     val input: FloatBuffer =
         ByteBuffer.allocateDirect(3 * plane * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
     private val pixels = FloatArray(3 * plane)
@@ -30,7 +30,7 @@ class Yolo(private val names: List<String>, val size: Int) {
     private var padY = 0
 
     /**
-     * Turns the camera picture upright, fits it into a square with grey bars, and writes it in the
+     * Turns the camera picture upright, fits it into the model's picture size with grey bars, and writes it in the
      * order the model wants (all red, all green, all blue).
      * [rgba] is width x height pixels of 4 bytes, with [rowStride] bytes per line.
      */
@@ -38,11 +38,11 @@ class Yolo(private val names: List<String>, val size: Int) {
         val turned = rotation == 90 || rotation == 270
         width = if (turned) h else w
         height = if (turned) w else h
-        scale = min(size / width.toFloat(), size / height.toFloat())
+        scale = min(inputWidth / width.toFloat(), inputHeight / height.toFloat())
         val newW = Math.round(width * scale)
         val newH = Math.round(height * scale)
-        padX = Math.round((size - newW) / 2f - 0.1f)
-        padY = Math.round((size - newH) / 2f - 0.1f)
+        padX = Math.round((inputWidth - newW) / 2f - 0.1f)
+        padY = Math.round((inputHeight - newH) / 2f - 0.1f)
         pixels.fill(114f / 255f)
 
         // where one step right / down in the upright picture lands in the camera's bytes
@@ -70,7 +70,7 @@ class Yolo(private val names: List<String>, val size: Int) {
             val yTop = s.toInt()
             val yLow = min(yTop + 1, height - 1)
             val fy = s - yTop
-            val out = (y + padY) * size + padX
+            val out = (y + padY) * inputWidth + padX
             val rowTop = origin + yTop * stepY
             val rowLow = origin + yLow * stepY
             for (x in 0 until newW) {
@@ -95,29 +95,35 @@ class Yolo(private val names: List<String>, val size: Int) {
         input.rewind()
     }
 
-    /**
-     * Model output (1 x (4 + classes) x boxes) to objects, best first. Same limits as Ultralytics.
-     * [boxScale]: see [Engine.boxScale].
-     */
-    fun read(output: FloatBuffer, boxScale: Float, minScore: Float = 0.45f, maxOverlap: Float = 0.7f): List<Detection> {
+    private var out = FloatArray(0)
+    private var bestScore = FloatArray(0)
+    private var bestClass = IntArray(0)
+
+    /** Model output (1 x (4 + classes) x boxes) to objects, best first. Same limits as Ultralytics. */
+    fun read(output: FloatBuffer, minScore: Float = 0.45f, maxOverlap: Float = 0.7f): List<Detection> {
         val classes = names.size
-        val boxes = output.remaining() / (4 + classes)
-        val out = FloatArray(output.remaining())
+        val length = output.remaining()
+        val boxes = length / (4 + classes)
+        if (out.size != length) {
+            out = FloatArray(length); bestScore = FloatArray(boxes); bestClass = IntArray(boxes)
+        }
         output.get(out)
+        bestScore.fill(0f)
+        for (c in 0 until classes) {              // class by class, as the numbers lie in memory
+            val row = (4 + c) * boxes
+            for (i in 0 until boxes) {
+                val s = out[row + i]
+                if (s > bestScore[i]) { bestScore[i] = s; bestClass[i] = c }
+            }
+        }
         val found = ArrayList<Detection>()
         for (i in 0 until boxes) {
-            var best = 0
-            var score = 0f
-            for (c in 0 until classes) {
-                val s = out[(4 + c) * boxes + i]
-                if (s > score) { score = s; best = c }
-            }
-            if (score <= minScore) continue
-            val cx = out[i] * boxScale
-            val cy = out[boxes + i] * boxScale
-            val w = out[2 * boxes + i] * boxScale
-            val h = out[3 * boxes + i] * boxScale
-            found += Detection(names[best], score,
+            if (bestScore[i] <= minScore) continue
+            val cx = out[i]
+            val cy = out[boxes + i]
+            val w = out[2 * boxes + i]
+            val h = out[3 * boxes + i]
+            found += Detection(names[bestClass[i]], bestClass[i], bestScore[i],
                 ((cx - w / 2 - padX) / scale).coerceIn(0f, width.toFloat()),
                 ((cy - h / 2 - padY) / scale).coerceIn(0f, height.toFloat()),
                 ((cx + w / 2 - padX) / scale).coerceIn(0f, width.toFloat()),
@@ -125,8 +131,8 @@ class Yolo(private val names: List<String>, val size: Int) {
         }
         found.sortByDescending { it.score }
         val kept = ArrayList<Detection>()
-        for (d in found) if (kept.none { it.name == d.name && overlap(it, d) > maxOverlap }) kept += d
-        return kept
+        for (d in found) if (kept.none { it.cls == d.cls && overlap(it, d) > maxOverlap }) kept += d
+        return kept.take(300)
     }
 
     private fun overlap(a: Detection, b: Detection): Float {

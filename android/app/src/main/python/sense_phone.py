@@ -1,25 +1,11 @@
-"""What the Android app asks of SENSE's Python (called from MainActivity.kt).
-
-describe() turns the detector's boxes into the sentence SENSE would say, with SENSE's own
-direction, distance and Hindi code. check() proves the rest of the Python works on this phone.
-"""
+"""check() proves that SENSE's Python works on this phone (called from CheckActivity.kt)."""
 import io
-import json
-import math
 import os
 import platform
 import sys
 import tempfile
 import time
 import unittest
-
-import distance
-import multilingual_tts
-import spatial
-
-# COCO names -> the names SENSE uses (as in sense_master.py)
-SENSE_NAMES = {"cell phone": "phone", "dining table": "table", "potted plant": "plant"}
-MAX_THINGS = 4
 
 # SENSE's own tests that need no computer program (Tesseract), Pillow or the source tree
 TEST_MODULES = [
@@ -31,45 +17,14 @@ TEST_MODULES = [
     "upi.tests.test_amounts", "upi.tests.test_confirm", "upi.tests.test_guard", "upi.tests.test_link",
     "whereabouts.tests.test_whereabouts",
 ]
-# three tests in those files look at the dashboard, sense_master.py or tools/, which the app does not carry
+# needs Tesseract, so it runs in the emulator test
+READING_TESTS = ["ocr.tests.test_engine_real"]
+# three tests in those files look at the source tree or tools/, which the app does not carry
 NOT_IN_APP = {
     "diary.tests.test_diary.DashboardTests.test_api",
     "diary.tests.test_diary.RoutingTests.test_diary_after_sos_and_reminders_before_upi",
     "lostfound.tests.test_lostfound.Stress.test_short_stress_run",
 }
-
-
-def describe(boxes_json, width, height, hindi=False):
-    """[{"name", "score", "box": [x1, y1, x2, y2]}] -> {"text", "language"} as JSON."""
-    long_side = max(width, height)
-    f_px = distance.focal_px(long_side)      # the 65 degree view is along the long side
-    said, seen = [], set()
-    for d in sorted(json.loads(boxes_json), key=lambda d: -d["score"]):
-        name = SENSE_NAMES.get(d["name"], d["name"])
-        x1, _, x2, _ = d["box"]
-        angle = math.degrees(math.atan(((x1 + x2) / 2 - width / 2) / f_px))
-        where = spatial.direction_phrase(angle)
-        if (name, where) in seen:
-            continue
-        seen.add((name, where))
-        if name == "person":
-            est = distance.person_distance(tuple(d["box"]), width, height, f_px)
-        else:
-            est = distance.object_distance(name, tuple(d["box"]), width, height, f_px)
-        far = f", {distance.phrase(est)}" if est.known else ""
-        article = "an" if name[0] in "aeiou" else "a"
-        said.append(f"{article} {name} {where}{far}")
-        if len(said) == MAX_THINGS:
-            break
-    if not said:
-        text = "I do not see any familiar objects or people right now."
-    else:
-        text = "Currently, I see " + " and ".join(said) + "."
-    if hindi:
-        spoken = multilingual_tts.translate(text, multilingual_tts.HINDI)
-        if spoken:
-            return json.dumps({"text": spoken, "language": "hi"})
-    return json.dumps({"text": text, "language": "en"})
 
 
 def _picture_work_ms():
@@ -131,10 +86,10 @@ def _each_test(suite):
             yield t
 
 
-def run_tests():
+def run_tests(modules=TEST_MODULES):
     started = time.time()
     log = io.StringIO()
-    everything = unittest.defaultTestLoader.loadTestsFromNames(TEST_MODULES)
+    everything = unittest.defaultTestLoader.loadTestsFromNames(list(modules))
     suite = unittest.TestSuite(t for t in _each_test(everything) if t.id() not in NOT_IN_APP)
     out, sys.stdout = sys.stdout, io.StringIO()
     try:

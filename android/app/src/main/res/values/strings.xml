@@ -1,8 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">SENSE phone test</string>
-    <string name="see">What do you see?</string>
-    <string name="see_hindi">हिंदी में बताओ</string>
-    <string name="check">Run the full check (2 minutes)</string>
+    <string name="app_name">SENSE</string>
+    <string name="open_sense">Start SENSE</string>
+    <string name="guardian">Guardian</string>
+    <string name="phone_check">Check this phone</string>
+    <string name="starts_itself">SENSE starts by itself in a few seconds</string>
+    <string name="tap_to_start">Tap the big circle to start SENSE</string>
+    <string name="welcome">Welcome to SENSE. It starts by itself in a few seconds. The guardian button is at the bottom of the screen.</string>
+    <string name="asks_permission">Your phone now asks if SENSE may use the camera, the microphone and count steps. Please allow each one, or ask someone to help you once.</string>
+    <string name="needs_camera">SENSE can not warn you without the camera. Tap the big circle in the middle and allow the camera.</string>
+    <string name="starting">Starting SENSE. One moment.</string>
+    <string name="running">SENSE is watching the way for you</string>
+    <string name="failed">SENSE could not start. Please close the app and open it again.</string>
+    <string name="hanging">SENSE is not answering. Please stop walking.</string>
+    <string name="crashed">SENSE stopped by itself. Please stop walking. I am trying to open it again.</string>
+    <string name="sense_screen">SENSE is on. Double tap to speak. Double tap and hold to change the language.</string>
+    <string name="back_again">Go back once more to turn SENSE off.</string>
+    <string name="no_payment_app">I could not open a payment app on this phone.</string>
+    <string name="start_first">Start SENSE first, then share the message again.</string>
+    <string name="not_a_payment">That message does not look like a payment.</string>
+    <string name="opening_guardian">Opening the guardian page</string>
+    <string name="guardian_failed">The guardian page did not open: %1$s</string>
+    <string name="check">Run the check (1 minute)</string>
+    <string name="wait">Please wait:</string>
+    <string name="offline_speech">Get speech packs for use without internet</string>
+    <string name="offline_asked">Android was asked to download English and Hindi speech. Keep the phone on Wi-Fi for a few minutes.</string>
+    <string name="offline_by_hand">Open the Google app, Settings, Voice, Offline speech recognition, and download English (India) and Hindi.</string>
+    <string name="voices">Choose or download voices</string>
+    <string name="voices_by_hand">Open the phone\'s Settings and search for Text to speech.</string>
+    <string name="stop_first">Turn SENSE off first: open it and go back twice.</string>
     <string name="share">Share the result</string>
 </resources>

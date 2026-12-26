@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Sense" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="colorAccent">@color/clay</item>
+    </style>
+    <color name="paper">#fdf9f1</color>
+    <color name="clay">#c8693f</color>
+    <color name="marigold">#f3bd55</color>
+</resources>

@@ -1,0 +1,226 @@
+package app.sense
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.os.SystemClock
+import android.util.Log
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.rule.GrantPermissionRule
+import com.chaquo.python.PyObject
+import com.chaquo.python.Python
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.nio.ByteBuffer
+import kotlin.concurrent.thread
+import kotlin.math.abs
+
+@RunWith(AndroidJUnit4::class)
+class PhoneTest {
+    @get:Rule val permission: GrantPermissionRule = GrantPermissionRule.grant(
+        Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO, Manifest.permission.ACTIVITY_RECOGNITION)
+
+    private val tests = InstrumentationRegistry.getInstrumentation()
+    private val app: Context = tests.targetContext
+    private val sense: PyObject by lazy { Python.getInstance().getModule("phone_sense") }
+
+    @Before fun models() = Files.unpack(app)
+
+    private fun picture(name: String) = tests.context.assets.open(name).use(BitmapFactory::decodeStream)
+
+    /** The picture as the camera delivers it when the phone is held so that [rotation] turns it upright. */
+    private fun asCamera(upright: Bitmap, rotation: Int): Bitmap {
+        val back = Matrix().apply { postRotate(-rotation.toFloat()) }
+        return Bitmap.createBitmap(upright, 0, 0, upright.width, upright.height, back, false)
+            .copy(Bitmap.Config.ARGB_8888, false)
+    }
+
+    private fun bytes(b: Bitmap) = ByteBuffer.allocateDirect(b.byteCount).also { b.copyPixelsToBuffer(it); it.rewind() }
+
+    private fun until(seconds: Int, done: () -> Boolean): Boolean {
+        val end = SystemClock.elapsedRealtime() + seconds * 1000L
+        while (SystemClock.elapsedRealtime() < end) {
+            if (done()) return true
+            Thread.sleep(80)
+        }
+        return false
+    }
+
+    private fun screenshot(name: String) {
+        val folder = File(InstrumentationRegistry.getArguments().getString("additionalTestOutputDir") ?: app.filesDir.path)
+        val shot = tests.uiAutomation.takeScreenshot() ?: return
+        File(folder, "$name.png").outputStream().use { shot.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    // ------------------------------------------------------------------ the parts
+    @Test fun findsWhatPyTorchFinds() {
+        val names = Files.names(app, "coco.txt")
+        val photo = picture("photo.png")
+        val expected = JSONArray(tests.context.assets.open("expected.json").bufferedReader().readText())
+        for (xnnpack in listOf(false, true)) {
+            Engine(Files.model(app, "yolov8s.onnx"), Finder.WIDTH, Finder.HEIGHT, xnnpack).use { engine ->
+                for (rotation in listOf(0, 90, 180, 270)) {
+                    val yolo = Yolo(names, Finder.WIDTH, Finder.HEIGHT)
+                    val camera = asCamera(photo, rotation)
+                    yolo.prepare(bytes(camera), camera.width, camera.height, camera.rowBytes, rotation)
+                    val found = engine.run(yolo.input) { yolo.read(it) }
+                    assertEquals("rotation $rotation: $found", expected.length(), found.size)
+                    for (i in 0 until expected.length()) {
+                        val want = expected.getJSONObject(i)
+                        val box = want.getJSONArray("box")
+                        assertTrue("rotation $rotation: $want not in $found", found.any { d ->
+                            d.name == want.getString("name") && abs(d.score - want.getDouble("score")) < 0.02 &&
+                                listOf(d.x1, d.y1, d.x2, d.y2).withIndex().all { (k, v) -> abs(v - box.getDouble(k)) < 2 }
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun turningIsMeasuredToTheRight() {
+        // held upright, the back camera looks along the horizon: north, then east
+        val north = floatArrayOf(1f, 0f, 0f, 0f, 0f, -1f, 0f, 1f, 0f)
+        val east = floatArrayOf(0f, 0f, -1f, -1f, 0f, 0f, 0f, 1f, 0f)
+        assertEquals(0.0, Motion.heading(north)!!, 0.01)
+        assertEquals(90.0, Motion.heading(east)!!, 0.01)
+        assertEquals(20.0, Motion.shortest(-340.0), 0.01)
+        assertEquals(null, Motion.heading(floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)))
+    }
+
+    @Test fun sensePythonPassesItsOwnTestsHere() {
+        val report = Python.getInstance().getModule("sense_phone").callAttr("check").toString()
+        Log.i(TAG, report)
+        assertTrue(report, report.contains(" 0 failed") && !report.contains("FAILED") && !report.contains("WRONG"))
+    }
+
+    // ------------------------------------------------------------------ all of SENSE, with pictures instead of a camera
+    @Test fun senseSeesReadsPaysAndKnowsPeople() {
+        val folder = File(app.cacheDir, "whole").apply { deleteRecursively(); mkdirs() }
+        File(app.filesDir, "models").copyRecursively(File(folder, "models"))
+        val voice = Voice(app)
+        Log.i(TAG, "voice ready: ${voice.waitUntilReady()} hindi: ${voice.has("hi")}")
+        val bridge = PhoneBridge(app, voice, Motion(app)) { null }
+        val pictures = listOf("street", "asha", "other", "medicine", "note", "shop").associateWith {
+            val b = asCamera(picture("$it.png"), 90)
+            Triple(bytes(b), b.width to b.height, b.rowBytes)
+        }
+        var showing = "street"
+        var filming = true
+        val camera = thread {
+            while (filming) {
+                val (rgba, size, stride) = pictures.getValue(showing)
+                bridge.camera(rgba, size.first, size.second, stride, 90)
+                Thread.sleep(66)
+            }
+        }
+        val run = thread { sense.callAttr("run", bridge, folder.path, 0.75) }
+        val heard = ArrayList<String>()
+        fun state() = JSONObject(sense.callAttr("state").toString())
+        fun said() = state().getJSONArray("said").let { a -> List(a.length()) { a.getString(it) } }
+        fun says(seconds: Int, part: String) =
+            assertTrue("no \"$part\" in ${said()}", until(seconds) { said().any { part in it } })
+        fun ask(question: String, part: String) {
+            Log.i(TAG, "asking: $question")
+            assertTrue(sense.callAttr("heard", question)!!.toBoolean())
+            says(30, part)
+            heard += part
+        }
+        try {
+            assertTrue("SENSE did not start: ${state()}", until(120) { state().getBoolean("ready") })
+            val from = state().getInt("loops")
+            Thread.sleep(5000)
+            Log.i(TAG, "SENSE looks at ${(state().getInt("loops") - from) / 5.0} pictures a second here")
+            assertFalse(said().toString(), said().first().contains("Face recognition is off"))
+            ask("what do you see", "bus")
+
+            showing = "asha"
+            Thread.sleep(3000)
+            ask("this is asha", "Asha")
+            says(30, "Asha is here")
+            showing = "medicine"
+            Thread.sleep(3000)
+            ask("read this", "650")
+            ask("when does this expire", "August 2031")
+            showing = "note"
+            ask("how much is this note", "This is a 500 rupee note")
+            showing = "shop"
+            ask("scan the qr code", "Sharma Stores")
+            assertTrue(until(10) { sense.callAttr("payment").toString().contains("upi://") })
+            ask("cancel the payment", "cancelled the payment")
+            ask("take me to the kitchen from the main gate", "about 12 steps away")
+            ask("stop", "stopped the directions")
+            ask("help me", "no guardian contact")
+            assertEquals("null", state().get("error").toString())
+        } finally {
+            Log.i(TAG, "said: ${said()}")
+            sense.callAttr("stop")
+            run.join(30_000)
+            filming = false
+            camera.join()
+        }
+        assertFalse("SENSE did not stop", run.isAlive)
+
+        // SENSE's reading tests, now with this phone's Tesseract
+        val report = Python.getInstance().getModule("sense_phone").run { callAttr("run_tests", get("READING_TESTS")) }.toString()
+        Log.i(TAG, report)
+        assertTrue(report, report.contains(" 0 failed") && !report.contains(" 0 passed"))
+        bridge.close()
+        voice.close()
+    }
+
+    // ------------------------------------------------------------------ the app itself, with the emulator's camera
+    @Test fun appRunsAlsoBehindOtherApps() {
+        val home = tests.startActivitySync(Intent(app, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Thread.sleep(1500)
+        screenshot("1-start")
+        assertTrue("SENSE did not start by itself", until(20) { SenseService.running != null && SenseService.screen != null })
+        val service = SenseService.running!!
+        assertTrue("not ready: ${SenseService.lastError}", until(120) {
+            service.bridge != null && service.state().getBoolean("ready")
+        })
+        assertTrue("no pictures", until(20) { service.bridge!!.pictures > 10 })
+        Thread.sleep(4000)
+        screenshot("2-sense")
+
+        tests.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
+        Thread.sleep(3000)
+        val loops = service.state().getInt("loops")
+        val pictures = service.bridge!!.pictures
+        Thread.sleep(5000)
+        assertTrue("stopped behind another app", service.state().getInt("loops") > loops + 5 &&
+            service.bridge!!.pictures > pictures + 5)
+
+        val guardian = tests.startActivitySync(Intent(app, GuardianActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as GuardianActivity
+        var title = ""
+        until(40) { tests.runOnMainSync { title = guardian.page.title.orEmpty() }; title.contains("sense", true) }
+        Log.i(TAG, "guardian page: $title")
+        Thread.sleep(6000)
+        screenshot("3-guardian")
+        assertTrue("guardian page: $title", title.contains("sense", true))
+        tests.runOnMainSync { guardian.finish() }
+
+        service.finish()
+        assertTrue("SENSE did not end", until(40) { SenseService.running == null })
+        assertNotNull(home)
+        tests.runOnMainSync { home.finish() }
+    }
+
+    private companion object {
+        const val TAG = "PhoneTest"
+    }
+}
