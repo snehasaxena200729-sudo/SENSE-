@@ -121,6 +121,7 @@ class SenseOnThePhone(unittest.TestCase):
             answer = s.ask("take me to the kitchen from the main gate", picture)
             self.assertIn("main gate", answer.lower())
             self.assertIn("alk", s.ask("ready", picture))
+            s.until(lambda: s.picture(picture), 0.7)                     # still standing
             phone.walked += 30                                           # the phone counts the steps
             self.assertTrue(s.until(lambda: s.picture(picture) or "Now turn " in phone.texts()[-1], 8), phone.texts())
             s.ask("stop", picture)

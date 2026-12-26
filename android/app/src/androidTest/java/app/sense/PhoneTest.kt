@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import com.chaquo.python.PyException
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import org.json.JSONArray
@@ -105,6 +106,16 @@ class PhoneTest {
         val report = Python.getInstance().getModule("sense_phone").callAttr("check").toString()
         Log.i(TAG, report)
         assertTrue(report, report.contains(" 0 failed") && !report.contains("FAILED") && !report.contains("WRONG"))
+    }
+
+    /** The SOS goes to Telegram from Python. A made-up bot gets a clear "no", which shows that the way there works. */
+    @Test fun sosReachesTelegram() {
+        try {
+            Python.getInstance().getModule("urllib.request").callAttr("urlopen", "https://api.telegram.org/bot0/getMe")
+        } catch (e: PyException) {
+            Log.i(TAG, "Telegram: ${e.message}")
+            assertTrue(e.toString(), "HTTP Error" in e.message.orEmpty())
+        }
     }
 
     // ------------------------------------------------------------------ all of SENSE, with pictures instead of a camera
