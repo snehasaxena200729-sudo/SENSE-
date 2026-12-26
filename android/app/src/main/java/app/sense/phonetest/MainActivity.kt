@@ -230,18 +230,25 @@ class MainActivity : AppCompatActivity() {
             fun line(words: String) {
                 report.append(words).append('\n')
                 reportFile().writeText(report.toString())     // kept even if the next part crashes
-                runOnUiThread { showReport(report.toString()) }
+            }
+            var part = 0
+            fun next(what: String) {
+                val soFar = "Please wait and keep this app open. Part ${++part} of ${VARIANTS.size + 1}: $what\n\n$report"
+                runOnUiThread { showReport(soFar) }
             }
             line("SENSE phone test ${BuildConfig.VERSION_NAME}")
             line("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, ${Build.SUPPORTED_ABIS.first()}")
+            // Speed first: it is the answer we need most. The graphics chip goes last, see VARIANTS.
+            for (v in VARIANTS.dropLast(1)) { next(v.label); line(speed(v)) }
+            next("SENSE's own checks")
             line(try {
                 Python.getInstance().getModule("sense_phone").callAttr("check").toString()
             } catch (e: Throwable) {
                 Log.e(TAG, "python check", e)
                 "SENSE's Python FAILED: $e"
             })
-            for (v in VARIANTS) line(speed(v))
-            line("Finished.")
+            VARIANTS.last().let { next(it.label); line(speed(it)) }
+            line(FINISHED)
             checking = false
             runOnUiThread {
                 checkButton.isEnabled = true
@@ -273,11 +280,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun showReport(words: String) {
         result.text = words
-        shareButton.visibility = View.VISIBLE
+        // Sharing halfway through would send a report with the results missing.
+        shareButton.visibility = if (checking) View.GONE else View.VISIBLE
     }
 
     private fun share() {
-        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, reportFile().readText())
+        val saved = reportFile().readText()
+        val words = if (FINISHED in saved) saved else saved + "The check stopped before the end.\n"
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, words)
         startActivity(Intent.createChooser(send, getString(R.string.share)))
     }
 
@@ -291,6 +301,7 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val TAG = "SensePhoneTest"
+        const val FINISHED = "Finished."
         val VARIANTS = listOf(
             Variant("Normal model, ONNX", "yolov8s.onnx") { OnnxEngine(it, 640) },
             Variant("Normal model, ONNX with XNNPACK", "yolov8s.onnx") { OnnxEngine(it, 640, xnnpack = true) },
