@@ -15,6 +15,7 @@
     <string name="hanging">SENSE is not answering. Please stop walking.</string>
     <string name="crashed">SENSE stopped by itself. Please stop walking. I am trying to open it again.</string>
     <string name="sense_screen">SENSE is on. Double tap to speak. Double tap and hold to change the language.</string>
+    <string name="speed">Looks at %1$.1f pictures a second</string>
     <string name="back_again">Go back once more to turn SENSE off.</string>
     <string name="no_payment_app">I could not open a payment app on this phone.</string>
     <string name="start_first">Start SENSE first, then share the message again.</string>

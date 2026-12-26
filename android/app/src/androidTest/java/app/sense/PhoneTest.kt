@@ -145,7 +145,7 @@ class PhoneTest {
             Thread.sleep(5000)
             Log.i(TAG, "SENSE looks at ${(state().getInt("loops") - from) / 5.0} pictures a second here")
             assertFalse(said().toString(), said().first().contains("Face recognition is off"))
-            ask("what do you see", "bus")
+            ask("what do you see", "4 people")
 
             showing = "asha"
             Thread.sleep(3000)

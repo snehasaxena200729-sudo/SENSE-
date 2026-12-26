@@ -13,6 +13,23 @@ adb logcat -c
 adb install -r -g app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -W -n app.sense/.HomeActivity
 sleep 45
+seen() { adb logcat -d -s Sense | grep -c "$1"; }
+need() { if [ "$(seen "$1")" -gt "${2:-0}" ]; then echo "OK: $3"; else echo "FAILED: $3"; failed=1; fi; }
+adb shell "input tap 500 900; input tap 500 900"          # double tap
+sleep 25
+need "listening, en-IN" 0 "double tap listens"
+adb shell input swipe 500 900 500 900 1500                # press and hold
+sleep 12
+need "हिंदी मोड" 0 "press and hold changes the language"
+adb shell input swipe 500 900 500 900 1500
+sleep 8
+adb shell input keyevent KEYCODE_SLEEP                    # the screen off
+sleep 6
+before=$(seen "pictures a second"); zero=$(seen " 0.0 pictures a second")
+sleep 15
+need "pictures a second" $((before + 1)) "SENSE goes on with the screen off"
+[ "$(seen " 0.0 pictures a second")" -gt $((zero + 1)) ] && { echo "FAILED: no pictures with the screen off"; failed=1; }
+adb shell input keyevent KEYCODE_WAKEUP
 old=$(adb shell pidof app.sense)
 adb shell run-as app.sense kill -9 "$old"
 sleep 40

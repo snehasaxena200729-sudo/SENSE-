@@ -31,6 +31,7 @@ class SenseActivity : AppCompatActivity(), SenseScreen {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var view: ImageView
     private lateinit var said: TextView
+    private lateinit var speed: TextView
     private var volumeAt = 0L
     private var backAt = 0L
     @Volatile override var watching = false
@@ -48,6 +49,7 @@ class SenseActivity : AppCompatActivity(), SenseScreen {
             setPadding(dp(20), dp(16), dp(20), dp(16))
             maxLines = 8
         }
+        speed = words("", 14f, Look.CREAM).apply { setPadding(dp(16), dp(8), dp(16), dp(8)) }
         val touch = FrameLayout(this).apply {
             setBackgroundColor(Look.BROWN)
             contentDescription = getString(R.string.sense_screen)
@@ -55,6 +57,8 @@ class SenseActivity : AppCompatActivity(), SenseScreen {
             addView(said, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
                 setMargins(dp(12), dp(12), dp(12), dp(12))
             })
+            addView(speed)
+            speed.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             said.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO        // SENSE says it itself
         }
@@ -131,6 +135,9 @@ class SenseActivity : AppCompatActivity(), SenseScreen {
     }
 
     override fun words(text: String) = runOnUiThread { said.text = text }
+
+    /** For a helper who can see: is this phone quick enough? */
+    fun speed(pictures: Double) = runOnUiThread { speed.text = getString(R.string.speed, pictures) }
 
     override fun picture(jpeg: ByteArray) {
         val picture = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return

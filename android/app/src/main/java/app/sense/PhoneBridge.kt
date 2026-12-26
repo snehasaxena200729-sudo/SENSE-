@@ -52,6 +52,9 @@ class PhoneBridge(private val context: Context, val voice: Voice, private val mo
         private set
     @Volatile var pictures = 0
         private set
+    /** Pictures SENSE has looked at. */
+    @Volatile var looked = 0
+        private set
 
     /** From the camera's thread, the only one that touches [filling] outside the lock. */
     fun camera(rgba: ByteBuffer, width: Int, height: Int, rowStride: Int, rotation: Int) {
@@ -82,6 +85,7 @@ class PhoneBridge(private val context: Context, val voice: Voice, private val mo
                 lock.wait(left)
             }
             fresh = false
+            looked++
             val p = newest
             newest = inUse
             inUse = p

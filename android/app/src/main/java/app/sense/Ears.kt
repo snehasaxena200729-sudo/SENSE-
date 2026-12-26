@@ -39,6 +39,7 @@ class Ears(private val context: Context, private val beep: () -> Unit, private v
     private fun start(offline: Boolean) {
         recognizer?.destroy()
         offlineOnly = offline
+        Log.i("Sense", "listening, $language, offline=$offline")
         val r = if (offline && Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
                 else SpeechRecognizer.createSpeechRecognizer(context)
         recognizer = r

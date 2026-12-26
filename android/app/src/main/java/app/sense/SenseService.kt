@@ -38,6 +38,7 @@ import androidx.lifecycle.LifecycleService
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
@@ -259,9 +260,18 @@ class SenseService : LifecycleService() {
             } else {
                 hangingSince = 0L
             }
-            main.postDelayed(this, 2000)
+            bridge?.looked?.let { looked ->
+                val speed = (looked - lookedBefore) * 1000.0 / (now - lookedAt)
+                lookedBefore = looked
+                lookedAt = now
+                Log.i(TAG, String.format(Locale.US, "%.1f pictures a second", speed))
+                screen?.speed(speed)
+            }
+            main.postDelayed(this, 4000)
         }
     }
+    private var lookedBefore = 0
+    private var lookedAt = 0L
 
     private val life = Binder()
     private val toGuard = object : ServiceConnection {
