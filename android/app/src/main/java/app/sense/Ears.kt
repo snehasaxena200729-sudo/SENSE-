@@ -81,7 +81,8 @@ class Ears(private val context: Context, private val beep: () -> Unit, private v
             }
             finish("", when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> NOT_HEARD
-                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> NO_PACK
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER,
+                LANGUAGE_NOT_SUPPORTED, LANGUAGE_UNAVAILABLE -> NO_PACK
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> NOT_ALLOWED
                 else -> "I could not listen just now. Please double tap and try again."
             })
@@ -96,6 +97,9 @@ class Ears(private val context: Context, private val beep: () -> Unit, private v
     }
 
     companion object {
+        private const val LANGUAGE_NOT_SUPPORTED = 12               // named in Android 12, sent as numbers before
+        private const val LANGUAGE_UNAVAILABLE = 13
+
         const val NOT_HEARD = "I didn't hear anything. Double tap and speak after the beep."
         const val NO_PACK = "I need the internet to understand speech, because this phone has no offline speech pack " +
             "yet. Obstacle warnings still work."
