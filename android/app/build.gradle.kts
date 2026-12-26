@@ -36,7 +36,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    androidResources { noCompress += listOf("onnx", "traineddata") }
+    androidResources { noCompress += listOf("onnx", "tflite", "traineddata") }
 }
 
 chaquopy {
@@ -64,6 +64,9 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.lifecycle:lifecycle-service:2.9.4")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    implementation("org.tensorflow:tensorflow-lite:2.17.0")
+    implementation("org.tensorflow:tensorflow-lite-gpu:2.17.0")
+    implementation("org.tensorflow:tensorflow-lite-gpu-api:2.17.0")
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
 
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

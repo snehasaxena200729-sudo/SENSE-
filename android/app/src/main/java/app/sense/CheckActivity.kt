@@ -69,9 +69,14 @@ class CheckActivity : AppCompatActivity() {
             }
             step("models") { Files.unpack(this); "Models ready" }
             for ((label, xnnpack) in listOf("Finding objects" to false, "Finding objects, second way" to true)) step(label) {
-                Finder(this, "yolov8s.onnx", Files.names(this, "coco.txt"), xnnpack).use {
+                Finder(Files.names(this, "coco.txt"), { Finder.onnx(this, "yolov8s.onnx", xnnpack) }).use {
                     String.format(Locale.US, "%s: %.0f ms a picture", label, it.speed(20))
                 }
+            }
+            step("graphics chip") {
+                TrialService.start(this)
+                for (i in 0 until 60) if (TrialService.result(this)?.let { it != "trying" } == true) break else Thread.sleep(1000)
+                "Graphics chip: ${TrialService.result(this)}"
             }
             step("voices") {
                 val v = voice!!

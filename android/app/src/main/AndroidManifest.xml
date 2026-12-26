@@ -51,6 +51,7 @@
             </intent-filter>
         </activity>
         <service android:name=".SenseService" android:foregroundServiceType="camera|microphone" />
+        <service android:name=".TrialService" android:process=":trial" />
         <service android:name=".GuardService" android:process=":guard" />
     </application>
 </manifest>

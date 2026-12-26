@@ -1,11 +1,12 @@
 """
 tools/export_phone_models.py - the models the Android app carries, and the pictures its tests use.
 
-    pip install ultralytics onnx onnxslim
+    pip install ultralytics onnx onnxslim "litert-torch>=0.11.0"
     python tools/export_phone_models.py
 
 Writes to android/app/src/main/assets/ (not in git, made again by the GitHub build):
     yolov8s.onnx, coco.txt          objects, for ONNX Runtime, any picture size
+    yolov8s.tflite, trial.png       the same for the graphics chip, and a photo to try it with
     yolov8n-oiv7.onnx, oiv7.txt     doors, stairs and other parts of a room
     face and room models            the same files SENSE downloads on a computer
     eng.traineddata                 Tesseract's English
@@ -91,6 +92,8 @@ def main():
             model = YOLO(weights)                              # downloads it when it is not in the repository
             made = str(model.export(format="onnx", imgsz=640, dynamic=True))
             shutil.copy(made, os.path.join(ASSETS, name + ".onnx"))
+            if name == "yolov8s":
+                shutil.copy(str(YOLO(weights).export(format="litert", imgsz=(H, W))), os.path.join(ASSETS, name + ".tflite"))
             with open(os.path.join(ASSETS, classes), "w", encoding="utf-8") as f:
                 f.write("\n".join(model.names[i] for i in range(len(model.names))) + "\n")
 
@@ -98,6 +101,7 @@ def main():
     model = YOLO(os.path.join(ROOT, "yolov8s.pt"))
     found = model.predict(photo, imgsz=(H, W), conf=SCORE, verbose=False)[0].boxes
     cv2.imwrite(os.path.join(TEST_ASSETS, "photo.png"), photo)
+    cv2.imwrite(os.path.join(ASSETS, "trial.png"), photo)
     camera_pictures({"asha": str(PHOTOS / "zidane.jpg"), "other": str(PHOTOS / "bus.jpg")})
     with open(os.path.join(TEST_ASSETS, "expected.json"), "w", encoding="utf-8") as f:
         json.dump([{"name": model.names[int(c)], "score": float(s), "box": [float(v) for v in b]}

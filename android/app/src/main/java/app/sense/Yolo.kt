@@ -135,10 +135,13 @@ class Yolo(private val names: List<String>, val inputWidth: Int, val inputHeight
         return kept.take(300)
     }
 
-    private fun overlap(a: Detection, b: Detection): Float {
-        val w = max(0f, min(a.x2, b.x2) - max(a.x1, b.x1))
-        val h = max(0f, min(a.y2, b.y2) - max(a.y1, b.y1))
-        val both = w * h
-        return both / ((a.x2 - a.x1) * (a.y2 - a.y1) + (b.x2 - b.x1) * (b.y2 - b.y1) - both + 1e-6f)
+    companion object {
+        /** How much of two boxes is shared, 0 to 1. */
+        fun overlap(a: Detection, b: Detection): Float {
+            val w = max(0f, min(a.x2, b.x2) - max(a.x1, b.x1))
+            val h = max(0f, min(a.y2, b.y2) - max(a.y1, b.y1))
+            val both = w * h
+            return both / ((a.x2 - a.x1) * (a.y2 - a.y1) + (b.x2 - b.x1) * (b.y2 - b.y1) - both + 1e-6f)
+        }
     }
 }

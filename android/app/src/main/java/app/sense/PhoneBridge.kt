@@ -29,11 +29,25 @@ class Picture {
 class PhoneBridge(private val context: Context, val voice: Voice, private val motion: Motion,
                   private val screen: () -> SenseScreen?) : AutoCloseable {
 
-    private val xnnpack = Finder.faster(context)
+    private val xnnpack = Finder.xnnpack(context)
     private val names = mapOf("objects" to Files.names(context, "coco.txt"), "scene" to Files.names(context, "oiv7.txt"))
     private val finders = mapOf(
-        "objects" to Finder(context, "yolov8s.onnx", names.getValue("objects"), xnnpack),
-        "scene" to Finder(context, "yolov8n-oiv7.onnx", names.getValue("scene"), xnnpack))
+        "objects" to Finder(names.getValue("objects"), { Finder.onnx(context, "yolov8s.onnx", xnnpack) }),
+        "scene" to Finder(names.getValue("scene"), { Finder.onnx(context, "yolov8n-oiv7.onnx", xnnpack) }))
+
+    /** Moves object finding to the graphics chip when TrialService found it right and faster. True once that is decided. */
+    fun speedUp(): Boolean {
+        val ms = TrialService.ms(context) ?: return TrialService.result(context)?.startsWith("no") == true
+        if (ms < Finder.processorMs(context) * 0.8f) {
+            try {
+                finders.getValue("objects").speedUp(Finder.graphics(context))
+                Log.i("Sense", "finding objects on the graphics chip, $ms ms a picture")
+            } catch (e: Throwable) {
+                Log.e("Sense", "graphics chip", e)
+            }
+        }
+        return true
+    }
 
     fun names(kind: String): String = names.getValue(kind).joinToString("\n")
 

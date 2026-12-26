@@ -15,13 +15,15 @@ adb shell am start -W -n app.sense/.HomeActivity
 sleep 45
 seen() { adb logcat -d -s Sense | grep -c "$1"; }
 need() { if [ "$(seen "$1")" -gt "${2:-0}" ]; then echo "OK: $3"; else echo "FAILED: $3"; failed=1; fi; }
-adb shell "input tap 500 900; input tap 500 900"          # double tap
+size=$(adb shell wm size | grep -o "[0-9]*x[0-9]*" | tail -1)
+x=$((${size%x*} / 2)); y=$((${size#*x} / 3))
+adb shell "input tap $x $y; input tap $x $y"          # double tap
 sleep 25
 need "listening, en-IN" 0 "double tap listens"
-adb shell input swipe 500 900 500 900 1500                # press and hold
+adb shell input swipe $x $y $x $y 1500                # press and hold
 sleep 12
 need "हिंदी मोड" 0 "press and hold changes the language"
-adb shell input swipe 500 900 500 900 1500
+adb shell input swipe $x $y $x $y 1500
 sleep 8
 adb shell input keyevent KEYCODE_SLEEP                    # the screen off
 sleep 6
@@ -42,7 +44,7 @@ if [ -z "$old" ] || [ -z "$new" ] || [ "$old" = "$new" ] || ! adb shell dumpsys 
   echo "SENSE did not come back"; failed=1
 fi
 
-echo "== pictures"
+log | grep "graphics chip" ; echo "== pictures"
 pip install -q pillow
 python - <<'P'
 import base64, glob, io
