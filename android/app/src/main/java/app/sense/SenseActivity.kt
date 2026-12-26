@@ -34,6 +34,7 @@ class SenseActivity : AppCompatActivity(), SenseScreen {
     private lateinit var speed: TextView
     private var volumeAt = 0L
     private var backAt = 0L
+    private var tappedAt = 0L
     @Volatile override var watching = false
         private set
     private val rest = Runnable { dim(true) }
@@ -64,9 +65,10 @@ class SenseActivity : AppCompatActivity(), SenseScreen {
         }
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent) = true
-            override fun onDoubleTap(e: MotionEvent): Boolean { service?.doubleTap(); return true }
+            override fun onSingleTapUp(e: MotionEvent): Boolean { tap(e.eventTime); return true }
             override fun onLongPress(e: MotionEvent) { service?.hold() }
         })
+        gestures.setOnDoubleTapListener(null)              // see tap()
         touch.setOnTouchListener { _, e -> gestures.onTouchEvent(e); true }
         // With the phone's screen reader (TalkBack) on, the same two gestures arrive as these:
         touch.setOnClickListener { service?.doubleTap() }
@@ -74,6 +76,16 @@ class SenseActivity : AppCompatActivity(), SenseScreen {
         fit(touch, darkIcons = false)
         onBackPressedDispatcher.addCallback(this) { back() }
         SenseService.screen = this
+    }
+
+    /** Android's own double tap must be quick and in one place. Someone who can't see the screen gets more room. */
+    private fun tap(at: Long) {
+        if (at - tappedAt < 700) {
+            tappedAt = 0
+            service?.doubleTap()
+        } else {
+            tappedAt = at
+        }
     }
 
     private val service get() = SenseService.running
