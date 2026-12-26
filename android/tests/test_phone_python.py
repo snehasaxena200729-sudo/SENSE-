@@ -200,8 +200,8 @@ class SenseOnThePhone(unittest.TestCase):
             os.symlink(os.environ["SENSE_PHONE_MODELS"], os.path.join(folder, "models"))
             with stand_in.Session(phone, folder) as s:
                 self.assertNotIn("Face recognition is off", phone.texts()[0])
-                s.until(lambda: s.picture(asha), 2)
-                s.ask("this is asha", asha)
+                s.ask("this is asha", asha)                    # said before SENSE has seen her
+                self.assertNotIn("I don't see anyone", phone.texts()[-1])
                 self.assertTrue(s.until(lambda: s.picture(asha) or "Asha is here, in front of you." in phone.texts(), 15),
                                 phone.texts())
                 self.assertIn("Asha", s.ask("what do you see", asha))

@@ -279,7 +279,32 @@ def _show(_title, frame):
 _show.last = 0.0
 
 
+class PatientLearning:
+    """'This is Asha' said as Asha steps in front of the phone. A phone sees fewer pictures a second than a
+    computer, so SENSE looks for the person for a few seconds before it says that nobody is there."""
+    WAIT_S = 5.0
+
+    def __init__(self, program):
+        self.program, self.learn, self.waiting = program, program.learn_person, None
+        program.learn_person = self
+
+    def __call__(self, name):
+        if self.program.active_people_crops:
+            self.learn(name)
+        else:
+            self.waiting = (name, time.time() + self.WAIT_S)
+
+    def look(self):
+        if self.waiting and (self.program.active_people_crops or time.time() > self.waiting[1]):
+            (name, _), self.waiting = self.waiting, None
+            self.learn(name)
+
+
 def _wait_key(_ms=0):
+    program = sys.modules.get("sense_master")
+    if not status["ready"]:
+        _wait_key.learning = PatientLearning(program)
+    _wait_key.learning.look()
     if time.time() - _wait_key.phone_seen > 5:         # this phone is the one payments are handed to
         _wait_key.phone_seen = time.time()
         _phone_is_linked()
