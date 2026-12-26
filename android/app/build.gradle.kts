@@ -1,0 +1,77 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("com.chaquo.python")
+}
+
+// SENSE's own Python, copied from the repository, so the app runs the same code as the computer.
+val sensePython = layout.buildDirectory.dir("sense-python")
+val copySensePython by tasks.registering(Sync::class) {
+    from(rootDir.parentFile) {
+        include("*.py")
+        // need PyTorch or a computer with a webcam: replaced by Android parts
+        exclude("sense_master.py", "hardware.py", "depth_cue.py")
+        listOf("changes", "diary", "guardian", "interactive", "lostfound", "mapping", "ocr", "personal",
+               "reminders", "sos", "upi", "whereabouts").forEach { include("$it/**") }
+        exclude("**/__pycache__/**", "mapping/home_layout*/**", "mapping/*.local.json", "**/*.db*")
+    }
+    into(sensePython)
+}
+
+android {
+    namespace = "app.sense.phonetest"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "app.sense.phonetest"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionName = "0.1.$versionCode"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // arm64-v8a = phones. The CI emulator is a PC, so it adds x86_64.
+        ndk { abiFilters += (findProperty("abis") as String? ?: "arm64-v8a").split(",") }
+    }
+    buildFeatures { buildConfig = true }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    androidResources { noCompress += listOf("onnx", "tflite") }
+}
+
+chaquopy {
+    defaultConfig {
+        version = "3.10"          // the newest Python with an official OpenCV build for Android
+        pip {
+            install("numpy")
+            install("opencv-python")
+        }
+        // these read files next to their code
+        extractPackages("mapping", "upi", "ocr", "diary", "lostfound", "whereabouts", "changes", "reminders",
+                        "guardian")
+    }
+    sourceSets {
+        getByName("main") { srcDir(sensePython) }
+    }
+}
+tasks.matching { it.name.contains("PythonSources") }.configureEach { dependsOn(copySensePython) }
+
+dependencies {
+    val camerax = "1.5.0"
+    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.appcompat:appcompat:1.7.1")
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.camera:camera-view:$camerax")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    implementation("org.tensorflow:tensorflow-lite:2.17.0")
+    implementation("org.tensorflow:tensorflow-lite-gpu:2.17.0")
+    implementation("org.tensorflow:tensorflow-lite-gpu-api:2.17.0")
+
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:rules:1.7.0")
+    androidTestImplementation("androidx.test:core:1.7.0")
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SENSE phone test</string>
+    <string name="see">What do you see?</string>
+    <string name="see_hindi">हिंदी में बताओ</string>
+    <string name="check">Run the full check (2 minutes)</string>
+    <string name="share">Share the result</string>
+</resources>
