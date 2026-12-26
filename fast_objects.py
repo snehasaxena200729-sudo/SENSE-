@@ -3,10 +3,11 @@ fast_objects.py - the same object model, run by a faster engine
 
 SENSE finds objects with yolov8s.pt. Run the plain way (PyTorch, on the processor)
 that is the slowest step of the loop. The same network can be converted once into
-the format of an engine made for the computer it is on:
+the format of an engine made for the computer it is on (or run on its graphics chip):
 
-    Mac with Apple silicon    CoreML, on the Neural Engine
-    other computers           OpenVINO, on the processor
+    Mac with Apple silicon    CoreML, on the Neural Engine (Python 3.13 or older)
+                              Metal ("mps"), on the graphics chip: nothing to convert or install
+    any computer              OpenVINO, on the processor
 
 It is the same model with the same weights, not a smaller one, so it finds the same
 objects (400 COCO val2017 photos, cloud computer: 752 found instead of 756, in
@@ -16,8 +17,8 @@ Nothing changes until this has been run once on the computer SENSE runs on:
 
     python tools/speed_objects.py
 
-It makes the fast copy, compares it with the normal model on 128 photos, and turns
-it on only if it is faster AND finds as many objects. SENSE then uses it by itself.
+It tries every engine that works here, compares each with the normal model on 128
+photos, and turns on the fastest one that finds as many objects. SENSE then uses it by itself.
 Whenever anything does not fit (new Ultralytics version, other weights, a missing
 file, an engine that does not load) SENSE uses the normal model, as before.
 SENSE_FAST_OBJECTS=off always uses the normal model.
@@ -36,17 +37,41 @@ MIN_SPEEDUP = 1.3          # less is not worth a second copy of the model
 MAX_LOST = 0.01            # share of objects the fast copy may find fewer than the normal model
 MAX_EXTRA_WRONG = 0.10     # and how many more wrong boxes, as a share of the normal model's
 
-ENGINES = {
+ENGINES = {     # "needs": the compiled part, which pip leaves out on a Python version it was not built for
     # square and fixed for CoreML: any camera shape fits without shrinking the picture
-    "coreml": {"package": "coremltools", "export": {"format": "coreml", "imgsz": 640}, "half": True},
-    "openvino": {"package": "openvino", "export": {"format": "openvino", "dynamic": True, "imgsz": 640}, "half": False},
+    "coreml": {"package": "coremltools", "needs": "coremltools.libcoremlpython",
+               "export": {"format": "coreml", "imgsz": 640}, "half": True},
+    "mps": {"package": "torch", "needs": "torch", "export": None, "half": False},
+    "openvino": {"package": "openvino", "needs": "openvino",
+                 "export": {"format": "openvino", "dynamic": True, "imgsz": 640}, "half": False},
 }
 
 
-def engine_for(system=None, machine=None):
+def engines_for(system=None, machine=None):
+    """The engines worth trying on this kind of computer."""
     system = platform.system() if system is None else system
     machine = platform.machine() if machine is None else machine
-    return "coreml" if system == "Darwin" and machine == "arm64" else "openvino"
+    return ["coreml", "mps", "openvino"] if system == "Darwin" and machine == "arm64" else ["openvino"]
+
+
+def works(engine):
+    """Is the engine installed and usable here? Never raises."""
+    try:
+        if engine == "mps":
+            import torch
+            return bool(torch.backends.mps.is_available())
+        return importlib.util.find_spec(ENGINES[engine]["needs"]) is not None
+    except Exception:                      # noqa: BLE001
+        return False
+
+
+def open_fast(engine, path, load):
+    """The model on this engine. mps runs the normal weights, only on the graphics chip."""
+    if engine == "mps":
+        model = load(path, task="detect")
+        model.overrides["device"] = "mps"
+        return model
+    return load(path, task="detect")
 
 
 def export_options(engine):
@@ -92,7 +117,7 @@ def verdict(normal, fast):
 def save_check(model_path, weights, engine, normal, fast, folder=FOLDER):
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, MARKER), "w", encoding="utf-8") as f:
-        json.dump({"model": os.path.basename(model_path), "for": fingerprint(weights, engine),
+        json.dump({"model": None if engine == "mps" else os.path.basename(model_path), "for": fingerprint(weights, engine),
                    "normal": normal, "fast": fast}, f, indent=1)
 
 
@@ -102,37 +127,37 @@ def forget_check(folder=FOLDER):
         os.remove(path)
 
 
-def checked_model(weights, folder=FOLDER, engine=None):
-    """(path, check) of a fast copy that passed on this computer, else (None, reason)."""
-    engine = engine or engine_for()
+def checked_model(weights, folder=FOLDER):
+    """(path, check) of a fast engine that passed on this computer, else (None, reason)."""
     path = os.path.join(folder, MARKER)
     if not os.path.isfile(path):
         return None, "not set up"
     with open(path, encoding="utf-8") as f:
         check = json.load(f)
-    model = os.path.join(folder, check["model"])
+    engine = check["for"]["engine"]
+    model = os.path.join(folder, check["model"]) if check["model"] else weights
     if not os.path.exists(model):
         return None, "the fast copy is missing"
     if check["for"] != fingerprint(weights, engine):
         return None, "something changed since the check"
     # Ultralytics would try to pip-install a missing engine while SENSE starts
-    if importlib.util.find_spec(ENGINES[engine]["package"]) is None:
-        return None, f"{ENGINES[engine]['package']} is not installed"
+    if not works(engine):
+        return None, f"{engine} does not work here any more"
     return model, check
 
 
-def choose(model, load, large=False, env=None, folder=FOLDER, engine=None, log=print):
+def choose(model, load, large=False, env=None, folder=FOLDER, log=print):
     """The fast copy of `model` when it passed its check here, else `model` itself."""
     if large or switched_off(env):
         return model
     try:
-        path, info = checked_model(str(model.ckpt_path), folder, engine)
+        path, info = checked_model(str(model.ckpt_path), folder)
         if path is None:
             if info != "not set up":
                 log(f"⚡ Fast object finding off: {info}. Run: python tools/speed_objects.py")
             return model
         import numpy as np
-        fast = load(path, task="detect")
+        fast = open_fast(info["for"]["engine"], path, load)
         fast.predict(np.zeros((720, 1280, 3), np.uint8), verbose=False)      # must really run
         if dict(fast.names) != dict(model.names):
             raise ValueError("its object names differ")

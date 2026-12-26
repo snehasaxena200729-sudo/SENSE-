@@ -8,10 +8,16 @@ says what makes it faster, how much, and what each step costs in missed objects.
     python tools/speed_objects.py          # once, a few minutes, with SENSE closed
     python tools/speed_objects.py --off    # back to the normal model
 
-It converts the **same model** for the fast engine of the computer it runs on (CoreML on the
-Neural Engine of an Apple Mac, OpenVINO elsewhere), compares it with the normal one on 128 photos,
-and turns it on only if it is at least 1.3x faster, finds at most 1% fewer objects and draws hardly
-more wrong boxes. If a package is missing it prints the `pip install` line. After an Ultralytics
+It runs the **same model** on every fast engine that works on this computer, compares each with the
+normal one on 128 photos, and turns on the fastest that is at least 1.3x faster, finds at most 1%
+fewer objects and draws hardly more wrong boxes. The engines:
+
+- **mps:** the graphics chip of an Apple Mac. Nothing to install.
+- **coreml:** the Neural Engine of an Apple Mac. Needs `pip install coremltools` on Python 3.13 or
+  older. On newer Python versions pip installs it without its compiled part ("BlobWriter not loaded"),
+  so it is skipped.
+- **openvino:** the processor of any computer. Needs `pip install openvino`.
+ After an Ultralytics
 update SENSE goes back to the normal model and asks for a new check. `SENSE_FAST_OBJECTS=off`
 turns it off for one start. With an NVIDIA card nothing changes (`hardware.py`).
 
@@ -66,7 +72,7 @@ by default.
 
 ## On the Mac
 
-Not measured yet: CoreML runs only on macOS. SENSE uses the Mac's processor today, because
+Not measured yet: CoreML and the graphics chip (mps) work only on macOS. SENSE uses the Mac's processor today, because
 Ultralytics never picks the Mac's graphics or Neural Engine by itself. Ultralytics' own source
 says the Neural Engine is about 5x faster than the processor. `tools/speed_objects.py` prints the
 real numbers for that Mac.
