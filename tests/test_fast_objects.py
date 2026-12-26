@@ -5,6 +5,8 @@ import types
 import unittest
 from unittest import mock
 
+import numpy  # noqa: F401  loaded before sys.modules is patched below: it cannot be imported twice
+
 import fast_objects as F
 
 GOOD = {"ms": 50.0, "found": 200, "wrong": 10}
@@ -13,6 +15,7 @@ GOOD = {"ms": 50.0, "found": 200, "wrong": 10}
 class Model:
     def __init__(self, path="", task=None, names=None):
         self.ckpt_path, self.names, self.predictor = path, names or {0: "person"}, "warm"
+        self.overrides = {}
 
     def predict(self, *a, **k):
         return []
@@ -43,7 +46,7 @@ class Choose(unittest.TestCase):
         os.mkdir(self.copy)
         self.normal = Model(self.weights)
         for p in (mock.patch.dict("sys.modules", ultralytics=types.SimpleNamespace(__version__="8.4.1")),
-                  mock.patch.object(F.importlib.util, "find_spec", lambda name: object())):
+                  mock.patch.object(F, "works", lambda engine: True)):
             p.start()
             self.addCleanup(p.stop)
 
@@ -52,7 +55,7 @@ class Choose(unittest.TestCase):
 
     def choose(self, load=Model, **k):
         self.said = []
-        return F.choose(self.normal, load, env=k.pop("env", {}), folder=self.dir, engine="coreml",
+        return F.choose(self.normal, load, env=k.pop("env", {}), folder=self.dir,
                         log=self.said.append, **k)
 
     def test_nothing_changes_before_the_check(self):
@@ -62,7 +65,7 @@ class Choose(unittest.TestCase):
     def test_used_after_the_check(self):
         self.check()
         m = self.choose()
-        self.assertEqual(m.ckpt_path, self.copy)
+        self.assertEqual(m.ckpt_path, self.copy, self.said)
         self.assertIsNone(m.predictor)       # the warm-up's settings are not kept
 
     def test_switched_off_or_nvidia_card(self):
@@ -81,7 +84,7 @@ class Choose(unittest.TestCase):
 
     def test_missing_copy_or_engine(self):
         self.check()
-        with mock.patch.object(F.importlib.util, "find_spec", lambda name: None):
+        with mock.patch.object(F, "works", lambda engine: False):
             self.assertIs(self.choose(), self.normal)
         os.rmdir(self.copy)
         self.assertIs(self.choose(), self.normal)
@@ -105,10 +108,30 @@ class Choose(unittest.TestCase):
         F.forget_check(self.dir)
         self.assertIs(self.choose(), self.normal)
 
-    def test_engine_per_computer(self):
-        self.assertEqual(F.engine_for("Darwin", "arm64"), "coreml")
+    def test_graphics_chip_runs_the_normal_weights(self):
+        F.save_check(self.weights, self.weights, "mps", GOOD, dict(GOOD, ms=10.0), self.dir)
+        m = self.choose()
+        self.assertIsNot(m, self.normal, self.said)
+        self.assertEqual((m.ckpt_path, m.overrides), (self.weights, {"device": "mps"}))
+        self.assertEqual(self.normal.overrides, {})
+
+    def test_engines_per_computer(self):
+        self.assertEqual(F.engines_for("Darwin", "arm64"), ["coreml", "mps", "openvino"])
         for other in (("Darwin", "x86_64"), ("Windows", "AMD64"), ("Linux", "x86_64")):
-            self.assertEqual(F.engine_for(*other), "openvino")
+            self.assertEqual(F.engines_for(*other), ["openvino"])
+
+
+class Works(unittest.TestCase):
+    def test_package_without_its_compiled_part_does_not_count(self):
+        """Python 3.15 on the Mac: coremltools installed, but "BlobWriter not loaded"."""
+        with mock.patch.object(F.importlib.util, "find_spec",
+                               lambda n: None if n == "coremltools.libcoremlpython" else object()):
+            self.assertFalse(F.works("coreml"))
+            self.assertTrue(F.works("openvino"))
+
+    def test_never_raises(self):
+        with mock.patch.object(F.importlib.util, "find_spec", side_effect=ModuleNotFoundError("coremltools")):
+            self.assertFalse(F.works("coreml"))
 
 
 if __name__ == "__main__":
