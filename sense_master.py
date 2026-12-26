@@ -70,6 +70,8 @@ _gpu_free = hardware.gpu_free_mb()
 large_models = hardware.use_large_models(_gpu_free)      # hardware.py: bigger models with an NVIDIA card
 detector_options = hardware.detector_options(large_models)
 model = hardware.load_detector("objects", large_models, YOLO)
+import fast_objects
+model = fast_objects.choose(model, YOLO, large_models)   # same model, faster engine (tools/speed_objects.py)
 print(f"⚙️ Objects: {os.path.basename(str(model.ckpt_path))}, NVIDIA card memory free: {_gpu_free} MB"
       + (f", tuned: {', '.join(tuned)}" if tuned else ""))
 
@@ -99,6 +101,9 @@ household_merger = household.Merger(lambda n: ALLOWED_ITEMS.get(n))   # one stea
 import frame_pick
 sharp_picker = frame_pick.SharpPicker(every_frame=large_models)       # SENSE_SHARP_PICK=on
 low_light = frame_pick.LowLight()             # SENSE_LOWLIGHT=on
+still_skip = frame_pick.StillSkip()           # SENSE_STILL_SKIP=on
+if still_skip.enabled:
+    print("🔎 Detector frames: skipped while nothing in the picture changes")
 if sharp_picker.enabled or low_light.enabled:
     print(f"🔎 Detector frames: sharpest-of-3 while moving {'on' if sharp_picker.enabled else 'off'}, "
           f"low-light averaging {'on' if low_light.enabled else 'off'}")
@@ -2027,9 +2032,14 @@ try:
         # -------------------------------------------------------------
         # SUB-SYSTEM B: PERCEPTION & TRACKING (YOLOv8s + ByteTrack)
         # -------------------------------------------------------------
-        # frame_pick.py (both off by default): SENSE_SHARP_PICK runs YOLO on the sharpest
-        # frame of each group of 3 while moving; SENSE_LOWLIGHT averages still dark frames
+        # frame_pick.py (all off by default): SENSE_SHARP_PICK runs YOLO on the sharpest
+        # frame of each group of 3 while moving; SENSE_LOWLIGHT averages still dark frames;
+        # SENSE_STILL_SKIP leaves out frames that look the same as the last one YOLO saw
         should_run_yolo = sharp_picker.should_run(frame_gray, frame_count, camera_is_stable)
+        if should_run_yolo and still_skip.skip(
+                frame_gray, camera_is_stable, current_time,
+                busy=bool(last_person_boxes) or guide.active or enrolment is not None or gas.state == "on"):
+            should_run_yolo = False
         det_frame = low_light.frame_for_detector(raw_frame, frame_gray, camera_is_stable) \
             if should_run_yolo else frame
 
