@@ -48,6 +48,51 @@ class SharpPick(unittest.TestCase):
         self.assertTrue(all(p.should_run(textured(), i, True) for i in range(5)))
 
 
+class StillSkip(unittest.TestCase):
+    def setUp(self):
+        self.s = FP.StillSkip(enabled=True)
+        self.g = textured()
+
+    def runs(self, pics, stable=True, busy=False, t0=0.0, fps=15):
+        return [not self.s.skip(p, stable, t0 + i / fps, busy) for i, p in enumerate(pics)]
+
+    def test_off_never_skips(self):
+        s = FP.StillSkip(enabled=False)
+        self.assertFalse(any(s.skip(self.g, True, i / 15) for i in range(60)))
+
+    def test_still_picture_settles_then_runs_twice_a_second(self):
+        runs = self.runs([self.g] * 75)
+        self.assertTrue(all(runs[:FP.StillSkip.SETTLE_RUNS]))
+        self.assertLessEqual(sum(runs[30:75]), 7)            # 3 s: about 2 runs a second instead of 15
+        gaps = [i for i, r in enumerate(runs) if r]
+        self.assertLessEqual(max(b - a for a, b in zip(gaps, gaps[1:])), 8)
+
+    def test_something_small_and_new_runs_at_once_and_settles_again(self):
+        self.runs([self.g] * 40)
+        changed = self.g.copy()
+        changed[300:340, 600:640] = 255 - changed[300:340, 600:640]
+        self.assertTrue(all(self.runs([changed] * 15, t0=40 / 15)))
+
+    def test_slow_change_adds_up(self):
+        flat = np.full((720, 1280), 100, np.uint8)
+        self.runs([flat] * 40)
+        fade = []
+        for k in range(1, 8):                                 # 1 grey level a frame in one corner
+            f = flat.copy()
+            f[:80, :80] += k
+            fade.append(f)
+        self.assertIn(True, self.runs(fade, t0=40 / 15))
+
+    def test_noise_is_not_a_change(self):
+        rng = np.random.default_rng(0)
+        pics = [np.clip(self.g + rng.normal(0, 10, self.g.shape), 0, 255).astype(np.uint8) for _ in range(40)]
+        self.assertLess(sum(self.runs(pics)[20:]), 6)
+
+    def test_moving_or_busy_runs_every_time(self):
+        self.assertTrue(all(self.runs([self.g] * 30, stable=False)))
+        self.assertTrue(all(self.runs([self.g] * 30, busy=True)))
+
+
 class LowLight(unittest.TestCase):
     def test_off_or_bright_or_moving_returns_the_frame(self):
         dark = np.full((72, 128, 3), 20, np.uint8)
