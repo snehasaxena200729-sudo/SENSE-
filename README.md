@@ -143,6 +143,7 @@ SENSE also speaks **on its own**:
 | `tools/run_checks.py` | **All automated checks in one command**: unit + regression tests, and full-app scenarios on clips made by `tools/make_test_videos.py` (walk towards objects, stand still, turn the head, walk to a door, introduce someone / leave / come back / strangers) |
 | `tools/smoke_run.py` | Runs the real app headless on a video and prints what it would have said (`--loop --stats-every 250 --json out.json` for long stress runs) |
 | `tools/stress_detection.py` | 11,194 detection cases: real YOLO on COCO photos under 16 conditions (dark, blur, tilt, hand over it, far away ...), two-model merge, tracking on a moving camera, colour, distance, announcing, scene descriptions. Results and failure patterns: `docs/DETECTION_STRESS.md` |
+| `tools/stress_upi_pay.py`, `tools/stress_new_features.py`, `tools/stress_dashboard.py` | 10,000 random cases each: UPI amounts, codes and bank messages; rupee notes, medicine dates, held things, camera drop-outs, depth and gas; the dashboard server |
 | `tools/stress_logic.py` | 10,000 randomised iterations of the continuity, naming, notifier and database logic with invariant checks |
 
 

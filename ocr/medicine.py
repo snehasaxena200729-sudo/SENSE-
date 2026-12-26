@@ -31,22 +31,29 @@ _MONTH_RE = r"(jan|feb|mar|apr|may|jun|jul|aug|sept|sep|oct|nov|dec)[a-z]*"
 
 # The label words. OCR often reads "EXP." as "EXP,", "EXR", "Exp:" or glues it to
 # the date ("EXP03/2027"), so the label may be followed by anything but a digit.
-_EXP_LABEL = (r"(?:\bexp(?:iry|iration|ires|ire|y)?(?!ort|ert|ect|ens|lai|res|and|eri|los|ose|edi|ec)|\bex\.?p|\bexd|\bexr|\buse\s*(?:before|by)|"
+_EXP_LABEL = (r"(?:(?:\b|(?<=\d))exp(?:iry|iration|ires|ire|y)?(?!ort|ert|ect|ens|lai|res|and|eri|los|ose|edi|ec)|\bex\.?p|\bexd|\bexr|\be\.\s?d\.|\buse\s*(?:before|by)|"
+              r"\bdo\s*not\s*use\s*after|\bvalid\s*(?:up\s?to|till|until)|"
               r"\bbest\s*before|\bb\.?\s*b\.?(?=\s*[:\-.]))")
-_MFG_LABEL = (r"(?:\bmfg|\bmfd|\bmf\.?g|\bm\.?\s*date|\bmanufactur(?:ed|ing)?(?:\s*on)?|"
+_MFG_LABEL = (r"(?:(?:\b|(?<=\d))mfg|\bmfd|\bmf\.?g|\bm\.?\s*date|\bmanufactur(?:ed|ing)?(?:\s*on)?|"
               r"\bdate\s*of\s*(?:mfg|manufactur\w*)|\bpkd|\bpacked(?:\s*on)?)")
 # Only punctuation and "date" / "dt" / "on" may stand between a label and its date:
 # "Mfg. Lic. No. 12/2019" is a licence number, not a manufacturing date.
 _GAP_RE = re.compile(r"^[\s.:\-/,|;]*(?:date|dt|on|d)?[\s.:\-/,|;]*$")
 
 # A date right after the label (allow up to 14 characters of noise like "Date:")
-_DMY = r"(?P<d>\d{1,2})[./\-\s]{1,2}(?P<m>\d{1,2})[./\-\s]{1,2}(?P<y>\d{4}|\d{2})\b"
-_MY = r"(?P<m>\d{1,2})[./\-\s]{1,2}(?P<y>\d{4}|\d{2})\b"
-_NAME_Y = r"(?:(?P<d>\d{1,2})[\s.\-/]*)?(?P<mn>" + _MONTH_RE + r")[\s.\-/,']*(?P<y>\d{4}|\d{2})\b"
-_DATE_FORMS = [re.compile(p) for p in (_DMY, _MY, _NAME_Y)]
+_SEP = r"(?:\s?[./\-]\s?|[./\-\s]{1,2})"
+_YEAR = r"(?P<y>\d{4}|\d{2})(?:(?!\d)|(?=exp|mf))"        # "04/2025EXP": the next label is glued on
+_DMY = r"(?P<d>\d{1,2})" + _SEP + r"(?P<m>\d{1,2})" + _SEP + _YEAR
+_MY = r"(?P<m>\d{1,2})" + _SEP + _YEAR
+_YMD = r"(?P<y>20\d\d)[./\-](?P<m>\d{1,2})(?:[./\-](?P<d>\d{1,2}))?(?!\d)"
+_NAME_Y = r"(?:(?P<d>\d{1,2})[\s.\-/]*)?(?P<mn>" + _MONTH_RE + r")[\s.\-/,']*" + _YEAR
+_DATE_FORMS = [re.compile(p) for p in (_DMY, _MY, _NAME_Y, _YMD)]
+_ALONE_FORMS = [re.compile(r"(?<![\w./\-])" + p) for p in (_DMY, _MY, _NAME_Y, _YMD)]    # not the end of "AB12"
+# "03/20 28" may be 03/2028 with a gap in it, or 03/20 followed by "28 tablets": SENSE says it isn't sure.
+_SPLIT_YEAR = re.compile(r"(\d{1,2}[./\-]|" + _MONTH_RE + r"[\s.\-/,']*)20 (\d\d)(?![\d./\-])")
 
 _LABEL_RE = re.compile(r"(?P<exp>" + _EXP_LABEL + r")|(?P<mfg>" + _MFG_LABEL + r")")
-_SHELF_RE = re.compile(r"(?:within|upto|up\s*to|before)?\s*(?P<n>\d{1,2})\s*months?\s*(?:from|after|of)\s*"
+_SHELF_RE = re.compile(r"(?:within|upto|up\s*to|before)?\s*(?P<n>\d{1,2})\s*(?P<unit>month|year)s?\s*(?:from|after|of)\s*"
                        r"(?:the\s*)?(?:date\s*of\s*)?(?:mfg|mfd|manufactur\w*|pack\w*|pkd)")
 
 # Letters OCR confuses with digits, fixed only inside number-like tokens.
@@ -66,6 +73,8 @@ def _fix_token(tok):
     word = pre.group(1).rstrip(".").lower() if pre else ""
     if pre and (re.fullmatch(_MONTH_RE, word) or re.fullmatch(_EXP_LABEL + "|" + _MFG_LABEL, word)):
         return pre.group(1) + _fix_token(tok[pre.end():])
+    if re.fullmatch(r"[0-3][OoIl|]|[OoIl|]\d", tok):         # a day or month on its own: "O3 DEC 2026"
+        return tok.translate(_DIGIT_FIX)
     digits = sum(c.isdigit() for c in tok)
     letters = sum(c.isalpha() for c in tok)
     if digits >= 2 and digits >= letters:
@@ -74,11 +83,14 @@ def _fix_token(tok):
 
 
 def _text_with_spans(words, min_conf):
-    """Words (reading order) -> one lower-case string, plus (start, end, conf) per word."""
+    """Words (reading order) -> one lower-case string, plus (start, end, conf) per word
+    (start == end for a word left out because it was hardly readable)."""
     ordered = sorted(words, key=lambda w: (w.block, w.par, w.line, w.word_num))
     parts, spans, pos, key = [], [], 0, None
     for w in ordered:
         if w.conf < min_conf or not w.text.strip():
+            if w.text.strip():
+                spans.append((pos, pos, w.conf))       # something unreadable was printed here
             continue
         sep = " " if key in (None, (w.block, w.par, w.line)) else " | "
         if parts:
@@ -124,6 +136,58 @@ def _date_after(text, start):
     return None if best is None else best[2:]
 
 
+def _dates_in(text, a, b):
+    """Every date in text[a:b], left to right: [((year, month, day), start, end)]."""
+    out, pos = [], a
+    while pos < b:
+        best = None
+        for form in _ALONE_FORMS:
+            for m in form.finditer(text, pos, b):
+                g = m.groupdict()
+                ok = _valid(int(g["y"]), MONTHS[g["mn"][:3]] if g.get("mn") else int(g["m"]),
+                            int(g["d"]) if g.get("d") else None)
+                if ok and (best is None or (m.start(), -m.end()) < (best[1], -best[2])):
+                    best = (ok, m.start(), m.end())
+                if ok:
+                    break
+        if best is None:
+            break
+        out.append(best)
+        pos = best[2]
+    return out
+
+
+def _table_dates(text, labels):
+    """Dates printed as a table: the headings side by side, the dates underneath.
+
+        MFG.     EXP.
+        04/2025  03/2028
+
+    Read in order this is "MFG. EXP. 04/2025 03/2028", and the date after EXP is the
+    MANUFACTURING date: a good medicine would be called expired. So when an EXP and an
+    MFG word follow each other with no date between, the first date belongs to the first
+    word and the second to the second.
+
+    Returns ({label index: (date, start, end)}, set of label indexes whose date is a guess)."""
+    given, unsure, i = {}, set(), 0
+    while i < len(labels):
+        j = i
+        while j + 1 < len(labels) and not re.search(r"\d{2}", text[labels[j].end():labels[j + 1].start()]) \
+                and len(text[labels[j].end():labels[j + 1].start()]) <= 12:
+            j += 1
+        run = list(range(i, j + 1))
+        kinds = {bool(labels[k].group("exp")) for k in run}
+        if len(run) == 2 and len(kinds) == 2:
+            end = labels[j + 1].start() if j + 1 < len(labels) else len(text)
+            dates = _dates_in(text, labels[j].end(), min(end, labels[j].end() + 70))
+            if len(dates) >= 2:
+                given.update(zip(run, dates))
+            elif dates and "|" in text[labels[j].end():dates[0][1]]:
+                unsure.add(j)                  # one date under two headings: whose is it?
+        i = j + 1
+    return given, unsure
+
+
 def _add_months(y, m, n):
     k = y * 12 + (m - 1) + n
     return k // 12, k % 12 + 1
@@ -139,23 +203,36 @@ def find_dates(words, config):
     def sure(a, b):
         return all(c >= config.sure_word_conf for s, e, c in spans if s < b and e > a)
 
+    guessed_year = {m.start() for m in _SPLIT_YEAR.finditer(text)}
     found = []
-    for lab in _LABEL_RE.finditer(text):
+    labels = list(_LABEL_RE.finditer(text))
+    table, unsure = _table_dates(text, labels)
+    for k, lab in enumerate(labels):
         kind = "expiry" if lab.group("exp") else "mfg"
-        hit = _date_after(text, lab.end())
+        hit = table.get(k) or _date_after(text, lab.end())
         if hit is None:
             continue
         (y, m, d), a, b = hit
-        found.append(MedDate(kind, y, m, d, text[lab.start():b].strip(), sure(lab.start(), b)))
+        clear = sure(lab.start(), b) and k not in unsure and a not in guessed_year
+        if k not in table and "|" in text[lab.end():a]:
+            # EXP at the end of a line and two dates under it: was there a heading that
+            # Tesseract missed, and is this the manufacturing date?
+            nxt = labels[k + 1].start() if k + 1 < len(labels) else len(text)
+            clear = clear and not _dates_in(text, b, min(nxt, b + 25))
+        found.append(MedDate(kind, y, m, d, text[lab.start():b].strip(), clear))
     # "Best before 24 months from manufacture" + a manufacturing date = an expiry date
     if not any(f.kind == "expiry" for f in found):
         shelf = _SHELF_RE.search(text)
         mfgs = [f for f in found if f.kind == "mfg"]
         if shelf and mfgs:
-            n = int(shelf.group("n"))
+            n = int(shelf.group("n")) * (12 if shelf.group("unit") == "year" else 1)
             y, m = _add_months(mfgs[0].year, mfgs[0].month, n - 1)   # 24 months from 04/2025 -> end of 03/2027
             found.append(MedDate("expiry", y, m, None, shelf.group(0).strip(),
                                  mfgs[0].sure and sure(shelf.start(), shelf.end())))
+    # Nothing expires before it was made: one of the two was misread.
+    made = max(((f.year, f.month) for f in found if f.kind == "mfg"), default=None)
+    if made is not None:
+        found = [f._replace(sure=False) if f.kind == "expiry" and (f.year, f.month) <= made else f for f in found]
     found.sort(key=lambda f: f.kind != "expiry")
     return found
 
@@ -196,13 +273,14 @@ def expiry_sentence(dates, today):
             return (f"Careful, this may have expired. I read the expiry date as {when}, "
                     "but I'm not sure, so please check it."), True
         return f"Careful, this medicine has expired. The expiry date is {when}.", True
+    on = "on" if e.day else "in"
     if this_month:
         s = (f"It expires soon, on {when}." if e.day
              else f"It expires at the end of this month, {when}.")
     elif months_left <= 3:
-        s = f"It expires in {when}, in about {_months_word(months_left)}."
+        s = f"It expires {on} {when}, in about {_months_word(months_left)}."
     else:
-        s = f"It expires in {when}."
+        s = f"It expires {on} {when}."
     if unsure:
         s = s.rstrip(".") + ". I'm not sure I read the date right, so please check it."
     return s, False

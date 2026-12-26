@@ -30,7 +30,7 @@ import re
 import time
 from collections import namedtuple
 
-from . import confirm, guard, link, store
+from . import amounts, confirm, guard, link, store
 
 UPIMessage = namedtuple("UPIMessage", "text is_answer key")
 
@@ -60,7 +60,8 @@ _SEND = re.compile(r"\b(?:send|open|put)\b.{0,12}\b(?:to|on|in)\b.{0,6}\b(?:my )
 _SPELL = re.compile(r"\bspell\b.{0,20}\b(?:it|upi|id|that|again)\b|\bspell (?:it|that)\b|\bletter by letter\b", re.I)
 _REPEAT = re.compile(r"\b(?:repeat|say again|again|what was|tell me)\b.{0,10}\b(?:upi ?id|upi|payment|the qr|who i'?m paying)\b|"
                      r"\b(?:upi id|payment) (?:again|phir se|dobara)\b", re.I)
-_STATUS = re.compile(r"\b(?:did|has|was|is)\b.{0,12}\b(?:payment|it|money|transaction)\b.{0,12}"
+_STATUS = re.compile(r"\b(?:did|have) i (?:already )?(?:pay|paid)\b.{0,20}\b(?:rupees|rs|the shop|the payment|him|her|them)\b|"
+                     r"\b(?:did|has|was|is)\b.{0,12}\b(?:payment|it|money|transaction)\b.{0,12}"
                      r"\b(?:go(?:ne)? through|went through|succe\w*|done|work(?:ed)?|paid|complete\w*)\b|"
                      r"\bpayment status\b|\blast payment\b|\b(?:payment|paise) (?:hua|hui|ho gaya|ho gayi|gaye|gaya)\b|"
                      r"पेमेंट हुआ|पेमेंट हो गया|पेमेंट गया|पैसे गए|पैसे चले गए", re.I)
@@ -86,54 +87,13 @@ _PAY_NAMED = re.compile(r"^(?:please |i want to |i need to |i have to |help me |
                         r"(?:pay|send money to|send (?:rs\.? ?|₹ ?)?\d[\d,]* (?:rupees? )?to|transfer (?:money )?to)\b", re.I)
 
 
-# "Pay 100 rupees" / "pay rs 250" / "pay two hundred" / "100 rupaye bhejo": scan, and remember the
-# amount. Whisper hears "rupees" as "rubles" (field test 21 Dec), so those count as rupees too.
-_CUR = r"(?:rupees?|rupee|rubles?|roubles?|rupay\w*|rupaiy\w*|rupiya|rupaye|rupe|rs\.?|inr|bucks|₹|/-|रुपये|रुपए|रुपया|रूपये)"
-_NUM_WORDS = (r"(?:(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|"
-              r"thirty|forty|fifty|sixty|seventy|eighty|ninety|a|ek|do|teen|char|paanch|panch|das|bees|pachas|"
-              r"pachaas|hundred|thousand|sau|hazaar|hazar|and)[ -]?)+")
-_NUM = r"(?P<num>\d[\d,]*(?:\.\d{1,2})?|" + _NUM_WORDS + r")"
-_PAY_AMOUNT = re.compile(
-    r"^(?:please |i want to |i need to |i have to |help me |can you |let me |now )*pay (?:him |her |them |the shop "
-    r"|the shopkeeper |it )?(?:" + _CUR + r" ?)?" + _NUM.replace("num", "num1") + r"(?: ?" + _CUR + r")?(?: only)?$|"
-    r"\b(?:pay|give|transfer)\b(?! me\b).{0,20}?(?:" + _CUR + r" ?)?" + _NUM.replace("num", "num2") + r" ?" + _CUR + r"|"
-    r"(?:" + _CUR + r" ?)?" + _NUM.replace("num", "num3") + r" ?" + _CUR
-    + r" (?:pay|bhejo|bhej do|dena|de do|do|dene hain|ka payment|ka bhugtan|भेजो|दो|देने|का पेमेंट)", re.I)
 _PAY_ALONE = re.compile(r"^(?:pay|pay now|pay karo|pay kar do|payment|पेमेंट करो)$", re.I)
-_ONES = {"a": 1, "one": 1, "ek": 1, "two": 2, "do": 2, "three": 3, "teen": 3, "four": 4, "char": 4, "five": 5,
-         "paanch": 5, "panch": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "das": 10,
-         "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "bees": 20, "thirty": 30, "forty": 40,
-         "fifty": 50, "pachas": 50, "pachaas": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
-_SCALE = {"hundred": 100, "sau": 100, "thousand": 1000, "hazaar": 1000, "hazar": 1000}
-
-
-def _words_to_number(words):
-    """'two hundred fifty' -> 250, 'paanch sau' -> 500, 'hundred' -> 100; None if not a number."""
-    total, cur = 0, 0
-    for w in re.split(r"[ -]+", words.strip()):
-        if not w or w == "and":
-            continue
-        if w in _ONES:
-            cur += _ONES[w]
-        elif w in _SCALE:
-            cur = max(cur, 1) * _SCALE[w]
-            if _SCALE[w] >= 1000:
-                total, cur = total + cur, 0
-        else:
-            return None
-    n = total + cur
-    return n or None
 
 
 def wanted_amount(text):
-    """'pay 100 rupees' -> '100.00'; 'pay two hundred' -> '200.00'; None when no amount is said."""
-    m = _PAY_AMOUNT.search(_clean(text))
-    if not m:
-        return None
-    raw = next(g for g in (m.group("num1"), m.group("num2"), m.group("num3")) if g)
-    raw = raw.strip().replace(",", "")
-    n = raw if re.fullmatch(r"\d+(?:\.\d{1,2})?", raw) else _words_to_number(raw.lower())
-    return link.clean_amount(str(n)) if n else None
+    """'pay 100 rupees' -> '100.00'; 'pay two hundred' -> '200.00'; None when no (clear) amount is said."""
+    n = amounts.said_amount(_clean(text))
+    return None if n in (None, amounts.UNCLEAR) else n
 
 
 def _clean(text):
@@ -166,6 +126,7 @@ class UPIHelper:
         self._out = []                 # UPIMessages waiting for poll()
         self.wanted = None             # "pay 100 rupees": the amount the user said ("100.00")
         self.wanted_payee = None       # "pay Mom": the trusted payee the user named (a store row)
+        self._mismatch = ""            # "You said 100 rupees, but this code asks for 250 rupees."
         self.verdict = None            # the scam guard's Verdict for self.payment
         self.held = False              # the guard held this payment back: "send it anyway" sends it
         self._learned = set()          # payment message ids already added to the history
@@ -183,7 +144,7 @@ class UPIHelper:
         t = _clean(text)
         if not t:
             return None
-        if _STOP.search(t):
+        if _STOP.search(t) and (self.scanning or self.payment is not None or t != "cancel karo"):
             return "STOP"
         # Scam-guard commands only in the minutes after a scan ("trust this" an hour later is about something else).
         recent = self.payment is not None and self.clock() - self.payment_at <= store.HANDOFF_TTL_S
@@ -201,11 +162,12 @@ class UPIHelper:
             return "SPELL"
         if _SEND.search(t):
             return "SEND"
-        if _STATUS.search(t) and (self.payment is not None or "payment" in t or "पेमेंट" in t or "paise" in t):
+        if _STATUS.search(t) and (self.payment is not None or "payment" in t or "पेमेंट" in t or "paise" in t
+                                  or t.startswith(("did i", "have i"))):
             return "STATUS"
         if _REPEAT.search(t) and self.payment is not None:
             return "REPEAT"
-        if _SCAN.search(t) or _PAY_ALONE.match(t) or wanted_amount(t):
+        if _SCAN.search(t) or _PAY_ALONE.match(t) or amounts.said_amount(t):
             return "SCAN"
         if _PAY_NAMED.match(t) and guard.find_label(t, self._trusted()) is not None:   # "pay mom", "pay sharma stores"
             return "SCAN"
@@ -217,10 +179,11 @@ class UPIHelper:
             re.search(r"\b(?:pay|bhejo|send|transfer|de do|dena)\b", _clean(text)) else None
         rest = _clean(text)
         if payee is not None:
-            lab = re.escape(payee["label"].lower())
-            rest = re.sub(r"(?:\bto )?\b" + lab + r"(?:'s)?\b", " ", rest)
-            rest = re.sub(r" +", " ", rest).strip()
-        return wanted_amount(rest), payee
+            words = re.findall(r"[a-z0-9\u0900-\u097f]+", payee["label"].lower())    # "Dr. Mehta" is heard "dr mehta"
+            lab = r"[^a-z0-9\u0900-\u097f]+".join(map(re.escape, words))
+            rest = re.sub(r"(?:(?<![a-z])to )?(?<![a-z0-9\u0900-\u097f])" + lab + r"(?:'s)?(?![a-z0-9\u0900-\u097f])", " ", rest)
+            rest = re.sub(r"\bsend (?=[^a-z]*\d)", "pay ", re.sub(r" +", " ", rest).strip())   # "send 500 to Mom"
+        return amounts.said_amount(rest), payee
 
     def handle(self, text, now=None):
         cmd = self.match_command(text)
@@ -232,9 +195,14 @@ class UPIHelper:
             self._sighting, self._first_hint_done = None, False
             self._last_hint = now
             self.wanted, self.wanted_payee = self._wanted(text)
+            unclear = self.wanted == amounts.UNCLEAR
+            if unclear:              # never fill in a guess
+                self.wanted = None
             to = f" to {self.wanted_payee['label']}" if self.wanted_payee else ""
             start = f"Okay, {link.rupees(self.wanted)}{to}. " if self.wanted else (f"Okay, paying {self.wanted_payee['label']}. "
                                                                               if self.wanted_payee else "")
+            if unclear:
+                start += "I didn't catch the amount, so I won't fill it in. "
             return start + ("Hold the QR code in front of the camera, about a foot away. "
                             "I'll tell you who it pays.")
         if cmd == "STOP":
@@ -314,6 +282,8 @@ class UPIHelper:
             return ("To pay, open your UPI app and choose pay to UPI ID. Say: spell it, to hear the UPI ID "
                     "letter by letter. " + SAFETY)
         warning = guard.spoken_warning(self.verdict) if self.verdict is not None else ""
+        if self._mismatch:           # the phone page must say it too: that is where the money leaves
+            warning = f"{warning or 'Check first.'} {self._mismatch}"
         self.handoff_id = store.add_handoff(self.conn, self.payment, link.to_upi_uri(self.payment), now, warning)
         self._last_handoff = (self.handoff_id, self.payment)
         self._opened_said = False
@@ -330,7 +300,8 @@ class UPIHelper:
         self.payment, self.payment_at = result, now
         want, payee = self.wanted, self.wanted_payee
         self.wanted_payee = None
-        said = link.describe(result) + self._amount_check(result)
+        check = self._amount_check(result)         # may fill in the amount, so before describe()
+        said = link.describe(result) + check
         try:
             v = guard.check(result, self._trusted(), store.paid_history(self.conn, now - store.PAID_KEEP_S), now,
                             wanted_payee=payee, amount=want)
@@ -354,12 +325,13 @@ class UPIHelper:
 
     def _amount_check(self, p):
         """The amount the user asked for ("pay 100 rupees") against the code."""
-        want, self.wanted = self.wanted, None
+        want, self.wanted, self._mismatch = self.wanted, None, ""
         if not want:
             return ""
         if p.amount:
             if float(p.amount) == float(want):
                 return f" That matches the {link.rupees(want)} you said."
+            self._mismatch = f"You said {link.rupees(want)}, but this code asks for {link.rupees(p.amount)}."
             return (f" Careful: you said {link.rupees(want)}, but this code asks for {link.rupees(p.amount)}. "
                     "Check with the shop before you pay.")
         if any(k == "sign" for k, _ in p.extra):     # a signed shop code: changing it can make the app refuse
@@ -400,7 +372,16 @@ class UPIHelper:
         return confirm.speak(conf, expected)
 
     def _learn(self, c, conf, expected, now):
-        """A "paid" message goes into the payment history the scam guard checks against."""
+        """A "paid" message goes into the payment history the scam guard checks against; a "failed"
+        one takes the payment back out (it was noted when the UPI app opened)."""
+        if conf.kind == "failed" and expected is not None and \
+                confirm.same_party(conf.party, expected) is not False and \
+                (not expected.amount or not conf.amount or expected.amount == conf.amount):
+            try:
+                store.forget_opened(self.conn, expected.vpa, now - EXPECT_FOR_S)
+            except Exception as e:  # noqa: BLE001
+                print(f"UPI history error: {e}")
+            return
         if conf.kind != "paid" or c.get("id") in self._learned:
             return
         self._learned.add(c.get("id"))

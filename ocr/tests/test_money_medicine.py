@@ -424,5 +424,42 @@ class RealMedicine(unittest.TestCase):
         self.assertIn("March 2027", reply)
 
 
+class TenThousandCaseFindings(unittest.TestCase):
+    """Mistakes tools/stress_new_features.py found on 24 Dec."""
+
+    def test_headings_above_the_dates(self):
+        for text in ("MFG. EXP.\n04/2025 03/2028", "MFG.\nEXP.\n04/2025\n03/2028", "EXP. MFG.\n03/2028 04/2025",
+                     "B.No. MFG. EXP. M.R.P.\nAB12 04/2025 03/2028 25.00"):
+            self.assertEqual(expiry(text), ("It expires in March 2028.", False), text)
+
+    def test_a_missed_heading_is_never_sure(self):
+        ws = W("MFG EXP\n04/2025 03/2028")
+        ws[0] = ws[0]._replace(conf=10) if hasattr(ws[0], "_replace") else Word("MFG", 10, 1, 1, 1, 1, 0, 0, 50, 40)
+        self.assertIn("not sure", medicine.expiry_sentence(medicine.find_dates(ws, CFG), TODAY)[0])
+
+    def test_expiry_before_manufacture_is_a_misread(self):
+        self.assertIn("may have expired", expiry("MFG 04/2025 EXP 03/2024")[0])
+
+    def test_more_ways_to_print_it(self):
+        for text in ("EXP 2028-03", "EXP: 03 / 2028", "E.D. 03/2028", "DO NOT USE AFTER 03/2028", "MFD.04/2025EXP.03/2028",
+                     "MFG 04/2026 BEST BEFORE 2 YEARS FROM MFG"):
+            self.assertIn("March 2028", expiry(text)[0], text)
+
+    def test_a_hidden_last_zero(self):
+        note = MoneyAnswers.NOTE
+        a = votes_from(f"200 {note}", "20", "20").answer()                     # a finger over the last 0
+        self.assertIn("looks like a 200 rupee note", a)
+        yellow = money.MoneyVotes()
+        for _ in range(2):
+            yellow.add(W(f"20 {note}"), None, 75, colour=("hue", 24))          # yellow as a 200, not green as a 20
+        self.assertIn("please check", yellow.answer())
+
+    def test_a_number_cut_by_the_edge_is_not_counted(self):
+        frame = F.note_frame(200, seed=1)
+        v = money.MoneyVotes()
+        edge = Word("20", 95, 1, 1, 1, 1, frame.shape[1] - 50, 300, 50, 60)
+        self.assertEqual(v.add([edge], frame, 75), [])
+
+
 if __name__ == "__main__":
     unittest.main()

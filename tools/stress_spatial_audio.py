@@ -3,8 +3,8 @@ tools/stress_spatial_audio.py - 10,000 randomised checks of the spatial pings (s
 
     python tools/stress_spatial_audio.py [--iterations 10000] [--seed 0]
 
-No speakers needed: every check looks at the SAMPLES SENSE would play. Five suites,
-shares of --iterations (30 / 30 / 25 / 10 / 5 %):
+No speakers needed: every check looks at the SAMPLES SENSE would play. Six suites,
+shares of --iterations (25 / 25 / 15 / 10 / 10 / 15 %):
 
   A. RENDER   random direction, loudness and mode. Invariants on every ping:
               finite; peak <= PEAK (no clipping); silent at both ends (no click);
@@ -30,6 +30,13 @@ shares of --iterations (30 / 30 / 25 / 10 / 5 %):
   E. VOICE    "pings off" / "turn on spatial sound" in many wordings, plus ordinary
               commands ("find my phone", "stop looking") that must NOT toggle pings.
 
+  F. PLAYER   the real output code with a fake sound card. The audio thread runs at the same
+              time as play(): every ping must start at its first sample and play without a gap.
+              Stopping in the middle fades out (no click). The cached ping means the same as the
+              exact one (11 degrees is not "straight ahead", 92 is behind). Earphones that
+              disappear are opened again. A clock set back, a NaN distance or angle never stops
+              the pings or lets them run wild.
+
 Prints a summary and exits 1 on any failure.
 """
 import argparse
@@ -37,7 +44,9 @@ import math
 import os
 import random
 import sys
+import threading
 import time
+import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -62,15 +71,7 @@ def fail(suite, case, msg):
 def ear_lag(stereo, max_lag=40):
     """Samples by which the RIGHT ear lags the LEFT ear (+ = left first)."""
     left, right = stereo[:, 0].astype(np.float64), stereo[:, 1].astype(np.float64)
-    best, best_lag = -1e18, 0
-    for lag in range(-max_lag, max_lag + 1):
-        if lag >= 0:
-            v = np.dot(left[:len(left) - lag], right[lag:])
-        else:
-            v = np.dot(left[-lag:], right[:len(right) + lag])
-        if v > best:
-            best, best_lag = v, lag
-    return best_lag
+    return int(np.argmax(np.correlate(np.pad(right, max_lag), left, "valid"))) - max_lag
 
 
 def rms(x):
@@ -320,13 +321,17 @@ def suite_guide(n, rng):
 OFF = ["pings off", "turn off the pings", "turn the pings off", "switch off the beeps", "no beeps",
        "mute the pings", "stop the beeping", "stop pinging", "spatial sound off", "disable spatial sound",
        "turn off spatial audio", "please turn the beeps off", "beeps off please", "stop the pings",
-       "direction sounds off", "switch the spatial sound off"]
+       "direction sounds off", "switch the spatial sound off", "ping band karo", "beep band kar do", "पिंग बंद करो",
+       "बीप बंद कर दो", "turn off that beeping", "turn off all the beeps", "turn this beeping off"]
 ON = ["pings on", "turn on the pings", "turn the pings on", "switch on the beeps", "beeps on",
       "unmute the pings", "turn the pings back on", "spatial sound on", "enable spatial sound",
-      "turn on spatial audio", "use pings", "start the beeps", "pings back on", "turn spatial sound on"]
+      "turn on spatial audio", "use pings", "start the beeps", "pings back on", "turn spatial sound on",
+      "no, beeps on", "ping chalu karo", "beep shuru karo", "पिंग चालू करो", "turn my pings on"]
 NEITHER = ["find my phone", "stop looking", "where is my bottle", "speak slower", "turn on the light",
            "what do you see", "take me to the door", "be quiet", "cancel", "i found it", "is the stove on",
            "this is my water bottle", "turn off the tap", "what's on the table", "is my phone off the charger",
+           "why are the pings off", "are the pings on", "is spatial sound on", "don't turn off the pings",
+           "do not stop the beeps", "why did the beeping stop", "what is beeping", "gas band karo", "dhundna band karo",
            "remind me to take medicine", "turn left", "the sound is too loud", "stop", "find my keys"]
 
 
@@ -344,6 +349,126 @@ def suite_voice(n, rng):
             fail("E", i, f"{text!r} -> {got}, want {kind}")
 
 
+# ----------------------------------------------------------------------
+# F. Player: the real _PyAudioOut with a fake sound card
+# ----------------------------------------------------------------------
+class _FakeCard:
+    """Stands in for the pyaudio package."""
+    paContinue, paInt16 = 0, 8
+    opened, broken = [], False
+
+    class PyAudio:
+        def open(self, **kw):
+            if _FakeCard.broken:
+                raise OSError("no device")
+            st = types.SimpleNamespace(cb=kw["stream_callback"], active=True)
+            st.start_stream = st.stop_stream = st.close = lambda: None
+            st.is_active = lambda: st.active
+            _FakeCard.opened.append(st)
+            return st
+
+        def terminate(self):
+            pass
+
+
+def _marked(number, n):
+    """A 'ping' whose samples say which ping and which sample they are."""
+    x = np.empty((n, 2))
+    x[:, 0], x[:, 1] = number + 0.5, np.arange(1, n + 1) + 0.5
+    return x / 32767
+
+
+def _card_run(cb, blocks):
+    return np.frombuffer(b"".join(cb(None, 512, None, 0)[0] for _ in range(blocks)), dtype="<i2").reshape(-1, 2)
+
+
+def suite_player(n, rng):
+    had, sys.modules["pyaudio"] = sys.modules.get("pyaudio"), _FakeCard
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-5)
+    show, sys.stdout = sys.stdout, open(os.devnull, "w")
+    try:
+        for i in range(n):
+            kind = ("race", "stop", "meaning", "gone", "clock", "nan")[i % 6]
+            if kind == "race":
+                out = sa._PyAudioOut()
+                cb, blocks, go = _FakeCard.opened[-1].cb, [], [True]
+
+                def card():
+                    while go[0]:
+                        blocks.append(cb(None, 512, None, 0)[0])
+                th = threading.Thread(target=card)
+                th.start()
+                for k in range(1, 7):
+                    out.play(_marked(k, rng.randint(600, 6000)))
+                    time.sleep(rng.choice([0, 0, 0.0001, 0.0004]))
+                go[0] = False
+                th.join()
+                pcm = np.frombuffer(b"".join(blocks), dtype="<i2").reshape(-1, 2)
+                pcm = pcm[pcm[:, 0] > 0]
+                for k in np.unique(pcm[:, 0]):
+                    at = pcm[pcm[:, 0] == k][:, 1]
+                    if at[0] != 1 or np.any(np.diff(at) != 1):
+                        fail("F", i, f"ping {k} began at sample {at[0]} or had a gap")
+            elif kind == "stop":
+                out = sa._PyAudioOut()
+                cb = _FakeCard.opened[-1].cb
+                ping = sa.render_ping(rng.uniform(-180, 180), rng.uniform(0.3, 0.9))
+                out.play(ping)
+                before = _card_run(cb, rng.randint(0, 6))
+                out.stop()
+                after = _card_run(cb, 3)
+                both = np.concatenate([before, after]).astype(int)
+                usual = np.abs(np.diff(sa.to_int16(ping).astype(int), axis=0)).max()
+                if after[512:].any() or np.abs(np.diff(both, axis=0)).max() > 1.2 * usual + 2:
+                    fail("F", i, "stop() clicked or went on playing")
+            elif kind == "meaning":
+                az, pl = rng.choice([rng.uniform(-180, 180), rng.uniform(5, 16), rng.uniform(-16, -5), rng.uniform(85, 96),
+                                     rng.uniform(-96, -85)]), sa.PingPlayer(backend=object())
+                q = pl.key({"az": az, "volume": 0.5})[0]
+                if (abs(q) <= sa.AHEAD_DEG) != (abs(az) <= sa.AHEAD_DEG) or sa.is_behind(q) != sa.is_behind(az):
+                    fail("F", i, f"{az:.1f} deg is played as {q:.0f}")
+                if abs(sa.wrap(q - az)) > sa.QUANT_DEG + 1e-6 or (abs(az) > 3 and abs(az) < 177 and q * az < 0):
+                    fail("F", i, f"{az:.1f} deg moved to {q:.0f}")
+            elif kind == "gone":
+                pl, first = sa.PingPlayer(), len(_FakeCard.opened)
+                ping = {"az": rng.uniform(-90, 90), "volume": 0.6, "mode": sa.GUIDE}
+                ok = pl.play(ping)
+                _FakeCard.opened[-1].active = False
+                ok = ok and pl.play(ping) and len(_FakeCard.opened) == first + 2
+                if not ok or not _card_run(_FakeCard.opened[-1].cb, 3).any():
+                    fail("F", i, "no sound after the earphones changed")
+            else:
+                pacer, t = sa.PingPacer(), 1000.0
+                bad = float("nan")
+                jump, at = -rng.uniform(1, 9000) if kind == "clock" else 0.0, rng.randint(60, 200)
+                times = []
+                for f in range(600):
+                    now = t + f / 30 + (jump if f >= at else 0.0)
+                    tgt = {"rel_angle": 30.0, "band": rng.choice(["reach", "far"]), "dist_m": 2.0, "mode": sa.GUIDE}
+                    if kind == "nan":
+                        tgt["dist_m"] = bad
+                        if f % 7 == 0:
+                            tgt["rel_angle"] = bad
+                    p = pacer.tick(now, tgt, True)
+                    if p:
+                        times.append(f / 30)
+                        if not math.isfinite(p["az"]) or not 0 < p["volume"] <= 1:
+                            fail("F", i, f"bad ping {p}")
+                gaps = np.diff(times)
+                if len(times) < 10 or gaps.max() > 1.7 or (kind == "nan" and gaps.min() < sa.MIN_INTERVAL_S - 1e-6):
+                    fail("F", i, f"{kind}: {len(times)} pings in 20 s, gaps {gaps.min() if len(gaps) else 0:.2f} to "
+                                 f"{gaps.max() if len(gaps) else 0:.2f} s")
+            _FakeCard.opened = _FakeCard.opened[-2:]
+    finally:
+        sys.stdout.close()
+        sys.stdout = show
+        sys.setswitchinterval(interval)
+        sys.modules.pop("pyaudio")
+        if had is not None:
+            sys.modules["pyaudio"] = had
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--iterations", type=int, default=10000)
@@ -351,14 +476,14 @@ def main():
     args = ap.parse_args()
     rng = random.Random(args.seed)
     n = args.iterations
-    shares = {"A": int(n * 0.30), "B": int(n * 0.30), "C": int(n * 0.25), "D": int(n * 0.10)}
+    shares = {"A": int(n * 0.25), "B": int(n * 0.25), "C": int(n * 0.15), "D": int(n * 0.10), "F": int(n * 0.15)}
     shares["E"] = n - sum(shares.values())
     thr, fmin, bmax = _threshold()
     t0 = time.time()
     timings = {}
     for name, fn in (("A", lambda k: suite_render(k, rng)), ("B", lambda k: suite_pacing(k, rng)),
                      ("C", lambda k: suite_listener(k, rng, thr)), ("D", lambda k: suite_guide(k, rng)),
-                     ("E", lambda k: suite_voice(k, rng))):
+                     ("E", lambda k: suite_voice(k, rng)), ("F", lambda k: suite_player(k, rng))):
         s = time.time()
         before = len(failures)
         out = fn(shares[name])
@@ -366,8 +491,8 @@ def main():
     total = sum(shares.values())
     print(f"Spatial sound stress test: {total} cases, seed {args.seed}, {time.time() - t0:.1f} s")
     print(f"  front/behind brightness: front >= {fmin:.0f} Hz, behind <= {bmax:.0f} Hz, threshold {thr:.0f} Hz")
-    labels = {"A": "render", "B": "pacing", "C": "listener", "D": "guide", "E": "voice"}
-    for k in "ABCDE":
+    labels = {"A": "render", "B": "pacing", "C": "listener", "D": "guide", "E": "voice", "F": "player"}
+    for k in "ABCDEF":
         secs, nf, out = timings[k]
         extra = f", slowest convergence {out + 1} pings" if k == "C" and out is not None else \
             (f", ping frames {out}" if k == "D" else "")

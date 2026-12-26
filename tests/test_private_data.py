@@ -28,6 +28,11 @@ ALLOWED = {
     "site/img/desktop_memory.png",
     "site/img/desktop_sos.png",
     "site/img/mobile_overview.png",
+    # The dashboard's own mouse pointer (a drawn arrow).
+    "portal/static/img/cursor-arrow.png",
+    "portal/static/img/cursor-arrow@2x.png",
+    "portal/static/img/cursor-press.png",
+    "portal/static/img/cursor-press@2x.png",
 }
 
 

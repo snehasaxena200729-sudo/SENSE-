@@ -221,6 +221,7 @@ def run_clip(path, frames, questions, tag):
 SUITES = ["tests", "ocr", "whereabouts", "changes", "mapping", "guardian", "upi", "sos", "portal",
           "interactive", "personal", "lostfound", "reminders", "diary"]      # <name>/tests, or tests/ itself
 STRESS = [["stress_interactive.py"], ["stress_personal.py"], ["stress_navigation.py"], ["stress_upi_guard.py"],
+          ["stress_upi_pay.py"], ["stress_spatial_audio.py"], ["stress_new_features.py"], ["stress_dashboard.py"],
           ["stress_reminders.py"], ["stress_diary.py"], ["accuracy_report.py"],
           ["stress_detection.py", "--logic-only"]]
 ALONE = [["stress_multilingual.py"]]     # checks a 5 ms limit, which only means something on a quiet computer

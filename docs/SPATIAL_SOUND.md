@@ -55,19 +55,20 @@ Pings are cached at 5° steps (people can't hear finer than about 1–2° ahead 
 ## The 10,000 test cases
 
 ```bash
-python tools/stress_spatial_audio.py            # 10,000 cases, about 20 s
-python -m unittest tests.test_spatial_audio     # 24 unit tests
+python tools/stress_spatial_audio.py            # 10,000 cases, about a minute
+python -m unittest tests.test_spatial_audio     # unit tests
 ```
 
 | Suite | Cases | Checks on every case |
 | --- | --- | --- |
-| A Render | 3,000 | finite, no clipping, no click; louder ear and first ear on the item's side; time difference = Woodworth ±1 sample; behind duller than its front mirror; ahead = 2 bursts, else 1 |
-| B Pacing | 3,000 | random 20 s timelines with speech / hazards blocking: never a ping while blocked or < 0.35 s after speech, no direction, or switched off; gaps ≥ the interval; closer = faster and louder |
-| C Listener | 2,500 | a simulated listener that hears **only the samples** (cross-correlation for time, brightness for behind), turns with ±25 % error and ±4° noise; item anywhere, including behind; must face it (±10°) within 12 pings. Slowest: 5–6 pings |
+| A Render | 2,500 | finite, no clipping, no click; louder ear and first ear on the item's side; time difference = Woodworth ±1 sample; behind duller than its front mirror; ahead = 2 bursts, else 1 |
+| B Pacing | 2,500 | random 20 s timelines with speech / hazards blocking: never a ping while blocked or < 0.35 s after speech, no direction, or switched off; gaps ≥ the interval; closer = faster and louder |
+| C Listener | 1,500 | a simulated listener that hears **only the samples** (cross-correlation for time, brightness for behind), turns with ±25 % error and ±4° noise; item anywhere, including behind; must face it (±10°) within 12 pings. Slowest: 5–6 pings |
 | D Guide | 1,000 | real `FindGuide` sessions, noisy and missed detections, drifting heading: ping on the true side, "guide" while seen, "memory" while remembered, none when nothing is known |
-| E Voice | 500 | "pings off / on" in many wordings; "find my phone", "stop looking", "turn on the light" never toggle pings |
+| E Voice | 1,000 | "pings off / on" in many wordings; "find my phone", "stop looking", "turn on the light" never toggle pings; Hindi and Hinglish too; questions and "don't turn off" are not orders |
+| F Player | 1,500 | pings, stops and new pings at random moments while the sound card asks for samples: no click, no lost start, silent soon after a stop, opens again when the earphones went away |
 
-Result on seeds 0–3: 10,000 / 10,000 passed each time.
+Result on seeds 1–3 (24 Dec): 10,000 / 10,000 passed each time.
 
 **Full app, headless:** `python tools/spatial_sound_e2e.py` runs the real `sense_master.py` loop on
 synthetic clips (fake YOLO, no camera) and records every ping. Bottle on the left → all pings from
@@ -76,6 +77,7 @@ where SENSE spoke. 5 / 5 pass.
 
 ## Limits (say these in a demo)
 
+- Connect the earphones **before** starting SENSE. If the sound output stops, SENSE opens it again at the next ping.
 - Needs **earphones** (or headphones). Laptop speakers are too close together for left/right.
 - Front/back comes from brightness, which takes a few pings to learn.
 - Height is ignored, as in the spoken guidance.
