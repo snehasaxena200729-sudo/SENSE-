@@ -2,7 +2,7 @@
 frame_pick.py - give the detector better pictures in the two conditions where
 tools/stress_detection.py measured it failing most (18 Dec): motion blur
 (25% of objects found, against 53% in a sharp picture) and dark rooms (30%).
-Both are off by default.
+All are off by default. StillSkip, below, saves work instead.
 
 SharpPicker  (SENSE_SHARP_PICK=on)
     Without an NVIDIA card (hardware.py; with one, YOLO looks at every frame),
@@ -25,6 +25,15 @@ LowLight  (SENSE_LOWLIGHT=on)
     Only while still (averaging a moving picture smears it), only when the
     frame is dark, and the crops SENSE keeps (colour, faces) still come from
     the real frame.
+
+StillSkip  (SENSE_STILL_SKIP=on)
+    While the camera is still SENSE runs YOLO on every frame, even when nothing in
+    the picture changes. StillSkip leaves out runs while the picture looks the same
+    as the one YOLO last saw. It compares small grey copies in 8x8 blocks, so
+    something small or slow still counts as a change. YOLO always runs
+    for SETTLE_RUNS frames after a change (names need several frames to settle), at
+    least every REFRESH_S, and on every frame while a person is in view or SENSE is
+    busy with something that needs fresh boxes. Numbers: docs/OBJECT_SPEED.md.
 """
 import os
 from collections import deque
@@ -109,3 +118,41 @@ class LowLight:
             lut = np.clip(((np.arange(256) / 255.0) ** g) * 255, 0, 255).astype(np.uint8)
             out = cv2.LUT(out, lut)
         return out
+
+
+class StillSkip:
+    SIZE = (320, 176)      # small copy, a multiple of BLOCK
+    BLOCK = 8
+    CHANGE = 5.0           # grey levels one block may differ (sensor noise averages out to < 1)
+    SETTLE_RUNS = 15       # sense_master keeps the last 15 votes per track
+    REFRESH_S = 0.5        # answers count a sighting as "now" for 1.2 s (interactive/config.py)
+
+    def __init__(self, enabled=None):
+        self.enabled = _on("SENSE_STILL_SKIP") if enabled is None else enabled
+        self.seen = None          # small copy of the last picture YOLO looked at
+        self.settled = 0          # runs in a row on an unchanged picture
+        self.last_run = -1e9
+
+    def _changed(self, small):
+        if self.seen is None:
+            return True
+        d = small - self.seen
+        d -= np.median(d)         # the camera's exposure drifts a little all the time
+        h, w = small.shape
+        blocks = d.reshape(h // self.BLOCK, self.BLOCK, w // self.BLOCK, self.BLOCK).mean(axis=(1, 3))
+        return float(np.abs(blocks).max()) > self.CHANGE
+
+    def skip(self, gray, stable, now, busy=False):
+        """True when YOLO can be left out on this frame. Call it only for frames YOLO would run on."""
+        if not self.enabled:
+            return False
+        if not stable or busy:
+            self.seen, self.settled = None, 0
+            return False
+        small = cv2.resize(gray, self.SIZE, interpolation=cv2.INTER_AREA).astype(np.float32)
+        changed = self._changed(small)
+        if not changed and self.settled >= self.SETTLE_RUNS and now - self.last_run < self.REFRESH_S:
+            return True
+        self.settled = 0 if changed else self.settled + 1
+        self.seen, self.last_run = small, now
+        return False

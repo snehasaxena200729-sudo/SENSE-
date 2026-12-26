@@ -122,6 +122,7 @@ SENSE also speaks **on its own**:
 | `multilingual_tts.py` | **Hindi / Hinglish answers** with the macOS voice Lekha. Anything it cannot translate, and everything when Lekha is missing, is spoken in English |
 | `language_config.py` | The `voice_language` setting (english / hindi / hinglish) and the Whisper model for Hindi |
 | `hardware.py` | **Uses the computer it is on:** bigger models and every-frame detection with an NVIDIA card, the small models without one |
+| `fast_objects.py`, `tools/speed_objects.py` | **Faster object finding:** the same YOLOv8s on the computer's fast engine, used only after it passed a check there ([docs/OBJECT_SPEED.md](docs/OBJECT_SPEED.md)) |
 | `latest_frame.py` | **Newest picture first.** Reads a live camera on its own thread, so SENSE never works through a queue of old pictures |
 | `speech_worker.py` | **Windows voice kept ready,** so a sentence starts about 25 ms after SENSE decides to say it instead of 300 ms |
 | `spatial.py` | **World-anchored directions** (stored angle + heading), turn instructions, nearby-object relations |
