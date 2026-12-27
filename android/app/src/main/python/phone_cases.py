@@ -299,7 +299,7 @@ def _question(rng, plan):
     return [(" ".join(rng.sample(words, rng.randint(2, 6))), ".")]
 
 
-def questions(count, first=0, wait_s=900):
+def questions(count, first=0, wait_s=1500):
     """Asks the running SENSE. Its own main loop answers, a few cases with each camera picture."""
     import re
 
@@ -330,9 +330,10 @@ def questions(count, first=0, wait_s=900):
     try:
         end = time.time() + wait_s
         while done[0] < first + count and time.time() < end:
+            before = phone_sense.status["loops"]
             program.voice_queue.put(("text", token))
-            before = done[0]
-            while done[0] == before and time.time() < end:
+            # SENSE looks at two new pictures before the next few questions, as it does when a person asks
+            while phone_sense.status["loops"] < before + 2 and time.time() < end:
                 time.sleep(0.01)
     finally:
         program.answer_voice_query = answer
