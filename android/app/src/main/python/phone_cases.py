@@ -48,7 +48,8 @@ class _Walk:
 
 
 def _box(angle, height):
-    x = (angle / 65.0 + 0.5) * W
+    import spatial
+    x = (angle / spatial.CAMERA_FOV_DEG + 0.5) * W                       # the view of this phone's lens, once SENSE knows it
     return (x - height * 0.2, H - height, x + height * 0.2, H)
 
 
