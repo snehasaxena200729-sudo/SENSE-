@@ -14,6 +14,10 @@
     <string name="failed">SENSE could not start. Please close the app and open it again.</string>
     <string name="hanging">SENSE is not answering. Please stop walking.</string>
     <string name="crashed">SENSE stopped by itself. Please stop walking. I am trying to open it again.</string>
+    <string name="crashed_twice">SENSE stopped by itself again. Please do not walk with it now, and ask someone to share the page on the screen.</string>
+    <string name="report_title">SENSE closed by itself</string>
+    <string name="report_words">Please share this page, so that the fault can be fixed. It is the phone\'s technical log, with no pictures. It can contain sentences that SENSE said, so look through it first.</string>
+    <string name="report_share">Share what went wrong</string>
     <string name="sense_screen">SENSE is on. Double tap to speak. Double tap and hold to change the language.</string>
     <string name="speed">Looks at %1$.1f pictures a second</string>
     <string name="back_again">Go back once more to turn SENSE off.</string>

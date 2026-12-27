@@ -25,6 +25,8 @@ import app.sense.Look.button
 import app.sense.Look.dp
 import app.sense.Look.fit
 import app.sense.Look.words
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
 import kotlin.concurrent.thread
 
 /** The first screen: one big SENSE button for the blind user, a small one for the guardian. */
@@ -45,6 +47,15 @@ class HomeActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (App.broken) {
+            if (intent.getBooleanExtra(TRY_AGAIN, false)) {
+                App.broken = false
+                if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
+            } else {
+                Crash.open(this)
+                return finish()
+            }
+        }
         val circle = Button(this).apply {
             text = getString(R.string.app_name)
             textSize = 44f
@@ -81,7 +92,7 @@ class HomeActivity : AppCompatActivity() {
         when {
             SenseService.running != null || intent.getBooleanExtra(AT_ONCE, false) -> openSense()
             savedInstanceState == null -> {
-                voice = Voice(this)
+                voice = Crash.safely(this, "voice") { Voice(this) }
                 thread { voice?.let { if (it.waitUntilReady()) it.say(getString(R.string.welcome), "en", 1.0) } }
                 main.postDelayed(begin, WAIT_MS)
             }
@@ -137,6 +148,7 @@ class HomeActivity : AppCompatActivity() {
 
     companion object {
         const val AT_ONCE = "at once"
+        const val TRY_AGAIN = "try again"
         const val WAIT_MS = 7000L
     }
 }

@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Binder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 
 /**
@@ -16,6 +17,7 @@ class GuardService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var voice: Voice? = null
     private var life: IBinder? = null
+    private var lastCrash = -120_000L
     private val ended = IBinder.DeathRecipient { main.post(::crashed) }
 
     override fun onBind(intent: Intent): IBinder {
@@ -39,6 +41,12 @@ class GuardService : Service() {
         life = null
         Log.e(SenseService.TAG, "SENSE ended by itself")
         PhoneBridge.buzz(this, longArrayOf(0, 600, 200, 600, 200, 600))
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastCrash < 120_000) {                // twice: opening it again does not help
+            voice?.say(getString(R.string.crashed_twice), "en", 1.0)
+            return Crash.open(this)
+        }
+        lastCrash = now
         voice?.say(getString(R.string.crashed), "en", 1.0)
         try {
             startActivity(Intent(this, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

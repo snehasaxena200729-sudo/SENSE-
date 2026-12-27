@@ -24,7 +24,7 @@ class Motion(context: Context) : SensorEventListener {
 
     fun start(mayCountSteps: Boolean) {
         turning?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
-        if (mayCountSteps && walking != null && sensors.registerListener(this, walking, SensorManager.SENSOR_DELAY_FASTEST)) {
+        if (mayCountSteps && walking != null && sensors.registerListener(this, walking, SensorManager.SENSOR_DELAY_NORMAL)) {
             steps = 0
         }
     }

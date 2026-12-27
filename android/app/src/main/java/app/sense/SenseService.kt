@@ -74,10 +74,13 @@ class SenseService : LifecycleService() {
         awake = getSystemService(PowerManager::class.java)!!.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sense:warnings")
         awake.acquire()
         voice = Voice(this)
-        motion = Motion(this).apply { start(allowed(Manifest.permission.ACTIVITY_RECOGNITION) || Build.VERSION.SDK_INT < 29) }
+        motion = Motion(this)
+        Crash.safely(this, "motion sensors") {
+            motion.start(allowed(Manifest.permission.ACTIVITY_RECOGNITION) || Build.VERSION.SDK_INT < 29)
+        }
         ears = Ears(this, ::beep, ::heard)
-        guard()
-        headsetButton()
+        Crash.safely(this, "guard", ::guard)
+        Crash.safely(this, "earphone button", ::headsetButton)
         startCamera()
         thread(name = "SENSE", priority = Thread.MAX_PRIORITY, block = ::runSense)
         main.postDelayed(watchdog, 2000)
@@ -118,7 +121,7 @@ class SenseService : LifecycleService() {
             sense.callAttr("run", phone, Files.folder(this).path, focalRatio())       // until stop()
             phone.close()
         } catch (e: Throwable) {
-            Log.e(TAG, "SENSE did not start", e)
+            Crash.safely(this, "SENSE") { throw RuntimeException("SENSE did not start", e) }
             lastError = e.toString()
             voice.say(getString(R.string.failed), "en", 1.0)
             Thread.sleep(6000)
@@ -308,7 +311,7 @@ class SenseService : LifecycleService() {
         } catch (e: IllegalStateException) {
             Log.w(TAG, "guard", e)
         }
-        unbindService(toGuard)
+        Crash.safely(this, "guard") { unbindService(toGuard) }
         ears.stop()
         motion.stop()
         buttons?.release()

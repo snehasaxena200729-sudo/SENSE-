@@ -45,6 +45,8 @@
         <activity android:name=".GuardianActivity" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity android:name=".CheckActivity" android:screenOrientation="portrait" />
+        <activity android:name=".ReportActivity" android:process=":report" android:launchMode="singleTask"
+            android:taskAffinity="" android:excludeFromRecents="false" />
         <activity android:name=".ShareActivity" android:exported="true" android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>

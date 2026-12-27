@@ -86,7 +86,7 @@ class CheckActivity : AppCompatActivity() {
             step("SENSE's own checks") {
                 Python.getInstance().getModule("sense_phone").callAttr("check").toString()
             }
-            report.append("Finished.\n")
+            report.append(Crash.report(this)).append("Finished.\n")
             runOnUiThread {
                 result.text = report
                 start.isEnabled = true

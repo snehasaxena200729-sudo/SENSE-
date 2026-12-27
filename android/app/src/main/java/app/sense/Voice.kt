@@ -54,12 +54,23 @@ class Voice(private val context: Context) {
     /** Not on the main thread: Android answers there. */
     fun waitUntilReady(): Boolean = ready.await(10, TimeUnit.SECONDS) && works
 
-    fun has(language: String) = works && tts.isLanguageAvailable(locale(language)) >= TextToSpeech.LANG_AVAILABLE
+    fun has(language: String) = try {
+        works && tts.isLanguageAvailable(locale(language)) >= TextToSpeech.LANG_AVAILABLE
+    } catch (e: Exception) {
+        false
+    }
 
     private fun locale(language: String) = if (language == "hi") Locale("hi", "IN") else Locale("en", "IN")
 
     /** The best voice of this language that is stored on the phone, so speech never waits for the internet. */
-    private fun pick(language: String) {
+    private fun pick(language: String) = try {
+        choose(language)
+    } catch (e: Exception) {                    // some phones' own voice engines answer with nothing
+        Log.w("Sense", "choosing a voice", e)
+        Unit
+    }
+
+    private fun choose(language: String) {
         val locale = locale(language)
         if (tts.setLanguage(locale) < TextToSpeech.LANG_AVAILABLE) tts.setLanguage(Locale.ENGLISH)
         val now = tts.voice
@@ -67,7 +78,7 @@ class Voice(private val context: Context) {
         val all = try { tts.voices } catch (e: Exception) { null } ?: return
         all.filter {
             it.locale == locale && !it.isNetworkConnectionRequired &&
-                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features
+                it.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
         }.maxByOrNull(TtsVoice::getQuality)?.let { tts.voice = it }
     }
 
@@ -80,7 +91,12 @@ class Voice(private val context: Context) {
         }
         tts.setSpeechRate(rate.toFloat().coerceIn(0.5f, 3f))
         speaking[id] = SystemClock.elapsedRealtime() + 4000 + 150L * text.length    // if Android never answers
-        if (tts.speak(text, TextToSpeech.QUEUE_ADD, null, id.toString()) != TextToSpeech.SUCCESS) {
+        val taken = try {
+            tts.speak(text, TextToSpeech.QUEUE_ADD, null, id.toString())
+        } catch (e: Exception) {
+            TextToSpeech.ERROR
+        }
+        if (taken != TextToSpeech.SUCCESS) {
             Log.w("Sense", "no voice for: $text")
             speaking.remove(id)
         }
