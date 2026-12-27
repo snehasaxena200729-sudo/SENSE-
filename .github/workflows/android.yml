@@ -69,13 +69,13 @@ jobs:
           ./gradlew --no-daemon assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/SENSE-1.2.${{ github.run_number }}.apk"
           ls -la "$RUNNER_TEMP"/*.apk
-          keytool -list -keystore ~/.android/debug.keystore -storepass android | grep -i sha
+          # The file itself must carry this signature, or the next version can't be installed over it
+          signer=$("$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "$RUNNER_TEMP"/SENSE-*.apk)
+          echo "$signer"
+          echo "$signer" | grep -qi 8b6f18d71d387c2987555fe12b27eee386918e90e7ea3ed4da2e5f2197e31862
       - uses: actions/upload-artifact@v7
         if: matrix.api == 34
         with: {path: "${{ runner.temp }}/SENSE-1.2.${{ github.run_number }}.apk", archive: false}     # no zip: a phone opens it at once
-      - name: Fetch version 1.1, to install over it
-        env: {GH_TOKEN: "${{ github.token }}"}
-        run: gh run download 52083629042 -R "$GITHUB_REPOSITORY" -n SENSE-app -D "$RUNNER_TEMP/old" || echo "not there any more"
       - name: Build it again for the emulator
         working-directory: android
         run: ./gradlew --no-daemon -Pabis=x86_64 assembleDebug assembleDebugAndroidTest

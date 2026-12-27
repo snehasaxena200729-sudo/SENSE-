@@ -190,6 +190,7 @@ class PhoneTest {
             Thread.sleep(5000)
             Log.i(TAG, "SENSE looks at ${(state().getInt("loops") - from) / 5.0} pictures a second here")
             assertFalse(said().toString(), said().first().contains("Face recognition is off"))
+            until(30) { state().getInt("loops") > from + 12 }             // a slow emulator needs time to be sure
             ask("what do you see", "4 people")
 
             showing = "asha"

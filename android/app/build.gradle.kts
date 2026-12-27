@@ -30,6 +30,10 @@ android {
         // arm64-v8a = phones. The CI emulator is a PC, so it adds x86_64.
         ndk { abiFilters += (findProperty("abis") as String? ?: "arm64-v8a").split(",") }
     }
+    // Android installs a new version over the old one only if both carry the same signature. Without this line Gradle
+    // may look for the key in another folder ($XDG_CONFIG_HOME) and make a new one for each build.
+    val key = File(System.getProperty("user.home"), ".android/debug.keystore")
+    if (key.exists()) signingConfigs.getByName("debug") { storeFile = key }
     buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
