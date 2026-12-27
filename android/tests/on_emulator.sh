@@ -58,7 +58,7 @@ if ! adb shell getprop ro.product.cpu.abilist | grep -q arm64; then echo "this e
 elif adb install -r "$(ls "$RUNNER_TEMP"/SENSE-*.apk)"; then echo "OK: the phone's file installs over another build"
 else echo "FAILED: the phone's file does not install over another build"; failed=1; fi
 
-echo "== pictures"
+log | grep "graphics chip" ; echo "== pictures"
 pip install -q pillow
 python - <<'P'
 import base64, glob, io

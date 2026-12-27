@@ -9,7 +9,7 @@ import com.chaquo.python.android.AndroidPlatform
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
-        // The small processes (":guard", ":report") need no Python.
+        // The small processes (":guard", ":trial", ":report") need no Python.
         if (getProcessName() != packageName) return
         Crash.watch(this)
         broken = Crash.startsBadly(this)

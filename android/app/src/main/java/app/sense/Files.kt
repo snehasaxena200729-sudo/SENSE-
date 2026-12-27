@@ -17,10 +17,9 @@ object Files {
         val done = File(context.filesDir, "unpacked")
         val version = BuildConfig.VERSION_CODE.toString()
         if (done.exists() && done.readText() == version) return
-        for (name in FACES_AND_ROOMS + "yolov8s.onnx" + "yolov8n-oiv7.onnx") copy(context, name, "models/$name")
+        for (name in FACES_AND_ROOMS + "yolov8s.onnx" + "yolov8n-oiv7.onnx" + "yolov8s.tflite") copy(context, name, "models/$name")
         copy(context, "eng.traineddata", "tessdata/eng.traineddata")
-        File(context.filesDir, "models/yolov8s.tflite").delete()    // of older versions
-        File(context.filesDir, "speech").deleteRecursively()
+        File(context.filesDir, "speech").deleteRecursively()        // version 1.2.17 kept a second copy here
         done.writeText(version)
     }
 

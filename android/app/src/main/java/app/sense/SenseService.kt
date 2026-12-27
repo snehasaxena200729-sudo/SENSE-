@@ -268,10 +268,15 @@ class SenseService : LifecycleService() {
                     PhoneBridge.buzz(this@SenseService, longArrayOf(0, 600, 200, 600))
                     voice.say(getString(R.string.hanging), "en", 1.0)
                 } else if (now - hangingSince > 20_000) {
+                    if (TrialService.ms(this@SenseService) != null) TrialService.forbid(this@SenseService)
                     Process.killProcess(Process.myPid())        // the guard says so and starts SENSE again
                 }
             } else {
                 hangingSince = 0L
+            }
+            if (!speedDecided && looks() > 20) {               // SENSE runs: now there is time to try the graphics chip
+                TrialService.start(this@SenseService)
+                bridge?.let { b -> if (TrialService.result(this@SenseService) != null) speedUp(b) }
             }
             bridge?.looked?.let { looked ->
                 val speed = (looked - lookedBefore) * 1000.0 / (now - lookedAt)
@@ -291,6 +296,18 @@ class SenseService : LifecycleService() {
         }
     }
     private fun looks() = bridge?.looked ?: 0
+    @Volatile private var speedDecided = false
+    private var speedingUp = false
+
+    /** Starting the graphics chip takes seconds, so it does not keep the user's questions waiting. */
+    private fun speedUp(bridge: PhoneBridge) {
+        if (speedingUp) return
+        speedingUp = true
+        thread(name = "graphics chip") {
+            speedDecided = bridge.speedUp()
+            main.post { speedingUp = false }
+        }
+    }
     private var lookedBefore = 0
     private var lookedAt = 0L
     private var lookedLast = 0

@@ -34,7 +34,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr fonts-dejavu-core > /dev/null
           pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
-          pip install -q ultralytics onnx onnxslim lap pillow piper-tts onnxruntime onnx_ir
+          pip install -q ultralytics onnx onnxslim lap pillow piper-tts onnxruntime onnx_ir "litert-torch>=0.11.0"
           python tools/export_phone_models.py
           mkdir photos && cp "$(python -c 'from ultralytics.utils import ASSETS; print(ASSETS)')"/*.jpg photos/
       - uses: actions/setup-python@v7       # the Python version inside the app

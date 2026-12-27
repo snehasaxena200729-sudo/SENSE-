@@ -5,7 +5,8 @@ import android.util.Log
 import java.nio.ByteBuffer
 
 /** An object model with its picture work. SENSE's camera pictures are 3:4, so the model gets exactly that shape. */
-class Finder(names: List<String>, private val engine: Engine) : AutoCloseable {
+class Finder(names: List<String>, private val careful: () -> Engine, private var fast: Engine? = null) : AutoCloseable {
+    private var engine: Engine = fast ?: careful()
     private val yolo = Yolo(names, WIDTH, HEIGHT)
 
     /** Objects in an upright picture. */
@@ -13,7 +14,15 @@ class Finder(names: List<String>, private val engine: Engine) : AutoCloseable {
     fun look(rgba: ByteArray, width: Int, height: Int, minScore: Float): List<Detection> {
         if (width == WIDTH && height == HEIGHT) yolo.prepared(rgba)
         else yolo.prepare(ByteBuffer.wrap(rgba), width, height, width * 4, 0)
-        return engine.run(yolo.input) { yolo.read(it, minScore) }
+        return try {
+            engine.run(yolo.input) { yolo.read(it, minScore) }
+        } catch (e: Exception) {
+            if (fast == null) throw e
+            Log.e(SenseService.TAG, "the graphics chip failed, going on with the processor", e)
+            fast = null
+            engine = careful()
+            engine.run(yolo.input) { yolo.read(it, minScore) }
+        }
     }
 
     /** x1, y1, x2, y2, score, class number for every object. */
@@ -25,6 +34,14 @@ class Finder(names: List<String>, private val engine: Engine) : AutoCloseable {
             out[6 * i + 4] = d.score; out[6 * i + 5] = d.cls.toFloat()
         }
         return out
+    }
+
+    /** Changes to the graphics chip between two pictures. */
+    @Synchronized
+    fun speedUp(engine: Engine) {
+        this.engine.close()
+        this.engine = engine
+        fast = engine
     }
 
     /** Milliseconds for one picture, the middle one of [n]. */
@@ -48,6 +65,9 @@ class Finder(names: List<String>, private val engine: Engine) : AutoCloseable {
         fun onnx(context: Context, model: String, xnnpack: Boolean): Engine =
             OnnxEngine(Files.model(context, model), WIDTH, HEIGHT, xnnpack)
 
+        fun graphics(context: Context): Engine =
+            LiteEngine(Files.model(context, "yolov8s.tflite"), WIDTH, HEIGHT, gpu = true)
+
         /** Two ways to calculate the same on the processor: is XNNPACK the faster one here? Measured once per app version. */
         fun xnnpack(context: Context): Boolean {
             val saved = context.getSharedPreferences("phone", Context.MODE_PRIVATE)
@@ -56,15 +76,19 @@ class Finder(names: List<String>, private val engine: Engine) : AutoCloseable {
                 val names = Files.names(context, "coco.txt")
                 val (normal, other) = listOf(false, true).map { x ->
                     try {
-                        Finder(names, onnx(context, "yolov8s.onnx", x)).use { it.speed(5) }
+                        Finder(names, { onnx(context, "yolov8s.onnx", x) }).use { it.speed(5) }
                     } catch (e: Exception) {
                         Double.MAX_VALUE
                     }
                 }
                 Log.i(SenseService.TAG, "one picture: normal $normal ms, XNNPACK $other ms")
-                saved.edit().putBoolean(key, other < normal).apply()
+                saved.edit().putBoolean(key, other < normal).putFloat("ms", minOf(normal, other).toFloat()).apply()
             }
             return saved.getBoolean(key, false)
         }
+
+        /** Milliseconds a picture on the processor, from [xnnpack]. */
+        fun processorMs(context: Context) =
+            context.getSharedPreferences("phone", Context.MODE_PRIVATE).getFloat("ms", Float.MAX_VALUE)
     }
 }

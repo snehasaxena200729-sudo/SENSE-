@@ -72,8 +72,9 @@ class PhoneTest {
         val names = Files.names(app, "coco.txt")
         val photo = picture("photo.png")
         val expected = JSONArray(tests.context.assets.open("expected.json").bufferedReader().readText())
-        for (xnnpack in listOf(false, true)) {
-            Finder.onnx(app, "yolov8s.onnx", xnnpack).use { engine ->
+        for (make in listOf({ Finder.onnx(app, "yolov8s.onnx", false) }, { Finder.onnx(app, "yolov8s.onnx", true) },
+            { LiteEngine(Files.model(app, "yolov8s.tflite"), Finder.WIDTH, Finder.HEIGHT, gpu = false) })) {
+            make().use { engine ->
                 for (rotation in listOf(0, 90, 180, 270)) {
                     val yolo = Yolo(names, Finder.WIDTH, Finder.HEIGHT)
                     val camera = asCamera(photo, rotation)
