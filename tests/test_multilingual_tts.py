@@ -609,9 +609,9 @@ class SenseMasterHooks(unittest.TestCase):
 
     def test_normalising_runs_before_sos_and_everything_else(self):
         body = _function("answer_voice_query")
-        self.assertLess(body.index("multilingual_commands.normalise("),
+        self.assertLess(body.index("hindi_translate.question("),
                         body.index("answers.is_sos_command(user_text)"))
-        self.assertLess(body.index("multilingual_commands.normalise("),
+        self.assertLess(body.index("hindi_translate.question("),
                         body.index("ocr.handle_command(user_text"))
 
     def _run_speak(self, lang, popen_fails_for=None, voices=WITH_LEKHA, platform="darwin"):
@@ -646,8 +646,12 @@ class SenseMasterHooks(unittest.TestCase):
                 return tts.english_command(text, rate, platform=platform)
 
             @staticmethod
-            def say_command(text, rate, lang, english_voice=None):
-                return tts.say_command(text, rate, lang, voices, english_voice=english_voice, platform=platform)
+            def say_command(text, rate, lang, english_voice=None, translated=None):
+                return tts.say_command(text, rate, lang, voices, english_voice=english_voice, platform=platform,
+                                       translated=translated)
+
+            HINDI_VOICE = tts.HINDI_VOICE
+            catalog = voices
 
         class FakeAudio:
             @staticmethod
@@ -666,7 +670,8 @@ class SenseMasterHooks(unittest.TestCase):
         import answers
         ns = {"memory_db": FakeDB, "answers": answers, "subprocess": FakeSub, "multilingual_tts": FakeTTS,
               "platform_audio": FakeAudio, "language_config": lc, "speech_rate": 190,
-              "speech_process": None, "print": lambda *a, **k: None}
+              "speech_process": None, "waiting_reply": None, "time": __import__("time"),
+              "hindi_translate": __import__("hindi_translate"), "print": lambda *a, **k: None}
         exec(_function("speak"), ns)
         ns["speak"]("Stairs ahead")
         return calls, settings

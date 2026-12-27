@@ -128,7 +128,7 @@ class RealListener(unittest.TestCase):
             "LISTEN_START_TIMEOUT_S": 1, "LISTEN_MAX_PHRASE_S": 1, "whisper_prompt": "",
             "language_config": FakeLanguageConfig(), "hindi_whisper": Nothing(),
             "WHISPER_JUNK": set(), "multilingual_commands": type("M", (), {"is_junk": staticmethod(lambda t: False)}),
-            "is_listening": False, "answers": __import__("answers"),
+            "is_listening": False, "answers": __import__("answers"), "hindi_translate": Nothing(),
         }
         exec(_function("listen_in_background"), ns)  # noqa: S102 - our own source
         ns["listen_in_background"]()

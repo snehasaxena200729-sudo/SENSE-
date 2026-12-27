@@ -112,6 +112,10 @@ OBJECTS = {
     "dog":     ("kutta", "कुत्ता"),
     "cat":     ("billi", "बिल्ली"),
     "plant":   ("paudha", "पौधा"),
+    "wallet":  ("wallet", "purse", "batua", "वॉलेट", "पर्स", "बटुआ"),
+    "charger": ("charger", "चार्जर"),
+    "umbrella": ("umbrella", "chhata", "chhatri", "chata", "छाता", "छतरी"),
+    "watch":   ("ghadi", "घड़ी"),
 }
 PEOPLE_WORDS = _keys("log", "logon", "aadmi", "admi", "vyakti", "insaan", "insan", "people", "person",
                      "लोग", "लोगों", "आदमी", "व्यक्ति", "इंसान")
@@ -119,7 +123,8 @@ PLURAL = {"phone": "phones", "bottle": "bottles", "keys": "keys", "chair": "chai
           "door": "doors", "bag": "bags", "bed": "beds", "shoes": "shoes", "glasses": "glasses",
           "cup": "cups", "book": "books", "laptop": "laptops", "remote": "remotes", "mouse": "mice",
           "stairs": "stairs", "couch": "couches", "tv": "tvs", "dog": "dogs", "cat": "cats",
-          "plant": "plants"}
+          "plant": "plants", "wallet": "wallets", "charger": "chargers", "umbrella": "umbrellas",
+          "watch": "watches"}
 # compound names Whisper hears often: "paani ki botal" = "water bottle"
 QUALIFIERS = {"water": _keys("pani", "paani", "पानी"), "medicine": _keys("dawai", "davai", "dava", "dawa",
                                                                           "दवाई", "दवा")}
@@ -132,13 +137,20 @@ for _en, _variants in OBJECTS.items():
 MY = _keys("mera", "meri", "mere", "apna", "apni", "apne", "my", "मेरा", "मेरी", "मेरे", "अपना", "अपनी", "अपने")
 WHERE = _keys("kahan", "kaha", "kahaan", "kidhar", "kaha", "where", "कहाँ", "कहां", "कहा", "किधर")
 FIND = _keys("dhundo", "dhoondo", "dhundho", "dhoondho", "dhundh", "dhundna", "dhoondhna", "dhundhna",
-             "dhundiye", "dhundne", "dhoondhne", "dhundhne", "dhoondne", "khojo", "khoj", "talaash", "talash", "find",
+             "dhundiye", "dhundne", "dhoondhne", "dhundhne", "dhoondne", "dhoond", "khojo", "khoj", "talaash", "talash", "find",
              "ढूंढो", "ढूँढो", "ढूंढ", "ढूंढिए", "ढूंढना", "ढूंढने", "खोजो", "खोज", "तलाश")
-HELP = _keys("madad", "maddad", "sahayata", "sahayta", "help", "मदद", "सहायता")
+HELP = _keys("madad", "maddad", "madat", "sahayata", "sahayta", "help", "मदद", "मदत", "सहायता", "हेल्प")
 SOS_ALWAYS = _keys("bachao", "bachaao", "bachaiye", "khatra", "emergency", "sos",
-                   "बचाओ", "बचाइए", "ख़तरा", "खतरा", "इमरजेंसी")
+                   "aapatkaal", "aapatkal", "बचाओ", "बचाइए", "बचाइये", "ख़तरा", "खतरा", "इमरजेंसी", "इमर्जेंसी",
+                   "एमरजेंसी", "आपातकाल", "एसओएस")
+# "main khatre mein hoon" / "meri jaan khatre mein hai": see _in_danger()
+IN_DANGER = _keys("khatre", "खतरे", "ख़तरे")
+DANGER = IN_DANGER | _keys("khatra", "khatarnak", "ख़तरा", "खतरा", "खतरनाक", "ख़तरनाक")
+WE = _keys("main", "mai", "hum", "mujhe", "hame", "hamein", "jaan", "jan", "मैं", "हम", "मुझे", "हमें", "जान")
+SAVE = _keys("bacha", "बचा")
+SAVE_ME = _keys("lo", "lijiye", "lijie", "dijiye", "do", "लो", "लीजिए", "लीजिये", "दीजिए", "दीजिये", "दो")
 WHAT = _keys("kya", "kyaa", "what", "क्या")
-THIS = _keys("ye", "yeh", "yah", "ise", "isko", "iska", "isme", "this", "यह", "ये", "इसे", "इसको", "इसका", "इस")
+THIS = _keys("ye", "yeh", "yah", "ise", "isko", "iska", "iski", "iske", "isme", "is ka", "इसकी", "इसके", "इसमें", "this", "यह", "ये", "इसे", "इसको", "इसका", "इस")
 HOW_MANY = _keys("kitne", "kitni", "kitna", "कितने", "कितनी", "कितना")
 CHANGED = _keys("badla", "badli", "badal", "badle", "बदला", "बदली", "बदल", "बदले")
 # change awareness (changes/): "kuch hila?" / "subah se kya badla?" / "कल से कुछ हटाया?"
@@ -158,10 +170,51 @@ DESCRIBE = _keys("kaisa", "kaisi", "kaise", "कैसा", "कैसी", "क
 SEE = _keys("dikh", "dikhta", "dikhai", "dikhayi", "dekh", "dekho", "dekhte", "दिख", "दिखता", "दिखाई", "देख", "देखो")
 AROUND = _keys("aaspaas", "aas", "paas", "aaspas", "saamne", "samne", "saamane", "आसपास", "आस", "पास", "सामने")
 # "time kya hua hai?" / "kitne baje hain?" / "समय क्या है?" -> "what time is it"
+# Everyday questions ("bottle kis rang ki hai?", "darwaza kitni door hai?", "mere left mein kya hai?")
+COLOUR = _keys("rang", "colour", "color", "रंग", "कलर")
+COLOUR_NAMES = {"red": _keys("laal", "lal", "लाल"), "blue": _keys("neela", "neeli", "नीला", "नीली"),
+                "green": _keys("hara", "hari", "हरा", "हरी"), "yellow": _keys("peela", "peeli", "पीला", "पीली"),
+                "black": _keys("kaala", "kaali", "काला", "काली"), "white": _keys("safed", "सफेद", "सफ़ेद")}
+FAR_ROMAN = _keys("door", "dur", "duur")       # दूर; "door" can also be the English word, see _far()
+FAR = FAR_ROMAN | _keys("duri", "doori", "दूर", "दूरी")
+SIDES = {"on my left": _keys("left", "baayin", "baayi", "baayen", "baaye", "bayen", "बाईं", "बाएँ", "बाएं", "बायीं", "बाई",
+                             "बाये", "बायें", "लेफ्ट"),
+         "on my right": _keys("right", "daayin", "daayi", "daayen", "daaye", "dayen", "दाईं", "दाएँ", "दाएं", "दायीं", "दाई",
+                              "दाये", "दायें", "राइट"),
+         "behind me": _keys("peeche", "piche", "पीछे"),
+         "in front of me": _keys("aage", "आगे", "saamne", "samne", "saamane", "सामने")}
+SIDE_FILLER = _keys("side", "taraf", "tarf", "or", "साइड", "तरफ", "तरफ़", "ओर")
+ANYONE = _keys("koi", "कोई")
+PATH = _keys("rasta", "raasta", "रास्ता")
+CLEAR = _keys("saaf", "saf", "clear", "khaali", "khali", "साफ", "साफ़", "क्लियर", "खाली")
+HAND = _keys("haath", "hath", "हाथ")
+DAY = _keys("din", "taareekh", "tareekh", "tarikh", "date", "दिन", "तारीख", "तारीख़", "डेट", "vaar", "वार")
+TODAY = _keys("aaj", "आज")
+GAS = _keys("gas", "chulha", "गैस", "चूल्हा")
+SHUT = _keys("band", "बंद")                    # "gas band hai kya" is a question, "band karo" an order
+ON = _keys("chalu", "on", "jal", "चालू", "ऑन", "जल")
+SA = _keys("sa", "si", "se", "सा", "सी", "से")          # "kaun sa" = which, "kaun" = who
+NOT = _keys("nahi", "nahin", "nai", "mat", "नहीं", "नही", "मत")
+GET = _keys("mil", "mila", "mili", "mile", "milta", "मिल", "मिला", "मिली", "मिले", "मिलता")
+WANT = _keys("chahiye", "चाहिए", "चाहिये")
+CALL = _keys("bulao", "bulaao", "bulaiye", "bula", "बुलाओ", "बुलाइए", "बुला")
+CALL_WHO = _keys("kisi", "किसी", "doctor", "डॉक्टर", "ambulance", "एंबुलेंस", "एम्बुलेंस", "police", "पुलिस")
+# A fall or an injury that has HAPPENED ("main gir gayi hoon", "mujhe chot lagi hai"): see _hurt()
+FALL = _keys("gir", "giri", "gira", "गिर", "गिरी", "गिरा")
+DONE = _keys("gaya", "gayi", "gayee", "gai", "gaye", "padi", "pada", "पड़ी", "पड़ा", "गया", "गई", "गयी", "गए", "गये")
+INJURY = _keys("chot", "चोट")
+GOT_HURT = _keys("lagi", "lag", "laggayi", "लगी", "लग", "aayi", "आई", "आयी")
+BLOOD = _keys("khoon", "khun", "खून", "ख़ून")
+BLEEDS = _keys("nikal", "beh", "bah", "निकल", "बह")
+BREATH = _keys("saans", "sans", "साँस", "सांस")
+PAST_WORDS = _keys("kal", "tha", "thi", "the", "कल", "था", "थी", "थे", "pehle", "पहले", "parson", "परसों")
+UNSURE = _keys("agar", "jaungi", "jaunga", "jaaungi", "jaaunga", "sakti", "sakta", "अगर", "जाऊंगी", "जाऊँगी",
+               "जाऊंगा", "जाऊँगा", "सकती", "सकता")
 TIME_WORDS = _keys("time", "samay", "samaya", "baje", "baja", "टाइम", "समय", "बजे", "बजा")
-STOP = _keys("ruko", "roko", "band", "bas", "रुको", "रोको", "बंद", "बस")
+STOP = _keys("ruk", "रुक", "ruko", "roko", "band", "bas", "रुको", "रोको", "बंद", "बस")
 QUIET = _keys("chup", "चुप")
-READ = _keys("read", "padho", "padh", "padhna", "padhne", "padhiye", "padhke", "पढ़ो", "पढ़", "पढ़िए", "पढ़ना", "पढ़ने")
+READ = _keys("read", "padho", "padh", "padhna", "padhne", "padhiye", "padhke", "padhkar", "likha", "likhi",
+              "पढ़कर", "पढ़के", "लिखा", "लिखी", "पढ़ो", "पढ़", "पढ़िए", "पढ़ना", "पढ़ने")
 SLOW = _keys("dheere", "dhire", "धीरे")
 FAST = _keys("tez", "tej", "jaldi", "तेज़", "तेज", "जल्दी")
 WHO = _keys("kaun", "कौन")
@@ -264,14 +317,23 @@ HINGLISH_MARKERS = (_keys("kahan", "kahaan", "kaha", "kidhar", "hai", "hain", "m
                           "chashma", "mez", "seedhi", "chalo", "jao", "pahunchao", "rasoi", "kamra", "kamre",
                           "dobara", "agla", "hila", "hili", "khiska", "khiski", "hataya", "subah", "raat",
                           "chup", "raho", "saamne", "samne", "baje", "samay", "kitna",
-                          "rupaye", "rupaiye", "kaunsa", "kaunsi", "konsa", "konsi", "dawai"))
+                          "rupaye", "rupaiye", "kaunsa", "kaunsi", "konsa", "konsi", "dawai",
+                          "nahi", "nahin", "padhkar", "sunao", "likha", "peeche", "kisi", "bulao", "gayi", "gaya",
+                          "chot", "lagi", "khoon", "saans", "haath", "dhoond", "padi", "khatra", "khatre",
+                          "khatarnak", "bachaiye", "aapatkaal", "aapatkal"))
 # ('hai' is safe as a marker: Whisper writes the English greeting as "Hi".)
 
 _ALL_KNOWN = (set(OBJECT_KEYS) | PEOPLE_WORDS | MY | WHERE | FIND | HELP | SOS_ALWAYS | WHAT | THIS | HOW_MANY
               | CHANGED | MOVED | set().union(*(w for w, _, _ in SINCE_WORDS)) | TELL | REMEMBER | DESCRIBE | SEE | AROUND | STOP | QUIET | READ | SLOW | FAST | WHO
               | CAME | AM_I | IS | FILLER | TIME_WORDS | set().union(*QUALIFIERS.values())
               | GO | ROOM_WORD | PARENTS | AGAIN | NEXT | set().union(*PLACE_WORDS.values())
-              | MONEY_WORDS | EXPIRY_WORDS | WHICH)
+              | MONEY_WORDS | EXPIRY_WORDS | WHICH | COLOUR | set().union(*COLOUR_NAMES.values()) | FAR
+              | set().union(*SIDES.values()) | SIDE_FILLER | ANYONE | PATH | CLEAR | HAND | DAY | TODAY | GAS | SHUT
+              | ON | SA | NOT | GET | WANT | CALL | CALL_WHO | FALL | DONE | INJURY | GOT_HURT | BLOOD | BLEEDS
+              | BREATH | PAST_WORDS | UNSURE | DANGER | SAVE | SAVE_ME | WE
+              | _keys("rakh", "rakha", "rakhi", "diya", "di", "maine", "sunao", "suna", "cheez", "chij", "yahan", "wahan",
+                      "hua", "रख", "रखा", "रखी", "दिया", "दी", "मैंने", "सुनाओ", "सुना", "चीज़", "यहाँ", "वहाँ", "हुआ",
+                      "phir", "bolo", "बोलो", "neeche", "niche", "नीचे", "kis", "किस", "ja", "jaa", "जा", "chal", "चल"))
 
 # Short phrases Whisper invents on silence in Hindi (like "thank you" in English).
 HINDI_JUNK = {_key(w) for w in ("धन्यवाद", "शुक्रिया", "सब्सक्राइब", "dhanyavaad", "dhanyavad", "shukriya")}
@@ -335,8 +397,8 @@ def _object(toks):
                     word = f"{q} {word}"
             return word, has_my
     for q, keys in QUALIFIERS.items():   # "meri dawai kahan hai"
-        if any(t in keys for t in toks) and q == "medicine":
-            return "medicine", has_my
+        if any(t in keys for t in toks):
+            return "medicine" if q == "medicine" else "water bottle", has_my   # "paani kahan hai"
     return None, has_my
 
 
@@ -417,6 +479,133 @@ def _unknown_word(raw_tokens, known_names=None):
     return None
 
 
+# Words a near spelling may never become: a mishearing must not send a real alert, and must
+# not turn a question into "stop" or "be quiet".
+_NEVER_GUESSED = (HELP | SOS_ALWAYS | DANGER | SAVE | SAVE_ME | WE | FALL | INJURY | GOT_HURT | BLOOD | BLEEDS | BREATH | CALL | CALL_WHO | STOP
+                  | QUIET | NOT)
+_NEAR = {}
+for _w in sorted(w for w in _ALL_KNOWN if has_devanagari(w) and len(w) >= 3):
+    _NEAR.setdefault(_sound_key(transliterate(_w)), _w)
+NEAR_RATIO = 0.8
+
+
+def _respell(raw_tokens, known_names=None):
+    """Whisper is often one letter off in Hindi ('मुबाइल' for 'मोबाइल', 'कुर्सिया', 'एक्सपारी').
+    An unknown Devanagari word becomes the known word that sounds nearly the same.
+    A name SENSE knows is left alone, and see _NEVER_GUESSED."""
+    out = []
+    for t in raw_tokens:
+        k = _key(t)
+        if has_devanagari(t) and len(k) >= 3 and k not in _ALL_KNOWN and not match_name(t, known_names) \
+                and _place_fuzzy([k]) is None:
+            near = difflib.get_close_matches(_sound_key(transliterate(t)), list(_NEAR), n=1, cutoff=NEAR_RATIO)
+            if near and _NEAR[near[0]] not in _NEVER_GUESSED:
+                t = _NEAR[near[0]]
+        out.append(t)
+    return out
+
+
+def _in_danger(toks, obj):
+    """'main khatre mein hoon', 'meri jaan khatre mein hai', 'mujhe bacha lo': the speaker, now."""
+    has = lambda words: any(t in words for t in toks)   # noqa: E731
+    if obj or has(NOT) or has(PAST_WORDS) or has(UNSURE):
+        return False
+    return (has(IN_DANGER) and has(WE)) or (
+        (has(WE) or len(toks) == 2) and any(a in SAVE and b in SAVE_ME for a, b in zip(toks, toks[1:])))
+
+
+def _hurt(toks, obj):
+    """'main gir gayi hoon' / 'mujhe chot lagi hai' / 'khoon nikal raha hai' / 'saans nahi aa rahi'.
+
+    An SOS sends a real message, so only something that has just happened to a person counts:
+    not 'phone gir gaya', 'main nahi giri', 'kal main gir gayi thi' or 'main gir jaungi'."""
+    has = lambda words: any(t in words for t in toks)   # noqa: E731
+    if has(PAST_WORDS) or has(UNSURE) or len(toks) > 9:
+        return False
+    if has(BREATH) and has(NOT):
+        return True
+    if has(NOT):
+        return False
+    if has(FALL) and has(DONE) and obj is None and not has(MY) and not has(WHAT):
+        # only "I" or nobody named: "chamach gir gaya" is a spoon
+        return all(t in _FALL_WORDS for t in toks)
+    if has(INJURY) and has(GOT_HURT) and not has(WHAT):
+        return True
+    return has(BLOOD) and has(BLEEDS)
+
+
+_FALL_WORDS = FALL | DONE | AM_I | IS | HELP | _keys("main", "mai", "mein", "me", "मैं", "में", "sense", "are", "arey", "अरे",
+                                                    "neeche", "niche", "नीचे", "please", "abhi", "अभी")
+
+
+def _far(toks):
+    """(is 'how far' asked, tokens without the word for far). Roman 'door' is दूर in
+    'kursi kitni door hai' and a door in 'kitne door hain'."""
+    if not any(t in HOW_MANY for t in toks):
+        return False, toks
+    at = [i for i, t in enumerate(toks) if t in FAR]
+    if not at:
+        return False, toks
+    rest = toks[:at[-1]] + toks[at[-1] + 1:]
+    if toks[at[-1]] == _key("door") and _object(rest)[0] is None \
+            and all(t in HOW_MANY | FILLER | IS | _HERE for t in rest):
+        return False, toks
+    return True, rest
+
+
+_HERE = _keys("yahan", "wahan", "यहाँ", "वहाँ")
+
+
+def _everyday(toks, obj, the, name):
+    """Colour, distance, sides, day, gas: questions SENSE answers in English. None = not one of them."""
+    has = lambda words: any(t in words for t in toks)   # noqa: E731
+    far, rest = _far(toks)
+    if far:
+        thing = _object(rest)[0]
+        if thing:
+            return f"how far is {the} {thing}"
+        return f"how far is {name}" if name else ""
+    if has(COLOUR) and not has(WHERE) and not has(FIND):
+        return f"what colour is {the} {obj}" if obj else "what colour is this"
+    for colour, words in COLOUR_NAMES.items():
+        if has(words) and has(WHAT) and not has(WHERE) and not has(FIND):
+            return f"is {the} {obj} {colour}" if obj else f"is this {colour}"
+    if has(DAY) and has(TODAY) and (has(WHAT) or has(WHICH) or has(TELL)):
+        return "what day is it"
+    if (has(PATH) and has(CLEAR)) or (has(AHEAD) and has(_GO_ON) and has(UNSURE)):    # "aage ja sakti hoon?"
+        return "is the path clear"
+    if has(HAND) and has(WHAT):
+        return "what am i holding"
+    if has(GAS) and (has(SHUT) or has(ON)):
+        return "is the gas on" if has(IS) and not has(_ORDER) and not has(WHERE) else ""
+    if obj and has(_KIS) and has(SIDE_FILLER):
+        return f"where is {the} {obj}"            # "darwaza kis taraf hai"
+    if has(ROOM_WORD) and (has(WHICH) or (has(_KIS) and has(AM_I))):
+        return "where am i"
+    if has(WHO) and not has(CAME) and not any(a in WHO and b in SA for a, b in zip(toks, toks[1:])):
+        for side in ("on my left", "on my right", "behind me"):
+            if has(SIDES[side]):
+                return f"is there anyone {side}"
+    if has(ANYONE) and not has(WHERE) and not has(NOT) and not has(CAME) and not has(CHANGED | MOVED) and not obj:
+        for side, words in SIDES.items():
+            if has(words):
+                return f"is there anyone {side}"
+        if has(IS) and all(t in _ALL_KNOWN for t in toks):
+            return "how many people"
+    if has(WHAT) and not has(WHERE) and not has(CHANGED | MOVED):
+        for side, words in SIDES.items():
+            # "mere saamne kya hai" keeps its old, fuller answer (what do you see)
+            if has(words) and (obj or not has(AROUND)) and not has(SEE):
+                return f"is there a {obj} {side}" if obj else f"what is {side}"
+    return None
+
+
+AHEAD = SIDES["in front of me"]
+_GO_ON = _keys("ja", "jaa", "chal", "badh", "जा", "चल", "बढ़")
+_KIS = _keys("kis", "किस")
+_ORDER = _keys("karo", "kar", "karna", "kardo", "kijiye", "करो", "कर", "करना", "कीजिए")
+
+
 def _rewrite(raw_tokens, known_names=None):
     """Hindi/Hinglish tokens -> English command, or None when unsure."""
     toks = [_key(t) for t in raw_tokens]
@@ -426,7 +615,12 @@ def _rewrite(raw_tokens, known_names=None):
     name = _unknown_word(raw_tokens, known_names)
 
     # 1. Emergency first: safety words never wait behind anything else.
+    if has(DANGER) and not has(SOS_ALWAYS - DANGER) and (
+            has(ANYONE) or has(WHAT) or any(t in DANGER and set(toks[i + 1:i + 3]) & NOT for i, t in enumerate(toks))):
+        return "is the path clear"                # "aage koi khatra hai?" asks, it is not a call for help
     if has(SOS_ALWAYS):
+        return "i need help"
+    if _hurt(toks, obj) or _in_danger(toks, obj) or (has(CALL) and has(CALL_WHO) and not has(NOT) and not has(PAST_WORDS)):
         return "i need help"
     # 1a. Money and medicine labels (before HELP: "note pehchanne mein madad karo" is
     # not an emergency). "mera paisa kahan hai" stays a where-question.
@@ -461,10 +655,17 @@ def _rewrite(raw_tokens, known_names=None):
     if has(NEXT) and len(toks) <= 3 and not has(WHAT) and not obj:
         return "next"
 
+    # 1c. Everyday questions, before the single words below ("gas band hai kya" is not "stop")
+    everyday = _everyday(toks, obj, the, name)
+    if everyday is not None:
+        return everyday or None
+
     # 2. Stop guidance / be quiet
     if has(QUIET):
         return "be quiet"
     if has(STOP):
+        if not has(STOP - SHUT) and (obj or place or any(t not in _ALL_KNOWN for t in toks)):
+            return None                           # "darwaza band hai kya": not an order to SENSE
         return "stop looking"
 
     # 3. Find
@@ -486,7 +687,9 @@ def _rewrite(raw_tokens, known_names=None):
     if has(HOW_MANY):
         if obj:
             return f"how many {PLURAL.get(obj.split()[-1], obj)}"
-        return "how many people"
+        if has(PEOPLE_WORDS) or all(t in _ALL_KNOWN for t in toks):
+            return "how many people"
+        return None                               # "kitne chamach hain": not a count of people
 
     # "mera phone kahan hataya?" is still "where is my phone?", not "what changed?"
     if has(CHANGED) or (has(MOVED) and not has(WHERE)):
@@ -495,7 +698,7 @@ def _rewrite(raw_tokens, known_names=None):
                 return f"what changed {since}"
         return "what changed"
 
-    if has(WHO):
+    if has(WHO) and not any(a in WHO and b in SA for a, b in zip(toks, toks[1:])):   # "kaun sa" = which
         return "who was here" if has(CAME) else "who is here"
 
     # 5. Teach: "ye meri botal hai" / "mera phone yaad rakhna" / "ye Sneha hai"
@@ -508,6 +711,14 @@ def _rewrite(raw_tokens, known_names=None):
         if obj and has_my:
             return f"this is my {obj}"
         return None
+
+    # "phone nahi mil raha" / "mujhe paani chahiye"
+    if has(GET) and has(NOT) and not has(CHANGED):
+        if obj or name:
+            return f"where is {the} {obj}" if obj else f"where is {name}"
+        return None
+    if has(WANT) and obj:
+        return f"find {the} {obj}"
 
     # 6. Where
     if has(WHERE):
@@ -550,7 +761,7 @@ def normalise(text, known_names=None):
         language = detect_language(original)
         if language == LANG_EN:
             return Result(original, PASSTHROUGH, LANG_EN)
-        english = _rewrite(tokens(original), known_names)
+        english = _rewrite(_respell(tokens(original), known_names), known_names)
         if english is None and "?" in original:
             # a short question that names only a place ("किषन, काब है?" = kitchen kahan hai,
             # with 'kahan' misheard): ask for directions rather than give up

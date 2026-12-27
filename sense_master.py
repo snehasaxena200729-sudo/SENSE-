@@ -36,6 +36,7 @@ import door_distance
 import held as held_items      # things held up to the camera (held.py)
 # Hindi / Hinglish voice (separate modules; English behaviour is unchanged)
 import language_config
+import hindi_translate
 import multilingual_commands
 import multilingual_tts
 import platform_audio
@@ -371,8 +372,13 @@ CONTINUITY_MIN_CREATE_CONF = 0.35    # weaker boxes may only continue an existin
 # =====================================================================
 speech_process = None
 
-def speak(message):
-    global speech_process
+waiting_reply = None       # an answer being translated into Hindi (hindi_translate.Reply), said by say_translated()
+
+
+def speak(message, translated=None):
+    """translated: the Hindi for this message, when say_translated() has it ready."""
+    global speech_process, waiting_reply
+    waiting_reply = None   # the newest sentence wins, as it does while SENSE is talking
     # Read speech mode preference (dashboard sync):
     try:
         portal_mode = memory_db.get_setting("speech_mode", None)
@@ -383,9 +389,17 @@ def speak(message):
     # only the words and voice change. Any problem there gives the old English command.
     argv, spoken = multilingual_tts.english_command(message, effective_rate), message
     try:
-        argv, spoken, _ = multilingual_tts.say_command(
-            message, effective_rate, language_config.current(memory_db.get_setting),
-            english_voice=language_config.english_voice(memory_db.get_setting))
+        chosen = language_config.current(memory_db.get_setting)
+        argv, spoken, used = multilingual_tts.say_command(
+            message, effective_rate, chosen,
+            english_voice=language_config.english_voice(memory_db.get_setting), translated=translated)
+        if used != chosen and translated is None and multilingual_tts.catalog.find_hindi(multilingual_tts.HINDI_VOICE):
+            # No hand-written Hindi for this answer: translate it (about 0.2 s, on another
+            # core) while the camera loop goes on. Never a warning: see hindi_translate.
+            waiting_reply = hindi_translate.start_reply(message, time.time())
+            if waiting_reply is not None:
+                platform_audio.stop_speech()
+                return
     except Exception as e:  # noqa: BLE001
         print(f"Language note: {e}")
     try:
@@ -401,8 +415,16 @@ def speak(message):
         speech_process = platform_audio.track_process(
             subprocess.Popen(multilingual_tts.english_command(message, effective_rate)))
 
+def say_translated():
+    """Main loop: say the waiting answer as soon as its Hindi is ready, or in English if it is not."""
+    if waiting_reply is not None and waiting_reply.done(time.time()):
+        speak(waiting_reply.text, translated=waiting_reply.hindi() or "")
+
+
 def is_speaking():
     """True while the last `say` process is still talking (non-blocking check)."""
+    if waiting_reply is not None:
+        return True        # about to talk: ordinary notices wait their turn
     return speech_process is not None and speech_process.poll() is None
 
 # Reads the installed voices (`say -v ?`) in a short background process, so a later
@@ -816,6 +838,14 @@ def extract_name_from_speech(text):
     words = clean_text.split()
     return words[-1] if words else None
 
+def as_said(ml, user_text, handle):
+    """Ask a part of SENSE that reads Hindi itself with the user's own words, then with the English."""
+    reply = handle(user_text)
+    if not reply and ml.status == multilingual_commands.TRANSLATED:
+        reply = handle(ml.text)
+    return reply
+
+
 def answer_voice_query(user_text):
     user_text = user_text.lower().strip()
     print(f"👂 Transcribed: '{user_text}'")
@@ -829,7 +859,8 @@ def answer_voice_query(user_text):
     # Hindi / Hinglish (multilingual_commands.py): rewrite the question into the English
     # command SENSE already understands, BEFORE everything below (SOS included), so
     # there is one execution path. English text comes back unchanged.
-    ml = multilingual_commands.normalise(
+    # Any wording: hindi_translate.py translated the whole sentence on the listener thread.
+    ml = hindi_translate.question(
         user_text, known_names={p.lower() for p in known_people} | set(known_objects))
     if ml.status == multilingual_commands.MODE:
         set_voice_language(ml.mode)
@@ -837,14 +868,14 @@ def answer_voice_query(user_text):
     # "remind me ..." / "roz 8 baje dawai ki yaad dilana": read as said, before the
     # Hindi/Hinglish rewrite. Never before an SOS.
     if not answers.is_sos_command(user_text) and not answers.is_sos_command(ml.text or ""):
-        rem_reply = routine.handle(user_text, current_time, requests_only=True)
+        rem_reply = as_said(ml, user_text, lambda t: routine.handle(t, current_time, requests_only=True))
         if rem_reply:
             speak(rem_reply)
             return
     # "tell me about my day" / "aaj kya kya hua" / "did I take my medicine?" / "note that ...":
     # the daily diary (diary/), read as said (it knows Hindi and Hinglish). Never before an SOS.
     if not answers.is_sos_command(user_text) and not answers.is_sos_command(ml.text or ""):
-        diary_reply = day_diary.handle(user_text, current_time)
+        diary_reply = as_said(ml, user_text, lambda t: day_diary.handle(t, current_time))
         if diary_reply:
             speak(diary_reply)
             return
@@ -852,7 +883,7 @@ def answer_voice_query(user_text):
     # through?": UPI help (upi/), read as said, before the rewrite. Never before an SOS.
     if upi_help is not None and not answers.is_sos_command(user_text) \
             and not answers.is_sos_command(ml.text or ""):
-        upi_reply = upi_help.handle(user_text, current_time)
+        upi_reply = as_said(ml, user_text, lambda t: upi_help.handle(t, current_time))
         if upi_reply:
             speak(upi_reply)
             return
@@ -1776,6 +1807,7 @@ def listen_in_background(whisper_opts=None):
             voice_queue.put(("unclear", text))
         else:
             # Do NOT answer here: hand the text to the main thread.
+            hindi_translate.prepare_question(text)   # Hindi / Hinglish only; the camera does not wait for it
             voice_queue.put(("text", text))
     except sr.WaitTimeoutError:
         ear_errors.ok()   # the mic opened and listened: it works
@@ -1832,8 +1864,9 @@ def transcribe_hindi(audio, opts):
 
 
 def trigger_voice():
-    global is_listening
+    global is_listening, waiting_reply
     if not is_listening:
+        waiting_reply = None      # a new question: the last answer is no longer wanted
         # Set the flag BEFORE starting the thread, so a second key press
         # can never start a second listener (keeps us at 2 threads max).
         is_listening = True
@@ -1889,6 +1922,8 @@ if "language" in _listen or _hindi_model[1] == "cuda":
     _t_warm = time.time()
     if hindi_whisper.warm(_listen["model"] if "language" in _listen else _hindi_model[0]):
         print(f"🌐 Whisper ready in {time.time() - _t_warm:.1f}s.")
+if _voice_lang != language_config.ENGLISH:
+    print(hindi_translate.status_note())
 missed_reminder = routine.startup()
 if missed_reminder:
     startup += " " + missed_reminder
@@ -1902,6 +1937,7 @@ try:
         # Answer pending voice questions first, on the main thread, using the
         # crops and memory from the previous frame (before they are cleared below).
         process_voice_queue()
+        say_translated()
 
         # camera_guard.py: a dropped camera no longer ends SENSE; it says so, keeps
         # answering voice commands (SOS included) and reconnects

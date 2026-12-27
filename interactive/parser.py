@@ -49,7 +49,7 @@ _READ = re.compile(r"\bwhat does\b.*\bsay\b|\bwhat do(es)? (it|this|that|they) s
                    r"medicine|wrapper|card|menu|book|bill|receipt)\b|\bwhat (is|does) the (label|text|sign)\b")
 _SAFETY = re.compile(r"\bsafe to (walk|go|move|step)\b|\bcan i (walk|go|move|step) (forward|ahead|straight|on)\b|"
                      r"\bis (the|my) (way|path|road) clear\b|\bpath (is )?clear\b|\bway (is )?clear\b|"
-                     r"\banything in (my|the) way\b|\bany obstacles?\b|\bobstacles? (ahead|in front)\b|"
+                     r"\banything (coming )?(in )?(my|the) way\b|\bany obstacles?\b|\bobstacles? (ahead|in front)\b|"
                      r"\bwill i (hit|bump|walk into)\b")
 _COLOUR = re.compile(r"\bcolour(s|ed)?\b|\bwhat shade\b")
 _IS_COLOUR = re.compile(r"^(is|are) (it|this|that|the|my|they|those|these)\b")

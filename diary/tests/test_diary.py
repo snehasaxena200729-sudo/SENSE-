@@ -385,9 +385,9 @@ class RoutingTests(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         src = open(os.path.join(root, "sense_master.py"), encoding="utf-8").read()
         body = src[src.index("def answer_voice_query"):]
-        diary_at = body.index("day_diary.handle(user_text")
-        self.assertLess(body.index("routine.handle(user_text, current_time, requests_only=True)"), diary_at)
-        self.assertLess(diary_at, body.index("upi_help.handle(user_text"))
+        diary_at = body.index("day_diary.handle(t, ")
+        self.assertLess(body.index("routine.handle(t, current_time, requests_only=True)"), diary_at)
+        self.assertLess(diary_at, body.index("upi_help.handle(t, "))
         guard = body.rindex("if not answers.is_sos_command(user_text)", 0, diary_at)
         self.assertLess(diary_at - guard, 200)
         self.assertIn("day_diary.tick(", src)
