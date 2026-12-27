@@ -63,7 +63,7 @@ elif ! adb shell getprop ro.product.cpu.abilist | grep -q arm64; then echo "this
 elif adb install "$old" && version && adb install -r "$new" && version; then echo "OK: installs over version 1.1"
 else echo "FAILED: does not install over version 1.1"; failed=1; fi
 
-log | grep "graphics chip" ; echo "== pictures"
+echo "== pictures"
 pip install -q pillow
 python - <<'P'
 import base64, glob, io

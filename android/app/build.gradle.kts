@@ -65,9 +65,6 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.lifecycle:lifecycle-service:2.9.4")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
-    implementation("org.tensorflow:tensorflow-lite:2.17.0")
-    implementation("org.tensorflow:tensorflow-lite-gpu:2.17.0")
-    implementation("org.tensorflow:tensorflow-lite-gpu-api:2.17.0")
     implementation(files("libs/sherpa-onnx.aar"))          // speech recognition, put there by tools/export_phone_models.py
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
 

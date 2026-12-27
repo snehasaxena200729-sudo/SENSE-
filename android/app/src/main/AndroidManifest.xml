@@ -31,9 +31,6 @@
         android:largeHeap="true"
         android:networkSecurityConfig="@xml/network"
         android:theme="@style/Sense">
-        <!-- the phone's own driver for its graphics chip -->
-        <uses-native-library android:name="libOpenCL.so" android:required="false" />
-        <uses-native-library android:name="libOpenCL-pixel.so" android:required="false" />
         <activity android:name=".HomeActivity" android:exported="true" android:launchMode="singleTop"
             android:screenOrientation="portrait">
             <intent-filter>
@@ -56,7 +53,6 @@
             </intent-filter>
         </activity>
         <service android:name=".SenseService" android:foregroundServiceType="camera|microphone" />
-        <service android:name=".TrialService" android:process=":trial" />
         <service android:name=".GuardService" android:process=":guard" />
     </application>
 </manifest>
