@@ -53,6 +53,7 @@ object Look {
 
     /** Keeps the content clear of the camera hole and the system bars. */
     fun Activity.fit(root: View, darkIcons: Boolean = true) {
+        setContentView(root)                     // first: from Android 15 on the window has no insets before it has content
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, root).apply {
             isAppearanceLightStatusBars = darkIcons
@@ -64,6 +65,6 @@ object Look {
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
-        setContentView(root)
+        ViewCompat.requestApplyInsets(root)
     }
 }
