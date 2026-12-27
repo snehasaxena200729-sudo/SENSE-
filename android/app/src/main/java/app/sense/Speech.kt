@@ -52,7 +52,7 @@ class Speech(private val context: Context) : Closeable {
     private var language = ""
     private var recognizer: OfflineRecognizer? = null
     private val vad by lazy {
-        Vad(null, VadModelConfig(sileroVadModelConfig = SileroVadModelConfig(model = Files.speech(context, "vad.onnx"),
+        Vad(context.assets, VadModelConfig(sileroVadModelConfig = SileroVadModelConfig(model = "speech/vad.onnx",
             threshold = 0.4f, minSilenceDuration = PAUSE_S, minSpeechDuration = 0.1f, maxSpeechDuration = LONGEST_S),
             sampleRate = RATE))
     }
@@ -65,9 +65,9 @@ class Speech(private val context: Context) : Closeable {
         recognizer?.release()                                       // one language in memory at a time
         recognizer = null
         this.language = ""
-        recognizer = OfflineRecognizer(null, OfflineRecognizerConfig(modelConfig = OfflineModelConfig(
-            nemo = OfflineNemoEncDecCtcModelConfig(Files.speech(context, "$language.onnx")),
-            tokens = Files.speech(context, "$language.txt"), numThreads = 4)))
+        recognizer = OfflineRecognizer(context.assets, OfflineRecognizerConfig(modelConfig = OfflineModelConfig(
+            nemo = OfflineNemoEncDecCtcModelConfig("speech/$language.onnx"),
+            tokens = "speech/$language.txt", numThreads = 4)))
         vad.reset()
         this.language = language
         Log.i(SenseService.TAG, "speech model $language loaded in ${SystemClock.elapsedRealtime() - from} ms")

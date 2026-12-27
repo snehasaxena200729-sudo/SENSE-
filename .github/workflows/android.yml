@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: read         # the last version, to test installing over it
 
 concurrency:
   group: android-${{ github.ref }}
@@ -66,12 +67,15 @@ jobs:
         working-directory: android
         run: |
           ./gradlew --no-daemon assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/SENSE.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/SENSE-1.2.${{ github.run_number }}.apk"
           ls -la "$RUNNER_TEMP"/*.apk
           keytool -list -keystore ~/.android/debug.keystore -storepass android | grep -i sha
       - uses: actions/upload-artifact@v7
         if: matrix.api == 34
-        with: {name: SENSE-app, path: "${{ runner.temp }}/SENSE.apk", compression-level: 0}
+        with: {path: "${{ runner.temp }}/SENSE-1.2.${{ github.run_number }}.apk", archive: false}     # no zip: a phone opens it at once
+      - name: Fetch version 1.1, to install over it
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: gh run download 52083629042 -R "$GITHUB_REPOSITORY" -n SENSE-app -D "$RUNNER_TEMP/old" || echo "not there any more"
       - name: Build it again for the emulator
         working-directory: android
         run: ./gradlew --no-daemon -Pabis=x86_64 assembleDebug assembleDebugAndroidTest

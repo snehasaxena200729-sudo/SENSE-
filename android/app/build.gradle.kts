@@ -38,7 +38,6 @@ android {
     kotlinOptions { jvmTarget = "17" }
     // 32-bit PCs, which the app is not built for: two libraries bring the same file, and that stops the build
     packaging { jniLibs { excludes += "lib/x86/**" } }
-    androidResources { noCompress += listOf("onnx", "tflite", "traineddata") }
 }
 
 chaquopy {

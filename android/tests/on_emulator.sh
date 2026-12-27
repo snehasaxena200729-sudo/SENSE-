@@ -53,6 +53,16 @@ if [ -z "$old" ] || [ -z "$new" ] || [ "$old" = "$new" ] || ! adb shell dumpsys 
   echo "SENSE did not come back"; failed=1
 fi
 
+echo "== the phone's file, installed over version 1.1"
+old="$RUNNER_TEMP/old/SENSE.apk"; new=$(ls "$RUNNER_TEMP"/SENSE-*.apk)
+version() { adb shell dumpsys package app.sense | grep -o "versionName=[0-9.]*"; }
+adb shell getprop ro.product.cpu.abilist
+adb uninstall app.sense
+if [ ! -f "$old" ]; then echo "version 1.1 is not there any more"
+elif ! adb shell getprop ro.product.cpu.abilist | grep -q arm64; then echo "this emulator takes no phone files"
+elif adb install "$old" && version && adb install -r "$new" && version; then echo "OK: installs over version 1.1"
+else echo "FAILED: does not install over version 1.1"; failed=1; fi
+
 log | grep "graphics chip" ; echo "== pictures"
 pip install -q pillow
 python - <<'P'
