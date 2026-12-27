@@ -39,6 +39,12 @@ MODELS = {"yolov8s": "objects", "yolov8n-oiv7": "scene"}
 MODEL_W, MODEL_H = 480, 640          # the picture size of the object models (Finder.kt)
 REPEAT_S = 20.0                      # "Careful, a laptop right in front of you" is not said again before this
 MODE = re.compile(r"^(इंग्लिश|हिंदी|हिन्दी|हिंग्लिश) (?:मोर|मोर्ड|मोट)$")          # "mode" as the app's ears write it
+SAME_QUESTION = (
+    (re.compile(r"^\W*(?:please |sense |can you |tell me )*what (?:all )?(?:can you see|are you seeing|is there|is ahead|"
+                r"is (?:ahead|in front) of (?:me|us)|is around(?: me)?)(?: now| right now| please)?\W*$", re.I), "what do you see"),
+    (re.compile(r"^\W*(?:(?:mere|mujhe) )?(?:aage|saamne|samne) kya(?: kya)? hai\W*$|"
+                r"^\W*(?:मेरे )?(?:आगे|सामने) क्या(?: क्या)? है\W*$", re.I), "what do you see"),
+)
 LAPTOP_WORDS = (("press space", "double tap"), ("Press space", "Double tap"), ("स्पेस दबाइए", "दो बार टैप कीजिए"),
                 ("on this computer", "on this phone"),
                 ("I've sent it to your phone. On the SENSE page, double-tap Pay to open your UPI app.",
@@ -83,12 +89,17 @@ def listening(on):
         p.is_listening = bool(on)
 
 
+def as_sense_knows_it(text):
+    """The same question in words that SENSE's own program understands."""
+    text = re.sub(r"\b(where|who|what)'s\b", r"\1 is", MODE.sub(r"\1 मोड", text), flags=re.I)
+    return next((known for heard_as, known in SAME_QUESTION if heard_as.match(text)), text)
+
+
 def heard(text):
     """What the user said. Answered by SENSE's main loop, as on the computer."""
     p = _program()
     if p is not None:
-        text = re.sub(r"\b(where|who)'s\b", r"\1 is", MODE.sub(r"\1 मोड", text), flags=re.I)
-        p.voice_queue.put(("text", text))
+        p.voice_queue.put(("text", as_sense_knows_it(text)))
     return p is not None
 
 
@@ -417,6 +428,8 @@ def _hindi_words():
     multilingual_tts.NOUNS.update({"table corner": ("मेज़ का कोना", "table ka kona", "m"),
                                    "table edge": ("मेज़ का किनारा", "table ka kinara", "m"),
                                    "unknown person": ("अनजान व्यक्ति", "anjaan vyakti", "m")})
+    for name, word in MORE_THINGS.items():                    # without a word the whole warning would be in English
+        multilingual_tts.NOUNS.setdefault(name, word)
     if not _hindi_words.done:
         _hindi_words.done = True
         multilingual_tts.PATTERNS.append((re.compile(                      # "Asha is here, in front of you"
@@ -426,6 +439,39 @@ def _hindi_words():
 
 
 _hindi_words.done = False
+
+# everything else SENSE's object finder knows: Hindi, Hinglish, gender
+MORE_THINGS = {
+    "car": ("कार", "car", "f"), "motorcycle": ("मोटरसाइकिल", "motorcycle", "f"),
+    "airplane": ("हवाई जहाज़", "hawai jahaz", "m"), "bus": ("बस", "bus", "f"), "train": ("ट्रेन", "train", "f"),
+    "truck": ("ट्रक", "truck", "m"), "boat": ("नाव", "naav", "f"),
+    "traffic light": ("ट्रैफ़िक लाइट", "traffic light", "f"),
+    "fire hydrant": ("पानी का खंभा", "paani ka khambha", "m"), "stop sign": ("स्टॉप का बोर्ड", "stop ka board", "m"),
+    "parking meter": ("पार्किंग मीटर", "parking meter", "m"), "bird": ("चिड़िया", "chidiya", "f"),
+    "horse": ("घोड़ा", "ghoda", "m"), "sheep": ("भेड़", "bhed", "f"), "cow": ("गाय", "gaay", "f"),
+    "elephant": ("हाथी", "haathi", "m"), "bear": ("भालू", "bhaalu", "m"), "zebra": ("ज़ेब्रा", "zebra", "m"),
+    "giraffe": ("जिराफ़", "giraffe", "m"), "backpack": ("बैग", "bag", "m"), "umbrella": ("छाता", "chhaata", "m"),
+    "handbag": ("हैंडबैग", "handbag", "m"), "tie": ("टाई", "tie", "f"), "frisbee": ("फ़्रिसबी", "frisbee", "f"),
+    "skis": ("स्की", "ski", "f"), "snowboard": ("स्नोबोर्ड", "snowboard", "m"), "sports ball": ("गेंद", "gend", "f"),
+    "kite": ("पतंग", "patang", "f"), "baseball bat": ("बल्ला", "balla", "m"),
+    "baseball glove": ("दस्ताना", "dastaana", "m"), "skateboard": ("स्केटबोर्ड", "skateboard", "m"),
+    "surfboard": ("सर्फ़बोर्ड", "surfboard", "m"), "tennis racket": ("रैकेट", "racket", "m"),
+    "wine glass": ("गिलास", "gilaas", "m"), "fork": ("काँटा", "kaanta", "m"), "knife": ("चाकू", "chaaku", "m"),
+    "spoon": ("चम्मच", "chammach", "m"), "bowl": ("कटोरा", "katora", "m"), "banana": ("केला", "kela", "m"),
+    "apple": ("सेब", "seb", "m"), "sandwich": ("सैंडविच", "sandwich", "m"), "orange": ("संतरा", "santra", "m"),
+    "broccoli": ("ब्रोकली", "broccoli", "f"), "carrot": ("गाजर", "gaajar", "f"),
+    "hot dog": ("हॉट डॉग", "hot dog", "m"), "pizza": ("पिज़्ज़ा", "pizza", "m"), "donut": ("डोनट", "donut", "m"),
+    "cake": ("केक", "cake", "m"), "potted plant": ("गमला", "gamla", "m"),
+    "dining table": ("खाने की मेज़", "dining table", "f"), "desk": ("मेज़", "desk", "f"),
+    "toilet": ("टॉयलेट", "toilet", "m"), "keyboard": ("कीबोर्ड", "keyboard", "m"),
+    "cell phone": ("फ़ोन", "phone", "m"), "microwave": ("माइक्रोवेव", "microwave", "m"),
+    "oven": ("ओवन", "oven", "m"), "toaster": ("टोस्टर", "toaster", "m"), "sink": ("सिंक", "sink", "m"),
+    "refrigerator": ("फ़्रिज", "fridge", "m"), "clock": ("घड़ी", "ghadi", "f"), "vase": ("फूलदान", "phooldaan", "m"),
+    "scissors": ("कैंची", "kainchi", "f"), "teddy bear": ("टेडी बियर", "teddy bear", "m"),
+    "hair drier": ("हेयर ड्रायर", "hair dryer", "m"), "toothbrush": ("टूथब्रश", "toothbrush", "m"),
+    "window": ("खिड़की", "khidki", "f"), "cupboard": ("अलमारी", "almaari", "f"),
+    "cabinet": ("अलमारी", "almaari", "f"), "gas stove": ("गैस चूल्हा", "gas chulha", "m"),
+}
 
 
 def _here(m, lang):

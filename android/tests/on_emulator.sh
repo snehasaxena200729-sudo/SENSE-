@@ -56,6 +56,21 @@ if [ -z "$old" ] || [ -z "$new" ] || [ "$old" = "$new" ] || ! adb shell dumpsys 
   echo "SENSE did not come back"; failed=1
 fi
 
+echo "== 60 cold starts"
+bad=0
+for n in $(seq 1 60); do
+  adb shell am force-stop $APP; adb logcat -c
+  adb shell am start -W -n $APP/app.sense.HomeActivity > /dev/null
+  sleep $((n % 4 + 1))                                    # closed again at different moments, also while it starts
+  if [ $((n % 10)) = 0 ]; then                              # now and then it may go on until it really runs
+    for _ in $(seq 1 30); do [ "$(seen "pictures a second")" -gt 1 ] && break; sleep 2; done
+    [ "$(seen "pictures a second")" -gt 1 ] || { echo "start $n: SENSE does not run"; bad=$((bad + 1)); }
+  fi
+  adb shell pidof $APP > /dev/null && ! adb logcat -d -s AndroidRuntime DEBUG | grep -q "FATAL\|signal" ||
+    { echo "start $n: closed by itself"; adb logcat -d -s AndroidRuntime DEBUG | head -30; bad=$((bad + 1)); }
+done
+if [ $bad = 0 ]; then echo "OK: 60 of 60 cold starts"; else echo "FAILED: $bad of 60 cold starts"; failed=1; fi
+
 echo "== the phone's file, installed over the app that is there"
 if ! adb shell getprop ro.product.cpu.abilist | grep -q arm64; then echo "this emulator takes no phone files"
 elif adb install -r "$RUNNER_TEMP/SENSE.apk"; then echo "OK: the phone's file installs over another build"

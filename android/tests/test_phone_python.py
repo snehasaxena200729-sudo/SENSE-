@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import time
 import unittest
 import urllib.request
@@ -292,6 +293,24 @@ class SenseOnThePhone(unittest.TestCase):
             self.assertGreater(left, 0.5)
             self.assertGreater(s.program.looming.looked, 30)
             self.assertIsInstance(s.program.looming, hazards.LoomingDetector)
+
+    def test_many_questions(self):
+        """400 made-up questions in a row, in English and Hindi, while pictures keep coming."""
+        import phone_cases
+        phone, answer = stand_in.Phone(), []
+        with tempfile.TemporaryDirectory() as folder, stand_in.Session(phone, folder) as s:
+            asking = threading.Thread(target=lambda: answer.append(phone_cases.questions(400)))
+            asking.start()
+            s.until(lambda: s.picture(room()) or not asking.is_alive(), 600)
+            asking.join()
+        print(answer[0])
+        self.assertRegex(answer[0], r"^questions: 400 cases, \d+ sentences, 0 wrong")
+
+    def test_thousands_of_situations(self):
+        import phone_cases
+        report = phone_cases.report(2000)
+        print(report)
+        self.assertRegex(report, r"^2000 cases, \d+ wrong: fine")
 
     def test_the_same_laptop_is_not_said_again_and_again(self):
         import phone_sense

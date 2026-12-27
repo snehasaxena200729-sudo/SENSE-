@@ -117,6 +117,16 @@ def example_photos(tmp):
         yield (whole[..., ::-1].transpose(2, 0, 1)[None] / 255).astype(np.float32)
 
 
+def half_size(made, path):
+    """Weights of 16 bits instead of 32, which is what the graphics chip calculates with anyway. 45 -> 23 MB."""
+    from litert_quantizer import qtyping, quantizer
+    model = quantizer.Quantizer(made)
+    model.add_weight_only_config(regex=".*", operation_name=qtyping.TFLOperationName.ALL_SUPPORTED, num_bits=16,
+                                 algorithm_key=quantizer.AlgorithmName.FLOAT_CASTING)
+    with open(path, "wb") as f:
+        f.write(model.quantize().quantized_model)
+
+
 def whole_numbers(model, to, photos):
     """Stores the model in 8 bit numbers: a quarter of the size and faster on a phone. The last steps stay exact.
     yolov8s on COCO128: mAP50 0.760 instead of 0.776."""
@@ -191,7 +201,7 @@ def main():
             made = str(model.export(format="onnx", imgsz=640, dynamic=True))
             whole_numbers(made, os.path.join(ASSETS, name + ".onnx"), photos)
             if name == "yolov8s":
-                shutil.copy(str(YOLO(weights).export(format="litert", imgsz=(H, W))), os.path.join(ASSETS, name + ".tflite"))
+                half_size(str(YOLO(weights).export(format="litert", imgsz=(H, W))), os.path.join(ASSETS, name + ".tflite"))
             with open(os.path.join(ASSETS, classes), "w", encoding="utf-8") as f:
                 f.write("\n".join(model.names[i] for i in range(len(model.names))) + "\n")
 

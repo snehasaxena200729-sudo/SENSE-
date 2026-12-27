@@ -176,6 +176,13 @@ class PhoneTest {
         assertTrue(report, report.contains(" 0 failed") && !report.contains("FAILED") && !report.contains("WRONG"))
     }
 
+    /** People, obstacles, table corners, Hindi and home directions in made-up situations with known right answers. */
+    @Test fun tenThousandSituations() {
+        val report = Python.getInstance().getModule("phone_cases").callAttr("report", 10_000).toString()
+        report.lines().forEach { Log.i(TAG, it) }
+        assertTrue(report, Regex("^10000 cases, \\d+ wrong: fine").containsMatchIn(report))
+    }
+
     /** The SOS goes to Telegram from Python. A made-up bot gets a clear "no", which shows that the way there works. */
     @Test fun sosReachesTelegram() {
         try {
@@ -245,6 +252,9 @@ class PhoneTest {
             ask("stop", "stopped the directions")
             ask("help me", "no guardian contact")
             assertEquals("null", state().get("error").toString())
+            val many = Python.getInstance().getModule("phone_cases").callAttr("questions", 2000).toString()
+            Log.i(TAG, many)
+            assertTrue(many, many.startsWith("questions: 2000 cases") && " 0 wrong" in many.lines().first())
         } finally {
             Log.i(TAG, "said: ${said()}")
             sense.callAttr("stop")
