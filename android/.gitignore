@@ -1,6 +1,7 @@
 .gradle/
 crash.png
 report.png
+installer.png
 logcat.txt
 .kotlin/
 build/

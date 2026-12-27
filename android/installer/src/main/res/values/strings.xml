@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SENSE installer</string>
+    <string name="what">This installs SENSE from the file you downloaded, and tells you why if the phone refuses.</string>
+    <string name="choose">Choose the SENSE file</string>
+    <string name="open">Open SENSE</string>
+    <string name="permission">Allow \"SENSE installer\" to install apps on the page that opens now. Then come back here and choose the file again.</string>
+</resources>

@@ -10,8 +10,8 @@ Writes to android/app/src/main/assets/ (not in git, made again by the GitHub bui
     yolov8n-oiv7.onnx, oiv7.txt     doors, stairs and other parts of a room
     face and room models            the same files SENSE downloads on a computer
     eng.traineddata                 Tesseract's English
-    speech/                         speech recognition: Parakeet 110M by NVIDIA (CC-BY-4.0) for English,
-                                    IndicConformer by AI4Bharat (MIT) for Hindi, Silero VAD (MIT) for pauses
+    speech/                         speech recognition: Silero VAD (MIT) for pauses, and the word pieces of the English
+                                    and Hindi models. The models themselves the app fetches once (SpeechFiles.kt).
 to android/app/libs/ the program that runs the speech models (sherpa-onnx, Apache 2.0)
 and to android/app/src/androidTest/assets/ photos with what the original PyTorch model finds
 in them, so the app's own picture code can be checked against it, and spoken questions.
@@ -44,12 +44,8 @@ SPEECH = (
      "b22c3fc1b6a45666d28892bb2f7694beeb77a8362d7ebd77c1a5431ec9435471"),
     (os.path.join(ASSETS, "speech", "vad.onnx"), SHERPA + "asr-models/silero_vad.onnx",
      "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"),
-    (os.path.join(ASSETS, "speech", "en.onnx"), ENGLISH + "model.int8.onnx",
-     "9177a9146cf32ee0cc8152276ef95116f312018d316be37ccf57f7efea81fc1a"),
     (os.path.join(ASSETS, "speech", "en.txt"), ENGLISH + "tokens.txt",
      "450e56bd2f036fe5b6aa821865838cc5aa9d8b0106134ce9a9ba0664abe6cd10"),
-    (os.path.join(ASSETS, "speech", "hi.onnx"), HINDI + "model.int8.onnx",
-     "00da0b531b40ca5e85047d228be4737d3d2b2a7c3b02cb47b43c74a512a7db3e"),
     (os.path.join(ASSETS, "speech", "hi.txt"), HINDI + "tokens.txt",
      "152e58dc9469feb8f74fb006245616ad7cd91b3f7a5ace72ec53f970db10c981"),
 )

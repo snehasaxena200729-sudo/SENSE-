@@ -25,6 +25,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.concurrent.thread
@@ -118,7 +119,8 @@ class PhoneTest {
         assertEquals(null, Motion.heading(floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)))
     }
 
-    /** Spoken questions, played to SENSE's own ears instead of the microphone, with no internet needed. */
+    /** Fetches the speech models as a new phone does. Then spoken questions, played to SENSE's own ears instead of
+     *  the microphone. */
     @Test fun understandsSpokenQuestions() {
         class Recording(name: String) : Speech.Sound {
             private val sound = tests.context.assets.open(name).use { it.readBytes() }
@@ -131,6 +133,24 @@ class PhoneTest {
             override fun close() {}
         }
         fun plain(s: String) = s.lowercase().replace('ँ', 'ं').filter { it.isLetter() || it.isWhitespace() || it.category.code.startsWith("M") }.trim()
+        fun fetched() {
+            SpeechFiles.fetch(app)
+            assertTrue("the speech files did not come: ${SpeechFiles.MODELS.map { SpeechFiles.percent(app, it.language) }}",
+                until(600) { SpeechFiles.MODELS.all { SpeechFiles.ready(app, it.language) } })
+            Thread.sleep(500)
+        }
+        fetched()
+        val english = SpeechFiles.file(app, "en")
+        val part = File(english.parentFile, "en.part")
+        for (damaged in listOf(false, true)) {                  // cut off on the way, and then also with a wrong byte
+            assertTrue(english.renameTo(part))
+            RandomAccessFile(part, "rw").use { f ->
+                f.setLength(f.length() - 5_000_000)
+                if (damaged) { f.seek(1000); val b = f.read(); f.seek(1000); f.write(b xor 1) }
+            }
+            assertEquals(96, SpeechFiles.percent(app, "en"))
+            fetched()                                           // only a file with the right checksum gets its name
+        }
         Speech(app).use { speech ->
             for (language in listOf("en", "hi")) {
                 val questions = tests.context.assets.open("$language.txt").bufferedReader().readLines()

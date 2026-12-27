@@ -10,6 +10,7 @@
     <string name="asks_permission">Your phone now asks if SENSE may use the camera, the microphone and count steps. Please allow each one, or ask someone to help you once.</string>
     <string name="needs_camera">SENSE can not warn you without the camera. Tap the big circle in the middle and allow the camera.</string>
     <string name="starting">Starting SENSE. One moment.</string>
+    <string name="speech_ready">I can now understand your questions without the internet.</string>
     <string name="running">SENSE is watching the way for you</string>
     <string name="failed">SENSE could not start. Please close the app and open it again.</string>
     <string name="hanging">SENSE is not answering. Please stop walking.</string>

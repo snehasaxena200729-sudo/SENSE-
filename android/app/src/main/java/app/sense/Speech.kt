@@ -18,7 +18,8 @@ import java.io.Closeable
 import kotlin.math.abs
 
 /**
- * SENSE's own speech recognition, inside the app: no internet, no speech pack and no Google app needed.
+ * SENSE's own speech recognition: once SpeechFiles.kt has fetched the models, no internet, no speech pack and no
+ * Google app are needed.
  * Slow calls, not for the main thread. One question at a time.
  */
 class Speech(private val context: Context) : Closeable {
@@ -61,13 +62,14 @@ class Speech(private val context: Context) : Closeable {
     @Synchronized
     fun load(language: String) {
         if (this.language == language) return
+        check(SpeechFiles.ready(context, language)) { "speech model $language is not here yet" }   // else native code ends the app
         val from = SystemClock.elapsedRealtime()
         recognizer?.release()                                       // one language in memory at a time
         recognizer = null
         this.language = ""
-        recognizer = OfflineRecognizer(context.assets, OfflineRecognizerConfig(modelConfig = OfflineModelConfig(
-            nemo = OfflineNemoEncDecCtcModelConfig("speech/$language.onnx"),
-            tokens = "speech/$language.txt", numThreads = 4)))
+        recognizer = OfflineRecognizer(null, OfflineRecognizerConfig(modelConfig = OfflineModelConfig(
+            nemo = OfflineNemoEncDecCtcModelConfig(SpeechFiles.file(context, language).path),
+            tokens = Files.words(context, language), numThreads = 4)))
         vad.reset()
         this.language = language
         Log.i(SenseService.TAG, "speech model $language loaded in ${SystemClock.elapsedRealtime() - from} ms")

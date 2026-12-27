@@ -69,7 +69,7 @@ class HomeActivity : AppCompatActivity() {
                 Look.shape(Look.MARIGOLD, size / 2f, Look.BROWN, dp(4)), null)
             setOnClickListener { openSense() }
         }
-        note = words(getString(R.string.starts_itself), 17f, Look.SOFT).apply {
+        note = words("SENSE ${BuildConfig.VERSION_NAME}\n${getString(R.string.starts_itself)}", 17f, Look.SOFT).apply {
             gravity = Gravity.CENTER
             setPadding(dp(24), dp(20), dp(24), dp(8))
         }
@@ -89,6 +89,7 @@ class HomeActivity : AppCompatActivity() {
             addView(small, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         fit(screen)
+        SpeechFiles.fetch(this)
         when {
             SenseService.running != null || intent.getBooleanExtra(AT_ONCE, false) -> openSense()
             savedInstanceState == null -> {

@@ -4,7 +4,7 @@ import android.content.Context
 import java.io.File
 
 /** The models come inside the app. Most native code opens files, not assets, so they are copied out once per app
- *  version. The big speech models are read from inside the app (Speech.kt), which saves the room for a second copy. */
+ *  version. The big speech models are not in the app: see SpeechFiles.kt. */
 object Files {
     private val FACES_AND_ROOMS = listOf("face_detection_yunet_2023mar.onnx", "face_recognition_sface_2021dec.onnx",
         "image_classification_mobilenetv2_2022apr.onnx")
@@ -19,11 +19,17 @@ object Files {
         if (done.exists() && done.readText() == version) return
         for (name in FACES_AND_ROOMS + "yolov8s.onnx" + "yolov8n-oiv7.onnx" + "yolov8s.tflite") copy(context, name, "models/$name")
         copy(context, "eng.traineddata", "tessdata/eng.traineddata")
-        File(context.filesDir, "speech").deleteRecursively()        // version 1.2.17 kept a second copy here
         done.writeText(version)
     }
 
     fun model(context: Context, name: String): String = File(context.filesDir, "models/$name").path
+
+    /** The word pieces of a speech model. */
+    @Synchronized
+    fun words(context: Context, language: String): String {
+        copy(context, "speech/$language.txt", "speech/$language.txt")
+        return File(context.filesDir, "speech/$language.txt").path
+    }
 
     fun names(context: Context, file: String): List<String> =
         context.assets.open(file).bufferedReader().readLines().filter { it.isNotBlank() }

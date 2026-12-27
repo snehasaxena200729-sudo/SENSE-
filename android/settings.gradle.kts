@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "sense"
-include(":app")
+include(":app", ":installer")

@@ -80,6 +80,8 @@ class SenseService : LifecycleService() {
             motion.start(allowed(Manifest.permission.ACTIVITY_RECOGNITION) || Build.VERSION.SDK_INT < 29)
         }
         ears = Ears(this, ::beep, ::heard)
+        SpeechFiles.fetch(this)
+        speechWasReady = SpeechFiles.ready(this, "en")
         Crash.safely(this, "guard", ::guard)
         Crash.safely(this, "earphone button", ::headsetButton)
         startCamera()
@@ -291,11 +293,16 @@ class SenseService : LifecycleService() {
                 lookedLast = looked
                 screen?.speed(speed)
             }
+            if (!speechWasReady && looks() > 5 && SpeechFiles.ready(this@SenseService, "en")) {
+                speechWasReady = true
+                tell(getString(R.string.speech_ready))
+            }
             if (looks() > 5) errands.execute { ears.prepare(if (python("language") != "english") "hi-IN" else "en-IN") }
             main.postDelayed(this, 4000)
         }
     }
     private fun looks() = bridge?.looked ?: 0
+    private var speechWasReady = false
     @Volatile private var speedDecided = false
     private var speedingUp = false
 

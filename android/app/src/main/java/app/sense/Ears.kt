@@ -13,8 +13,8 @@ import android.util.Log
 import java.util.concurrent.Executors
 
 /**
- * One question at a time, with SENSE's own speech recognition, which needs no internet. If that fails, for example
- * because a file is damaged, the phone's recognition is asked. Main thread only. [done] gets the words, or an empty
+ * One question at a time, with SENSE's own speech recognition, which needs no internet. Until its files are there
+ * (SpeechFiles.kt), and if it fails, the phone's recognition is asked. Main thread only. [done] gets the words, or an empty
  * text and what to say about it.
  */
 class Ears(private val context: Context, private val beep: () -> Unit, private val done: (String, String) -> Unit) {
@@ -38,7 +38,7 @@ class Ears(private val context: Context, private val beep: () -> Unit, private v
     /** Has the speech model of this language in memory before the first question. */
     @Synchronized
     fun prepare(language: String) {
-        if (closed || language == prepared) return
+        if (closed || language == prepared || !SpeechFiles.ready(context, language.take(2))) return
         prepared = language
         work.execute {
             try {
@@ -53,7 +53,7 @@ class Ears(private val context: Context, private val beep: () -> Unit, private v
         if (busy) return
         this.language = language
         beeped = false
-        if (ownFails >= 2) return askPhone()
+        if (ownFails >= 2 || !SpeechFiles.ready(context, language.take(2))) return askPhone()
         recording = true
         enough = false
         Log.i("Sense", "listening, $language, SENSE's own ears")
@@ -87,8 +87,14 @@ class Ears(private val context: Context, private val beep: () -> Unit, private v
     private fun askPhone() {
         val offline = Build.VERSION.SDK_INT >= 31 && language !in offlineFails &&
             SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-        if (!offline && !SpeechRecognizer.isRecognitionAvailable(context)) return done("", NO_RECOGNITION)
+        if (!offline && !SpeechRecognizer.isRecognitionAvailable(context)) return done("", stillLoading() ?: NO_RECOGNITION)
         start(offline)
+    }
+
+    private fun stillLoading(): String? = language.take(2).let {
+        if (SpeechFiles.ready(context, it)) null
+        else "I am still loading my speech recognition, ${SpeechFiles.percent(context, it)} percent is here. " +
+            "Please keep the phone on the internet. Obstacle warnings still work."
     }
 
     private fun start(offline: Boolean) {
@@ -149,7 +155,7 @@ class Ears(private val context: Context, private val beep: () -> Unit, private v
             finish("", when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> NOT_HEARD
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER,
-                LANGUAGE_NOT_SUPPORTED, LANGUAGE_UNAVAILABLE -> NO_PACK
+                LANGUAGE_NOT_SUPPORTED, LANGUAGE_UNAVAILABLE -> stillLoading() ?: NO_PACK
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> NOT_ALLOWED
                 else -> "I could not listen just now. Please double tap and try again."
             })

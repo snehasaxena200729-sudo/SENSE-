@@ -85,7 +85,10 @@ class CheckActivity : AppCompatActivity() {
                     .joinToString { (code, name) -> "$name ${if (v.has(code)) "yes" else "NO"}" }
             }
             step("speech") {
-                Speech(this).use { "Understanding a question: English ${it.speed("en")} ms, Hindi ${it.speed("hi")} ms" }
+                "Understanding a question: " + listOf("en" to "English", "hi" to "Hindi").joinToString { (code, name) ->
+                    if (!SpeechFiles.ready(this, code)) "$name is still loading, ${SpeechFiles.percent(this, code)}%"
+                    else Speech(this).use { "$name ${it.speed(code)} ms" }
+                }
             }
             step("microphone") {
                 val second = ShortArray(Speech.RATE)

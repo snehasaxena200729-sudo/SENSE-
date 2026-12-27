@@ -65,19 +65,32 @@ jobs:
       - name: Build the app for phones
         working-directory: android
         run: |
-          ./gradlew --no-daemon assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/SENSE-1.2.${{ github.run_number }}.apk"
-          ls -la "$RUNNER_TEMP"/*.apk
+          ./gradlew --no-daemon :app:assembleDebug
+          app="$RUNNER_TEMP/SENSE-1.3.${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$app"
+          cp "$app" "$RUNNER_TEMP/SENSE.apk"
+          ./gradlew --no-daemon :installer:assembleDebug -PsenseSha256="$(sha256sum "$app" | cut -d' ' -f1)" \
+            -PsenseBytes="$(stat -c %s "$app")" -PsenseName="SENSE 1.3.${{ github.run_number }}"
+          cp installer/build/outputs/apk/debug/installer-debug.apk "$RUNNER_TEMP/SENSE-installer.apk"
+          ls -la "$RUNNER_TEMP"/*.apk; sha256sum "$RUNNER_TEMP"/*.apk
+          unzip -v "$app" | awk '$1 > 900000 {print $1, $3, $8}' | sort -rn
+          [ "$(stat -c %s "$app")" -lt 200000000 ]            # small enough for a phone's browser
           # The file itself must carry this signature, or the next version can't be installed over it
-          signer=$("$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "$RUNNER_TEMP"/SENSE-*.apk)
+          signer=$("$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "$app")
           echo "$signer"
           echo "$signer" | grep -qi 8b6f18d71d387c2987555fe12b27eee386918e90e7ea3ed4da2e5f2197e31862
       - uses: actions/upload-artifact@v7
         if: matrix.api == 34
-        with: {path: "${{ runner.temp }}/SENSE-1.2.${{ github.run_number }}.apk", archive: false}     # no zip: a phone opens it at once
+        with: {name: SENSE-app, path: "${{ runner.temp }}/SENSE.apk"}               # a zip: a phone checks it while it unpacks it
+      - uses: actions/upload-artifact@v7
+        if: matrix.api == 34
+        with: {path: "${{ runner.temp }}/SENSE-1.3.${{ github.run_number }}.apk", archive: false}     # no zip: opens at once
+      - uses: actions/upload-artifact@v7
+        if: matrix.api == 34
+        with: {path: "${{ runner.temp }}/SENSE-installer.apk", archive: false}
       - name: Build it again for the emulator
         working-directory: android
-        run: ./gradlew --no-daemon -Pabis=x86_64 assembleDebug assembleDebugAndroidTest
+        run: ./gradlew --no-daemon -Pabis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Let the emulator use hardware speed
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -89,11 +102,11 @@ jobs:
           arch: x86_64
           target: google_apis
           cores: 4
-          ram-size: 4096M
+          ram-size: 8192M
           disk-size: 8000M
           working-directory: android
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back virtualscene
-          script: bash tests/on_emulator.sh
+          script: bash tests/on_emulator.sh ${{ matrix.api }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
