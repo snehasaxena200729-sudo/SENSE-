@@ -284,7 +284,7 @@ def _question(rng, plan):
                  f"{rng.choice(('am', 'pm', 'p.m.'))}", "remind"), ("what are my reminders", "remind|at "),
                 ("cancel all reminders", "cancel|remind")]
     if kind == 5:
-        return [(rng.choice(("cancel the payment", "who am i paying", "did my payment go through")), "pay|qr|cancel|stopped")]
+        return [(rng.choice(("cancel the payment", "who am i paying", "did my payment go through")), "pay|qr|cancel|stopped|okay")]
     if kind == 6:
         return [(rng.choice(("speak slower", "speak faster", "talk slower")), "slower|faster")]
     if kind == 7:

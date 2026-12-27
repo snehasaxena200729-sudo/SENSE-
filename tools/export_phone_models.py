@@ -69,7 +69,8 @@ def spoken_questions(tmp):
     """The questions in a computer voice, 16 kHz, with a quiet moment before and after, as raw 16 bit sound."""
     import cv2
     import numpy as np
-    from piper import PiperVoice
+    from piper import PiperVoice, SynthesisConfig
+    alike = SynthesisConfig(noise_scale=0.3, noise_w_scale=0.0)     # else the voice mumbles another word in each build
     for language, (speaker, revision) in SPEAKERS.items():
         base = f"{FACE}csukuangfj/vits-piper-{speaker}/resolve/{revision}/{speaker}.onnx"
         path = os.path.join(tmp, speaker + ".onnx")
@@ -77,7 +78,7 @@ def spoken_questions(tmp):
             urllib.request.urlretrieve(base + end, path + end)
         voice = PiperVoice.load(path)
         for i, text in enumerate(QUESTIONS[language]):
-            sound = np.concatenate([c.audio_int16_array for c in voice.synthesize(text)]).astype(np.float32)
+            sound = np.concatenate([c.audio_int16_array for c in voice.synthesize(text, syn_config=alike)]).astype(np.float32)
             short = cv2.resize(sound[None], (len(sound) * 16000 // voice.config.sample_rate, 1), interpolation=cv2.INTER_AREA)[0]
             noise = np.random.default_rng(i).normal(0, 60, 16000 + len(short) + 32000)
             noise[16000:16000 + len(short)] += short * 0.5

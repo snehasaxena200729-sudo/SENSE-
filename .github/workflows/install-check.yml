@@ -20,23 +20,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/apk" && cd "$RUNNER_TEMP/apk"
           get() { gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1/zip" > "$2"; ls -l "$2"; sha256sum "$2"; }
           get 17999490974 new.zip && unzip -o new.zip && mv SENSE.apk new.apk && rm new.zip
-          get 17992926122 v1.2.24.apk
-          get 17966340071 old.zip && unzip -q old.zip && mv SENSE.apk v1.1.apk && rm old.zip
+          get 17998802777 SENSE-installer.apk
           sha256sum new.apk
           df -h .
-      - name: Look inside
-        run: |
-          cd "$RUNNER_TEMP/apk"
-          T=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1); echo "$T"
-          for f in new v1.1; do
-            echo "== $f"
-            unzip -tq $f.apk
-            "$T/zipalign" -c -P 16 4 $f.apk && echo "aligned for 4 and 16 KB pages" || echo "NOT ALIGNED"
-            "$T/apksigner" verify -v --print-certs $f.apk | grep -v "MD5\|SHA-1" | head -14
-            "$T/aapt2" dump badging $f.apk | grep -v "^application-label-" | head -40
-            "$T/aapt2" dump xmltree --file AndroidManifest.xml $f.apk | grep -i "testOnly\|extractNativeLibs\|debuggable\|pageSize\|uses-native\|split" || true
-            unzip -v $f.apk | grep "\.so$\|resources.arsc\|\.dex$" | awk '{print $1,$2,$8}'
-          done
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm

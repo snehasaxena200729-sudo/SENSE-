@@ -33,21 +33,6 @@ adb shell getprop ro.build.version.release; adb shell getprop ro.product.cpu.abi
 adb shell pm list packages | grep -i installer
 adb shell appops set com.android.shell REQUEST_INSTALL_PACKAGES allow
 adb shell settings put global verifier_verify_adb_installs 0
-failed=0
-installed() { adb shell pm list packages | tr -d '\r' | grep -qx "package:$1"; }
-say() { if [ "$1" = 0 ]; then echo "OK: $2"; else echo "FAILED: $2"; failed=1; fi; }
-for old in v1.1 v1.2.24; do
-  echo "== next to $old"; adb install $old.apk; by_hand new.apk
-  installed app.sense.phone && installed app.sense; say $? "installs through the phone's own install screen while $old is still there"
-  adb uninstall app.sense.phone; adb uninstall app.sense
-done
-echo "== a phone without SENSE"; by_hand new.apk; installed app.sense.phone; say $? "installs on a phone without SENSE"
-adb shell pm grant app.sense.phone android.permission.CAMERA
-adb shell dumpsys package app.sense.phone | grep -E "versionName|primaryCpuAbi|codePath"
-adb uninstall app.sense.phone
-echo "== 100 times"; good=0
-for n in $(seq 1 100); do
-  adb install new.apk > /tmp/said 2>&1 && adb uninstall app.sense.phone > /dev/null && good=$((good + 1)) || { echo "time $n"; cat /tmp/said; adb uninstall app.sense.phone; }
-done
-[ $good = 100 ]; say $? "$good of 100 installations"
-exit $failed
+bash "$GITHUB_WORKSPACE/android/tests/installer.sh" new.apk SENSE-installer.apk; code=$?
+python3 -c "import base64;print('PICTURE installer.png', base64.b64encode(open('installer.png','rb').read()).decode())"
+exit $code

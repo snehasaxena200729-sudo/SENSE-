@@ -526,6 +526,9 @@ def prepare(folder, focal_ratio=0.0):
     import frame_pick
     frame_pick.SharpPicker.WINDOW = 1        # objects are looked for in every picture, also while the phone moves
 
+    from interactive import config
+    config.FRESH_S = config.LIVE_MEMORY_S    # fewer pictures a second: else the answer is often "Hold the camera still"
+
     import spatial_audio
     spatial_audio._PyAudioOut = Earphones
 
