@@ -3,6 +3,28 @@
 SENSE can be asked questions in Hindi (Devanagari) or Hinglish (Roman Hindi), and can answer
 in Hindi with the macOS voice **Lekha**. English works exactly as before, and English stays the default.
 
+## Any wording (hindi_translate.py)
+
+The word list below only knows the sentences somebody thought of. With the translator installed, SENSE
+translates the **whole** Hindi or Hinglish sentence into English on the laptop, and the English sentence takes
+the path an English question takes. Answers that have no hand-written Hindi are translated back.
+
+```bash
+pip install ctranslate2 sentencepiece
+python -m hindi_translate prepare                                # once, about 1.3 GB, then no internet is needed
+python -m hindi_translate "मुझे अपना फोन कहीं नहीं मिल रहा"         # what SENSE makes of a sentence
+```
+
+* **Emergencies never wait for it.** The SOS words are fixed and checked first. A fall or an injury that has just
+  happened is one too ("main gir gayi hoon", "mujhe chot lagi hai"); "phone gir gaya" and "kal main gir gayi thi" are not.
+* **Warnings are never machine translated.** They come from the checked table, or are said in English. So do "reach out"
+  and the other find-my-things cues, money and medicine.
+* **A reply must keep its facts.** If a number, left / right, in front / behind or a "not" is missing from the Hindi, the
+  English sentence is said instead.
+* **A slip never deletes anything.** "Forget" and "rename" need the Hindi word for it in what was said.
+* The models (IndicTrans2 by AI4Bharat, MIT licence) run in their own process on the processor: about 0.2 s for a sentence
+  and 1.5 GB of memory. The camera loop never waits for them. Without them, the word list works as before.
+
 ## Switching language
 
 | How | What to do |
@@ -172,6 +194,7 @@ Allowed values are `tiny`, `base`, `small`, `medium` and `turbo`. English mode a
 | File | Role |
 | --- | --- |
 | `multilingual_commands.py` | Hindi/Hinglish → English command, mode switch detection, Hindi silence junk |
+| `hindi_translate.py` | Any wording: Hindi/Hinglish → English, and answers → Hindi, offline, in its own process |
 | `multilingual_tts.py` | English sentence → Hindi/Hinglish, voice list, `say` command with English fallback |
 | `language_config.py` | `voice_language` setting, Whisper options, one-model-in-memory helper, CLI |
 | `tests/test_multilingual_commands.py` | spec phrases, intents, objects, spelling, ambiguity, modes, English regression corpus |

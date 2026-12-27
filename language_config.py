@@ -384,7 +384,8 @@ class WhisperCache:
 
     def _decide_and_decode(self, detect, decode, language, prompt, english_prompt):
         """Shared by both backends: pick the language, decode, drop hallucinations."""
-        if language in (AUTO, HINDI_FIRST):
+        chosen_here = language in (AUTO, HINDI_FIRST)
+        if chosen_here:
             language = pick_language(detect(), hindi_first=language == HINDI_FIRST)
         hint = (prompt if language == WHISPER_LANGUAGE else english_prompt) or None
         code = WHISPER_CODES.get(language, language)
@@ -398,6 +399,13 @@ class WhisperCache:
             if not rejection(retry):
                 result, why = retry, None
                 self.last_info["retried"] = "without hint words"
+        if chosen_here and code == "en" and not why:
+            # "Aaj kaun aaya tha": Hindi that was taken for English and spelt by ear. Listen again as Hindi.
+            import hindi_translate
+            if hindi_translate.is_hindi(result.text):
+                again = decode("hi", prompt or None)
+                if not rejection(again):
+                    result, code = again, "hi"
         self.last_info.update(language=code, no_speech=getattr(result, "no_speech_prob", None),
                               avg_logprob=getattr(result, "avg_logprob", None), rejected=why)
         return result, why

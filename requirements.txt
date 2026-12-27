@@ -11,6 +11,8 @@ numpy
 SpeechRecognition    # microphone capture + recognize_whisper wrapper
 soundfile            # needed by SpeechRecognition's recognize_whisper audio decoding
 openai-whisper       # local Whisper speech-to-text (weights cached in ~/.cache/whisper after first run)
+ctranslate2          # Hindi / Hinglish in any wording (hindi_translate.py). Then once: python -m hindi_translate prepare
+sentencepiece        # needed by the translator
 mlx-whisper; sys_platform == "darwin" and platform_machine == "arm64"   # Hindi mode: large-v3-turbo on the Mac GPU. Then once: python -m language_config hindi-model turbo
 PyAudio              # PortAudio bindings (macOS: brew install portaudio first; Windows fallback: sounddevice)
 

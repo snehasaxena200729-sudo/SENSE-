@@ -216,7 +216,7 @@ def _english_phrases():
     for path in files:
         if os.path.basename(path).startswith(("test_multilingual_", "stress_multilingual", "stress_navigation", "stress_reminders",
                                               "test_voice_routing", "stress_wide", "stress_lostfound", "stress_upi_guard",
-                                              "stress_diary")):  # Hindi on purpose
+                                              "stress_diary", "test_hindi_translate")):  # Hindi on purpose
             continue
         try:
             with open(path, encoding="utf-8") as f:

@@ -937,7 +937,107 @@ def _expires_month_end(m, lang):   # "It expires at the end of this month, Decem
                                    else f"Yeh isi mahine ke aakhir mein expire hogi, {d}")
 
 
+# ---- "find my bottle" (guidance.py): the user moves on these words, so they are written by hand ----
+_ZONES = {"straight ahead": ("सीधे सामने", "seedhe saamne"),
+          "a little to your left": ("थोड़ा बाईं ओर", "thoda baayin taraf"),
+          "a little to your right": ("थोड़ा दाईं ओर", "thoda daayin taraf"),
+          "on your left": ("आपकी बाईं ओर", "aapki baayin taraf"),
+          "on your right": ("आपकी दाईं ओर", "aapki daayin taraf")}
+_BANDS = {"close": ("पास में", "paas mein"), "a few steps away": ("कुछ कदम दूर", "kuch kadam ki doori par"),
+          "more than a few steps away": ("कुछ कदम से ज़्यादा दूर", "kuch kadam se zyada doori par")}
+_ZONE_RE, _BAND_RE = "|".join(_ZONES), "|".join(_BANDS)
+FIXED.update({
+    "reach out slowly": ("धीरे से हाथ बढ़ाइए", "Dheere se haath badhaiye"),
+    "slow down": ("धीरे चलिए", "Dheere chaliye"),
+    "keep turning slowly": ("धीरे-धीरे मुड़ते रहिए", "Dheere dheere mudte rahiye"),
+    "keep turning left": ("बाईं ओर मुड़ते रहिए", "Baayin taraf mudte rahiye"),
+    "keep turning right": ("दाईं ओर मुड़ते रहिए", "Daayin taraf mudte rahiye"),
+    "i can't see it right now": ("वह मुझे अभी नहीं दिख रहा", "Woh mujhe abhi nahin dikh raha"),
+    "turn slowly in a circle and i will tell you when i see it": (
+        "धीरे-धीरे गोल घूमिए, दिखते ही मैं बता दूँगी", "Dheere dheere gol ghoomiye, dikhte hi main bata doongi"),
+    "turn slowly and i will tell you when i see it": (
+        "धीरे-धीरे मुड़िए, दिखते ही मैं बता दूँगी", "Dheere dheere mudiye, dikhte hi main bata doongi"),
+    "turn slowly": ("धीरे-धीरे मुड़िए", "Dheere dheere mudiye"),
+    "it should be in front of you": ("वह आपके सामने होना चाहिए", "Woh aapke saamne hona chahiye"),
+    "move the camera slowly": ("कैमरा धीरे-धीरे घुमाइए", "Camera dheere dheere ghumaiye"),
+    "it may have been moved": ("शायद उसे हटा दिया गया है", "Shayad use hata diya gaya hai"),
+    "it may have been moved or be hidden": ("शायद उसे हटा दिया गया है या वह छिपा हुआ है",
+                                            "Shayad use hata diya gaya hai ya woh chhipa hua hai"),
+    "stopping the search": ("मैं ढूँढना बंद कर रही हूँ", "Main dhoondhna band kar rahi hoon"),
+    "ask me again if you need to": ("ज़रूरत हो तो फिर से कहिए", "Zaroorat ho to phir se kahiye"),
+    "point the camera at it and ask again": ("कैमरा उसकी ओर कीजिए और फिर से पूछिए", "Camera uski taraf kijiye aur phir se poochhiye"),
+    "point the camera at it to check again": ("फिर से देखने के लिए कैमरा उसकी ओर कीजिए",
+                                              "Phir se dekhne ke liye camera uski taraf kijiye"),
+    "i haven't seen the stove yet": ("मैंने अभी तक चूल्हा नहीं देखा", "Maine abhi tak chulha nahin dekha"),
+    "yes, the gas is on: the flame is lit": ("हाँ, गैस चालू है: आँच जल रही है", "Haan, gas chalu hai: aanch jal rahi hai"),
+    "yes, the gas is on: a knob is turned on": ("हाँ, गैस चालू है: एक नॉब खुला है", "Haan, gas chalu hai: ek knob khula hai"),
+    "please turn it off if you are not cooking": ("अगर आप खाना नहीं बना रहे, तो कृपया इसे बंद कर दीजिए",
+                                                  "Agar aap khaana nahin bana rahe, to please ise band kar dijiye"),
+    "reading": ("मैं पढ़ रही हूँ", "Main padh rahi hoon"),
+    "hold it steady": ("इसे स्थिर पकड़िए", "Ise sthir pakadiye"),
+    "hold the camera still and ask again": ("कैमरा स्थिर रखिए और फिर से पूछिए", "Camera sthir rakhiye aur phir se poochhiye"),
+    "i haven't had a clear look in the last second": ("मुझे अभी साफ़ नहीं दिखा", "Mujhe abhi saaf nahin dikha"),
+})
+
+
+def _cue(m, lang):              # "Straight ahead, a few steps away" / "Found your bottle, on your left, close"
+    i = _ix(lang)
+    out = _ZONES[m["zone"]][i] + (f", {_BANDS[m['band']][i]}" if m["band"] else "")
+    if m["obj"]:
+        noun, g = _noun(m["obj"], lang)
+        if noun is None:
+            return None
+        fem = g in ("f", "fp")
+        out = f"{noun} {'मिल गई' if fem else 'मिल गया'}, {out}" if lang == HINDI \
+            else f"{noun} {'mil gayi' if fem else 'mil gaya'}, {out}"
+    return out[0].upper() + out[1:]
+
+
+def _within_reach(m, lang):     # "Your bottle should be within reach, straight ahead"
+    noun, g = _noun(m["obj"], lang)
+    if noun is None:
+        return None
+    zone = _ZONES[m["zone"]][_ix(lang)]
+    return (f"{noun} {zone}, हाथ की पहुँच में {_is(g, lang)}" if lang == HINDI
+            else f"{noun[0].upper() + noun[1:]} {zone}, haath ki pahunch mein {_is(g, lang)}")
+
+
+def _search(m, lang):           # "Looking for your phone" / "I couldn't find ..." / "I lost sight of ..."
+    noun, _ = _noun(m["obj"], lang, oblique=True)
+    if noun is None:
+        return None
+    hi, hing = {"looking for": ("मैं {} को ढूँढ रही हूँ", "Main {} ko dhoondh rahi hoon"),
+                "i couldn't find": ("मैं {} को नहीं ढूँढ पाई", "Main {} ko nahin dhoondh paayi"),
+                "i lost sight of": ("मुझे {} का दिखना बंद हो गया", "Mujhe {} ka dikhna band ho gaya"),
+                "okay, i stopped looking for": ("ठीक है, मैंने {} को ढूँढना बंद कर दिया", "Theek hai, maine {} ko dhoondhna band kar diya"),
+                "i'm stopping the search for": ("मैं {} को ढूँढना बंद कर रही हूँ", "Main {} ko dhoondhna band kar rahi hoon"),
+                }[m["what"]]
+    return (hi if lang == HINDI else hing).format(noun)
+
+
+def _in_front(m, lang):         # "Your bottle is right in front of you"
+    noun, g = _noun(m["obj"], lang)
+    if noun is None:
+        return None
+    return (f"{noun} ठीक आपके सामने {_is(g, lang)}" if lang == HINDI
+            else f"{noun[0].upper() + noun[1:]} theek aapke saamne {_is(g, lang)}")
+
+
+def _turn_now(m, lang):         # "Turn about 90 degrees to your left[, slowly]" / "Turn a little to your right"
+    side = {"right": ("दाईं", "daayin"), "left": ("बाईं", "baayin")}[m["side"]][_ix(lang)]
+    slow = ("धीरे-धीरे ", "dheere dheere ")[_ix(lang)] if m["slow"] else ""
+    much = (f"लगभग {m['n']} डिग्री" if lang == HINDI else f"lagbhag {m['n']} degree") if m["n"] else ("थोड़ा", "thoda")[_ix(lang)]
+    out = f"{slow}{much} {side} ओर मुड़िए" if lang == HINDI else f"{slow}{much} {side} taraf mudiye"
+    return out[0].upper() + out[1:]
+
+
 PATTERNS = [
+    (re.compile(rf"^(?:found (?P<obj>.+?), )?(?P<zone>{_ZONE_RE})(?:, (?P<band>{_BAND_RE}))?$"), _cue),
+    (re.compile(rf"^(?P<obj>.+?) should be within reach, (?P<zone>{_ZONE_RE})$"), _within_reach),
+    (re.compile(r"^(?P<what>looking for|i couldn't find|i lost sight of|okay, i stopped looking for|"
+                r"i'm stopping the search for) (?P<obj>.+)$"), _search),
+    (re.compile(r"^(?P<obj>your .+?|the .+?) is right in front of you$"), _in_front),
+    (re.compile(r"^turn (?:about (?P<n>\d+) degrees|a little) to your (?P<side>left|right)(?P<slow>, slowly)?$"), _turn_now),
     (re.compile(r"^this is a (?P<v>\d+) rupee note$"), _note_is),
     (re.compile(r"^this looks like a (?P<v>\d+) rupee note(?P<why>, but (?:i read the number only once|its colour "
                 r"doesn't look like one|i can't see enough of the note to be sure), so please check it)?$"), _note_looks),
@@ -1063,9 +1163,10 @@ def hinglish_spoken(hindi):
     return hindi
 
 
-def say_command(text, rate, lang, voices=None, english_voice=None, platform=None):
+def say_command(text, rate, lang, voices=None, english_voice=None, platform=None, translated=None):
     """(argv, spoken_text, used_language). Never raises: on any problem the
     English command is returned, so speech (and every safety warning) goes on.
+    translated: Hindi to use when no hand-written sentence fits.
 
     english_voice: optional fixed voice for English ('Samantha'); when it is not
     set or not installed, English uses the System voice, as before."""
@@ -1081,8 +1182,8 @@ def say_command(text, rate, lang, voices=None, english_voice=None, platform=None
         voice = voices.find_hindi(HINDI_VOICE) if hasattr(voices, "find_hindi") else voices.find(HINDI_VOICE)
         if voice is None:           # Hindi voice missing (or list not read yet): English
             return english()
-        spoken = translate(text, HINDI)
-        if spoken is None:          # a part SENSE cannot translate: the English sentence
+        spoken = translate(text, HINDI) or translated     # translated: made by hindi_translate.py
+        if not spoken:              # a part SENSE cannot translate: the English sentence
             return english()
         if lang == HINGLISH:
             spoken = hinglish_spoken(spoken)
