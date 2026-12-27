@@ -69,6 +69,27 @@ class Emergencies(unittest.TestCase):
         for t in self.CALLS:
             self.assertTrue(answers.is_sos_command(mc.normalise(t).text), t)
 
+    PAIRS = (   # the same call for help in both scripts, with no translator
+        ("मैं खतरे में हूँ", "main khatre mein hoon"), ("मेरी जान ख़तरे में है", "meri jaan khatre mein hai"),
+        ("मुझे खतरा है", "mujhe khatra hai"), ("मुझे बचा लो", "mujhe bacha lo"), ("बचाइए", "bachaiye"),
+        ("मुझे बचा लीजिए", "mujhe bacha lijiye"), ("मुझे हेल्प चाहिए", "mujhe help chahiye"),
+        ("यह आपातकाल है", "ye aapatkaal hai"), ("एसओएस भेजो", "SOS bhejo"), ("मैं गिर पड़ी", "main gir padi"),
+        ("पुलिस को बुलाओ", "police ko bulao"), ("मुझे सहायता चाहिए", "mujhe sahayata chahiye"))
+    ONLY_ASKING = (
+        ("आगे कोई खतरा है", "aage koi khatra hai"), ("सामने कुछ खतरनाक है क्या", "saamne kuch khatarnak hai kya"),
+        ("क्या मैं खतरे में हूँ", "kya main khatre mein hoon"), ("मैं खतरे में नहीं हूँ", "main khatre mein nahi hoon"),
+        ("खतरा नहीं है", "khatra nahi hai"))
+
+    def test_both_scripts_call_for_help_alike(self):
+        for pair in self.PAIRS:
+            for t in pair:
+                self.assertTrue(answers.is_sos_command(mc.normalise(t).text), t)
+        for pair in self.ONLY_ASKING:
+            for t in pair:
+                self.assertEqual(mc.normalise(t).text, "is the path clear", t)
+        for t in ("थोड़ा खाना बचा दो", "thoda khana bacha do", "police ko mat bulao", "mera phone khatre mein hai"):
+            self.assertFalse(answers.is_sos_command(mc.normalise(t).text), t)
+
     def test_other_falls_send_nothing(self):
         for t in self.NOT_CALLS:
             self.assertFalse(answers.is_sos_command(mc.normalise(t).text), t)

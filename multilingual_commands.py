@@ -139,10 +139,16 @@ WHERE = _keys("kahan", "kaha", "kahaan", "kidhar", "kaha", "where", "कहा�
 FIND = _keys("dhundo", "dhoondo", "dhundho", "dhoondho", "dhundh", "dhundna", "dhoondhna", "dhundhna",
              "dhundiye", "dhundne", "dhoondhne", "dhundhne", "dhoondne", "dhoond", "khojo", "khoj", "talaash", "talash", "find",
              "ढूंढो", "ढूँढो", "ढूंढ", "ढूंढिए", "ढूंढना", "ढूंढने", "खोजो", "खोज", "तलाश")
-HELP = _keys("madad", "maddad", "madat", "sahayata", "sahayta", "help", "मदद", "मदत", "सहायता")
+HELP = _keys("madad", "maddad", "madat", "sahayata", "sahayta", "help", "मदद", "मदत", "सहायता", "हेल्प")
 SOS_ALWAYS = _keys("bachao", "bachaao", "bachaiye", "khatra", "emergency", "sos",
-                   "बचाओ", "बचाइए", "ख़तरा", "खतरा", "इमरजेंसी")
-DANGER = _keys("khatra", "ख़तरा", "खतरा")
+                   "aapatkaal", "aapatkal", "बचाओ", "बचाइए", "बचाइये", "ख़तरा", "खतरा", "इमरजेंसी", "इमर्जेंसी",
+                   "एमरजेंसी", "आपातकाल", "एसओएस")
+# "main khatre mein hoon" / "meri jaan khatre mein hai": see _in_danger()
+IN_DANGER = _keys("khatre", "खतरे", "ख़तरे")
+DANGER = IN_DANGER | _keys("khatra", "khatarnak", "ख़तरा", "खतरा", "खतरनाक", "ख़तरनाक")
+WE = _keys("main", "mai", "hum", "mujhe", "hame", "hamein", "jaan", "jan", "मैं", "हम", "मुझे", "हमें", "जान")
+SAVE = _keys("bacha", "बचा")
+SAVE_ME = _keys("lo", "lijiye", "lijie", "dijiye", "do", "लो", "लीजिए", "लीजिये", "दीजिए", "दीजिये", "दो")
 WHAT = _keys("kya", "kyaa", "what", "क्या")
 THIS = _keys("ye", "yeh", "yah", "ise", "isko", "iska", "iski", "iske", "isme", "is ka", "इसकी", "इसके", "इसमें", "this", "यह", "ये", "इसे", "इसको", "इसका", "इस")
 HOW_MANY = _keys("kitne", "kitni", "kitna", "कितने", "कितनी", "कितना")
@@ -192,7 +198,7 @@ NOT = _keys("nahi", "nahin", "nai", "mat", "नहीं", "नही", "मत"
 GET = _keys("mil", "mila", "mili", "mile", "milta", "मिल", "मिला", "मिली", "मिले", "मिलता")
 WANT = _keys("chahiye", "चाहिए", "चाहिये")
 CALL = _keys("bulao", "bulaao", "bulaiye", "bula", "बुलाओ", "बुलाइए", "बुला")
-CALL_WHO = _keys("kisi", "किसी", "doctor", "डॉक्टर", "ambulance", "एंबुलेंस", "एम्बुलेंस")
+CALL_WHO = _keys("kisi", "किसी", "doctor", "डॉक्टर", "ambulance", "एंबुलेंस", "एम्बुलेंस", "police", "पुलिस")
 # A fall or an injury that has HAPPENED ("main gir gayi hoon", "mujhe chot lagi hai"): see _hurt()
 FALL = _keys("gir", "giri", "gira", "गिर", "गिरी", "गिरा")
 DONE = _keys("gaya", "gayi", "gayee", "gai", "gaye", "padi", "pada", "पड़ी", "पड़ा", "गया", "गई", "गयी", "गए", "गये")
@@ -313,7 +319,8 @@ HINGLISH_MARKERS = (_keys("kahan", "kahaan", "kaha", "kidhar", "hai", "hain", "m
                           "chup", "raho", "saamne", "samne", "baje", "samay", "kitna",
                           "rupaye", "rupaiye", "kaunsa", "kaunsi", "konsa", "konsi", "dawai",
                           "nahi", "nahin", "padhkar", "sunao", "likha", "peeche", "kisi", "bulao", "gayi", "gaya",
-                          "chot", "lagi", "khoon", "saans", "haath", "dhoond"))
+                          "chot", "lagi", "khoon", "saans", "haath", "dhoond", "padi", "khatra", "khatre",
+                          "khatarnak", "bachaiye", "aapatkaal", "aapatkal"))
 # ('hai' is safe as a marker: Whisper writes the English greeting as "Hi".)
 
 _ALL_KNOWN = (set(OBJECT_KEYS) | PEOPLE_WORDS | MY | WHERE | FIND | HELP | SOS_ALWAYS | WHAT | THIS | HOW_MANY
@@ -323,7 +330,7 @@ _ALL_KNOWN = (set(OBJECT_KEYS) | PEOPLE_WORDS | MY | WHERE | FIND | HELP | SOS_A
               | MONEY_WORDS | EXPIRY_WORDS | WHICH | COLOUR | set().union(*COLOUR_NAMES.values()) | FAR
               | set().union(*SIDES.values()) | SIDE_FILLER | ANYONE | PATH | CLEAR | HAND | DAY | TODAY | GAS | SHUT
               | ON | SA | NOT | GET | WANT | CALL | CALL_WHO | FALL | DONE | INJURY | GOT_HURT | BLOOD | BLEEDS
-              | BREATH | PAST_WORDS | UNSURE
+              | BREATH | PAST_WORDS | UNSURE | DANGER | SAVE | SAVE_ME | WE
               | _keys("rakh", "rakha", "rakhi", "diya", "di", "maine", "sunao", "suna", "cheez", "chij", "yahan", "wahan",
                       "hua", "रख", "रखा", "रखी", "दिया", "दी", "मैंने", "सुनाओ", "सुना", "चीज़", "यहाँ", "वहाँ", "हुआ",
                       "phir", "bolo", "बोलो", "neeche", "niche", "नीचे", "kis", "किस", "ja", "jaa", "जा", "chal", "चल"))
@@ -474,7 +481,7 @@ def _unknown_word(raw_tokens, known_names=None):
 
 # Words a near spelling may never become: a mishearing must not send a real alert, and must
 # not turn a question into "stop" or "be quiet".
-_NEVER_GUESSED = (HELP | SOS_ALWAYS | FALL | INJURY | GOT_HURT | BLOOD | BLEEDS | BREATH | CALL | CALL_WHO | STOP
+_NEVER_GUESSED = (HELP | SOS_ALWAYS | DANGER | SAVE | SAVE_ME | WE | FALL | INJURY | GOT_HURT | BLOOD | BLEEDS | BREATH | CALL | CALL_WHO | STOP
                   | QUIET | NOT)
 _NEAR = {}
 for _w in sorted(w for w in _ALL_KNOWN if has_devanagari(w) and len(w) >= 3):
@@ -496,6 +503,15 @@ def _respell(raw_tokens, known_names=None):
                 t = _NEAR[near[0]]
         out.append(t)
     return out
+
+
+def _in_danger(toks, obj):
+    """'main khatre mein hoon', 'meri jaan khatre mein hai', 'mujhe bacha lo': the speaker, now."""
+    has = lambda words: any(t in words for t in toks)   # noqa: E731
+    if obj or has(NOT) or has(PAST_WORDS) or has(UNSURE):
+        return False
+    return (has(IN_DANGER) and has(WE)) or (
+        (has(WE) or len(toks) == 2) and any(a in SAVE and b in SAVE_ME for a, b in zip(toks, toks[1:])))
 
 
 def _hurt(toks, obj):
@@ -599,11 +615,12 @@ def _rewrite(raw_tokens, known_names=None):
     name = _unknown_word(raw_tokens, known_names)
 
     # 1. Emergency first: safety words never wait behind anything else.
-    if has(DANGER) and not has(SOS_ALWAYS - DANGER) and (has(ANYONE) or has(WHAT)):
+    if has(DANGER) and not has(SOS_ALWAYS - DANGER) and (
+            has(ANYONE) or has(WHAT) or any(t in DANGER and set(toks[i + 1:i + 3]) & NOT for i, t in enumerate(toks))):
         return "is the path clear"                # "aage koi khatra hai?" asks, it is not a call for help
     if has(SOS_ALWAYS):
         return "i need help"
-    if _hurt(toks, obj) or (has(CALL) and has(CALL_WHO) and not has(NOT) and not has(PAST_WORDS)):
+    if _hurt(toks, obj) or _in_danger(toks, obj) or (has(CALL) and has(CALL_WHO) and not has(NOT) and not has(PAST_WORDS)):
         return "i need help"
     # 1a. Money and medicine labels (before HELP: "note pehchanne mein madad karo" is
     # not an emergency). "mera paisa kahan hai" stays a where-question.

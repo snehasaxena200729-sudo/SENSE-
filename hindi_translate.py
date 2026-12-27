@@ -98,7 +98,7 @@ khojo:खोजो|khojne:खोजने|talash talaash:तलाश|jaana jana
 pahunchao:पहुँचाओ|aao:आओ|aa:आ|aaya aya:आया|aayi:आई|aaye:आए|chahiye:चाहिए|chahta:चाहता|chahti:चाहती|sakta:सकता|sakti:सकती|sakte:सकते|lag:लग|laga:लगा|lagi:लगी|
 madad:मदद|bachao:बचाओ|saamne samne:सामने|aage:आगे|peeche piche:पीछे|baayein baayen baaye bayen:बाएँ|baayin baayi:बाईं|daayein daayen daaye dayen:दाएँ|
 daayin daayi:दाईं|dahini:दाहिनी|dahine:दाहिने|taraf tarf:तरफ़|paas pas:पास|aaspaas aspas:आसपास|charon:चारों|upar:ऊपर|neeche niche:नीचे|andar:अंदर|bahar baahar:बाहर|
-yahan yaha:यहाँ|wahan waha:वहाँ|theek thik:ठीक|seedha sidha:सीधा|haath hath:हाथ|raasta rasta:रास्ता|raaste raste:रास्ते|rukawat:रुकावट|khatra:ख़तरा|surakshit:सुरक्षित|
+yahan yaha:यहाँ|wahan waha:वहाँ|theek thik:ठीक|seedha sidha:सीधा|haath hath:हाथ|raasta rasta:रास्ता|raaste raste:रास्ते|rukawat:रुकावट|khatra:ख़तरा|khatre:ख़तरे|khatarnak:ख़तरनाक|jaan:जान|bacha:बचा|bachaiye:बचाइए|aapatkaal aapatkal:आपातकाल|zaroorat zarurat jarurat:ज़रूरत|padi:पड़ी|surakshit:सुरक्षित|
 saaf saf:साफ़|khaali khali:खाली|khada:खड़ा|khade:खड़े|khadi:खड़ी|baitha:बैठा|baithe:बैठे|baithne:बैठने|log:लोग|logon:लोगों|aadmi admi:आदमी|aurat:औरत|bachcha baccha:बच्चा|
 insaan:इंसान|ghar:घर|kamra:कमरा|kamre:कमरे|rasoi:रसोई|mandir:मंदिर|darwaza darwaja:दरवाज़ा|darwaze:दरवाज़े|khidki:खिड़की|kursi:कुर्सी|kursiyan kursiyaan:कुर्सियाँ|
 mez mej:मेज़|bistar:बिस्तर|palang:पलंग|chabi chaabi chabhi:चाबी|chabiyan:चाबियाँ|chashma:चश्मा|botal:बोतल|kitab kitaab:किताब|kitabein:किताबें|joote jute:जूते|
@@ -355,7 +355,7 @@ def list_knows_better(listed, english, text, known_names=None):
     if listed.text == "how much is this note":
         return "कितन" in to_devanagari(text)          # not "how many notes do I have on hand"
     if listed.text == "is the path clear":
-        return answers.is_sos_command(e)              # "kya aage khatra hai" asks; it is not an SOS
+        return answers.is_sos_command(e) or "danger" in e     # "kya aage khatra hai" asks; it is not an SOS
     if listed.text == "what is this":
         return bool(re.match(r"is (?:this|that|it) my\b", e))     # look at it; do not say where the phone is
     if listed.text == "what do you see":
