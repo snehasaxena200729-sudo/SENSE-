@@ -28,9 +28,6 @@
     <string name="guardian_failed">The guardian page did not open: %1$s</string>
     <string name="check">Run the check (1 minute)</string>
     <string name="wait">Please wait:</string>
-    <string name="offline_speech">Get speech packs for use without internet</string>
-    <string name="offline_asked">Android was asked to download English and Hindi speech. Keep the phone on Wi-Fi for a few minutes.</string>
-    <string name="offline_by_hand">Open the Google app, Settings, Voice, Offline speech recognition, and download English (India) and Hindi.</string>
     <string name="voices">Choose or download voices</string>
     <string name="voices_by_hand">Open the phone\'s Settings and search for Text to speech.</string>
     <string name="stop_first">Turn SENSE off first: open it and go back twice.</string>

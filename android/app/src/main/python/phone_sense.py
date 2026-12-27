@@ -6,7 +6,7 @@ sense_master.py expects a computer. This file gives it phone parts with the same
     webcam (latest_frame.py)      bridge.take(), the newest picture of the phone's camera
     Ultralytics YOLO, ByteTrack   bridge.detect() (ONNX Runtime) and phone_tracker.py
     the `say` program             bridge.say(), Android's own voices
-    microphone and Whisper        Android's speech recognition, through heard()
+    microphone and Whisper        the app's own speech recognition (Speech.kt), through heard()
     window and keys               bridge.show() and stop()
     the `tesseract` program       bridge.readText(), the same Tesseract built for Android
     the linked phone for UPI      this phone: payment(), payment_opened()
@@ -14,11 +14,14 @@ sense_master.py expects a computer. This file gives it phone parts with the same
     steps the user counts         bridge.steps(), the phone's step counter
     earphones for the pings       bridge.ping()
 
+Only on the phone: warnings about table corners (phone_corners.py), which need to know how the phone is tilted.
+
 `bridge` is PhoneBridge.kt in the app, and a stand-in in the tests. Everything SENSE decides, says
 and remembers is therefore the same code as on the computer.
 """
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -27,9 +30,12 @@ import types
 
 import numpy as np
 
+import phone_corners
+
 VERSION = "8.4.0"                    # the Ultralytics interface this looks like
 MODELS = {"yolov8s": "objects", "yolov8n-oiv7": "scene"}
 SHOW_EVERY_S = 0.2
+MODE = re.compile(r"^(इंग्लिश|हिंदी|हिन्दी|हिंग्लिश) (?:मोर|मोर्ड|मोट)$")          # "mode" as the app's ears write it
 LAPTOP_WORDS = (("press space", "double tap"), ("Press space", "Double tap"), ("स्पेस दबाइए", "दो बार टैप कीजिए"),
                 ("on this computer", "on this phone"),
                 ("I've sent it to your phone. On the SENSE page, double-tap Pay to open your UPI app.",
@@ -45,6 +51,7 @@ NO_HINDI = ("Hindi mode on. I will understand Hindi, but this phone has no Hindi
 RESTARTED = "Sense had a problem and is starting again. Please stop walking for a moment."
 
 bridge = None
+_corners = phone_corners.Corners()
 _stop = threading.Event()
 _running = threading.Lock()
 status = {"loops": 0, "last_loop": 0.0, "said": [], "error": None, "ready": False}
@@ -77,6 +84,7 @@ def heard(text):
     """What the user said. Answered by SENSE's main loop, as on the computer."""
     p = _program()
     if p is not None:
+        text = re.sub(r"\b(where|who)'s\b", r"\1 is", MODE.sub(r"\1 मोड", text), flags=re.I)
         p.voice_queue.put(("text", text))
     return p is not None
 
@@ -209,6 +217,7 @@ class PhoneYOLO:
         h, w = frame.shape[:2]
         rgba = cv2.cvtColor(frame, cv2.COLOR_BGR2RGBA).tobytes()
         rows = np.array(bridge.detect(self.kind, rgba, w, h, float(conf)), np.float32).reshape(-1, 6)
+        _look_for_corners(self, frame, rows)
         return rows if classes is None else rows[np.isin(rows[:, 5], classes)]
 
     def _result(self, boxes):
@@ -229,6 +238,26 @@ class PhoneYOLO:
         if len(rows):       # x1 y1 x2 y2 number score class
             done[0].boxes = Boxes(rows[:, [0, 1, 2, 3, 5, 6]], rows[:, 4])
         return done
+
+
+def _look_for_corners(finder, frame, rows):
+    """Both finders know tables. The corner is looked for after the finder that runs on every picture."""
+    program = _program()
+    if program is None:
+        return
+    now = time.time()
+    for *box, score, kind in rows.tolist():
+        _corners.saw(finder.names[int(kind)], score, box, now)
+    if finder.kind == "objects":
+        import distance
+        words = _corners.look(frame, distance.focal_px(frame.shape[1], focal_ratio=program.FOCAL_RATIO), _pose(), now)
+        if words and program.notifier.push(program.P1, "table corner:" + words[-10:], words):
+            bridge.buzz(words.endswith("very close"))
+
+
+def _pose():
+    pose = np.array(bridge.pose(), np.float64)
+    return pose if pose.size == 9 else None
 
 
 class Sentence:
@@ -346,6 +375,12 @@ def _create_embedder(download=False):  # noqa: ARG001
     return None
 
 
+def _hindi_table_words():
+    import multilingual_tts
+    multilingual_tts.NOUNS.update({"table corner": ("मेज़ का कोना", "table ka kona", "m"),
+                                   "table edge": ("मेज़ का किनारा", "table ka kinara", "m")})
+
+
 def prepare(folder, focal_ratio=0.0):
     global _prepared
     use_folder(folder)
@@ -353,6 +388,7 @@ def prepare(folder, focal_ratio=0.0):
     _use_lens(focal_ratio)
     _wait_key.phone_seen = 0.0
     import multilingual_tts
+    _hindi_table_words()
     multilingual_tts.catalog.voices = {HINDI: "hi_IN"} if bridge.hasHindiVoice() else {}
     # the models come with the app (SenseService.kt puts them there), so nothing is downloaded
     import face_id
@@ -366,6 +402,8 @@ def prepare(folder, focal_ratio=0.0):
 
     import cv2
     cv2.setNumThreads = lambda _n: None      # changing it while another thread is in OpenCV crashes the app
+    write = cv2.putText
+    cv2.putText = lambda picture, text, *a, **k: write(picture, text.replace("°", " deg"), *a, **k)   # it has no °
     cv2.imshow, cv2.waitKey, cv2.destroyAllWindows = _show, _wait_key, lambda: None
 
     class Recognizer:                # listening is done by Android, see heard()
@@ -413,8 +451,10 @@ def prepare(folder, focal_ratio=0.0):
     push = notifier.Notifier.push
 
     def push_and_buzz(self, priority, key, text):
+        if key.startswith("near:") and "a table " in text and time.time() - _corners.said_at < 4:
+            return False                                 # its corner was just said, which is more exact
         taken = push(self, priority, key, text)
-        if taken and priority == notifier.P1 and text.startswith(("Stop", "Careful")):
+        if taken and priority == notifier.P1 and not key.startswith("table corner") and text.startswith(("Stop", "Careful")):
             bridge.buzz(text.startswith("Stop"))
         return taken
     notifier.Notifier.push = push_and_buzz

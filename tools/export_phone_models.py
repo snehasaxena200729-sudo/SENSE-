@@ -1,7 +1,7 @@
 """
 tools/export_phone_models.py - the models the Android app carries, and the pictures its tests use.
 
-    pip install ultralytics onnx onnxslim "litert-torch>=0.11.0"
+    pip install ultralytics onnx onnxslim "litert-torch>=0.11.0" piper-tts
     python tools/export_phone_models.py
 
 Writes to android/app/src/main/assets/ (not in git, made again by the GitHub build):
@@ -10,8 +10,11 @@ Writes to android/app/src/main/assets/ (not in git, made again by the GitHub bui
     yolov8n-oiv7.onnx, oiv7.txt     doors, stairs and other parts of a room
     face and room models            the same files SENSE downloads on a computer
     eng.traineddata                 Tesseract's English
+    speech/                         speech recognition: Parakeet 110M by NVIDIA (CC-BY-4.0) for English,
+                                    IndicConformer by AI4Bharat (MIT) for Hindi, Silero VAD (MIT) for pauses
+to android/app/libs/ the program that runs the speech models (sherpa-onnx, Apache 2.0)
 and to android/app/src/androidTest/assets/ photos with what the original PyTorch model finds
-in them, so the app's own picture code can be checked against it.
+in them, so the app's own picture code can be checked against it, and spoken questions.
 """
 import hashlib
 import json
@@ -29,6 +32,60 @@ SCORE = 0.45
 W, H = 480, 640                     # the picture the app gives the models
 READER = ("https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata",
           "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2")
+LIBS = os.path.join(ROOT, "android", "app", "libs")
+SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
+FACE = "https://huggingface.co/"
+ENGLISH = FACE + "VocaHQ/sherpa-onnx-nemo-parakeet-tdt-ctc-110m-en-int8/resolve/43869f73831659dd8b0ccee617ee42474b7aa974/"
+HINDI = FACE + "daxpatel235/sherpa-onnx-indicconformer-hi-ctc-int8/resolve/a8ffc1367991f55519533c4f83f5bc383a7a35a4/"
+SPEECH = (
+    (os.path.join(LIBS, "sherpa-onnx.aar"), SHERPA + "v1.13.8/sherpa-onnx-static-link-onnxruntime-1.13.8.aar",
+     "b22c3fc1b6a45666d28892bb2f7694beeb77a8362d7ebd77c1a5431ec9435471"),
+    (os.path.join(ASSETS, "speech", "vad.onnx"), SHERPA + "asr-models/silero_vad.onnx",
+     "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"),
+    (os.path.join(ASSETS, "speech", "en.onnx"), ENGLISH + "model.int8.onnx",
+     "9177a9146cf32ee0cc8152276ef95116f312018d316be37ccf57f7efea81fc1a"),
+    (os.path.join(ASSETS, "speech", "en.txt"), ENGLISH + "tokens.txt",
+     "450e56bd2f036fe5b6aa821865838cc5aa9d8b0106134ce9a9ba0664abe6cd10"),
+    (os.path.join(ASSETS, "speech", "hi.onnx"), HINDI + "model.int8.onnx",
+     "00da0b531b40ca5e85047d228be4737d3d2b2a7c3b02cb47b43c74a512a7db3e"),
+    (os.path.join(ASSETS, "speech", "hi.txt"), HINDI + "tokens.txt",
+     "152e58dc9469feb8f74fb006245616ad7cd91b3f7a5ace72ec53f970db10c981"),
+)
+QUESTIONS = {"en": ("What is in front of me?", "Where is my bottle?", "Read this.", "Take me to the kitchen.", "Help me."),
+             "hi": ("मेरे सामने क्या है?", "मेरी बोतल कहाँ है?", "कुर्सी कितनी दूर है?", "मुझे रसोई ले चलो।", "मदद करो।")}
+SPEAKERS = {"en": ("en_US-kusal-medium", "54090df5c0e0dfa85b00953aeaadad7dd1aec948"), "hi": ("hi_IN-rohan-medium", "fe149a55f4949f711d42bfca3e214d5c6c8d797b")}
+
+
+def fetch(path, url, digest):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if not os.path.exists(path):
+        with urllib.request.urlopen(url, timeout=120) as answer, open(path + ".part", "wb") as f:
+            shutil.copyfileobj(answer, f)
+        os.replace(path + ".part", path)
+    with open(path, "rb") as f:
+        if hashlib.file_digest(f, "sha256").hexdigest() != digest:
+            raise SystemExit(f"{url}: checksum mismatch")
+
+
+def spoken_questions(tmp):
+    """The questions in a computer voice, 16 kHz, with a quiet moment before and after, as raw 16 bit sound."""
+    import cv2
+    import numpy as np
+    from piper import PiperVoice
+    for language, (speaker, revision) in SPEAKERS.items():
+        base = f"{FACE}csukuangfj/vits-piper-{speaker}/resolve/{revision}/{speaker}.onnx"
+        path = os.path.join(tmp, speaker + ".onnx")
+        for end in ("", ".json"):
+            urllib.request.urlretrieve(base + end, path + end)
+        voice = PiperVoice.load(path)
+        for i, text in enumerate(QUESTIONS[language]):
+            sound = np.concatenate([c.audio_int16_array for c in voice.synthesize(text)]).astype(np.float32)
+            short = cv2.resize(sound[None], (len(sound) * 16000 // voice.config.sample_rate, 1), interpolation=cv2.INTER_AREA)[0]
+            noise = np.random.default_rng(i).normal(0, 60, 16000 + len(short) + 32000)
+            noise[16000:16000 + len(short)] += short * 0.5
+            noise.astype("<i2").tofile(os.path.join(TEST_ASSETS, f"{language}{i}.pcm"))
+        with open(os.path.join(TEST_ASSETS, language + ".txt"), "w", encoding="utf-8") as f:
+            f.write("\n".join(QUESTIONS[language]))
 
 
 def small_models():
@@ -84,7 +141,10 @@ def main():
     os.makedirs(ASSETS, exist_ok=True)
     os.makedirs(TEST_ASSETS, exist_ok=True)
     small_models()
+    for file in SPEECH:
+        fetch(*file)
     with tempfile.TemporaryDirectory() as tmp:
+        spoken_questions(tmp)
         for name, classes in (("yolov8s", "coco.txt"), ("yolov8n-oiv7", "oiv7.txt")):
             weights = os.path.join(tmp, name + ".pt")
             if os.path.exists(os.path.join(ROOT, name + ".pt")):
@@ -107,8 +167,9 @@ def main():
         json.dump([{"name": model.names[int(c)], "score": float(s), "box": [float(v) for v in b]}
                    for c, s, b in zip(found.cls, found.conf, found.xyxy)], f, indent=1)
     for folder in (ASSETS, TEST_ASSETS):
-        for name in sorted(os.listdir(folder)):
-            print(f"{os.path.getsize(os.path.join(folder, name)) / 1e6:7.1f} MB  {name}")
+        for where, _, names in os.walk(folder):
+            for name in sorted(names):
+                print(f"{os.path.getsize(os.path.join(where, name)) / 1e6:7.1f} MB  {name}")
 
 
 if __name__ == "__main__":

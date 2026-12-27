@@ -7,4 +7,5 @@ build/
 local.properties
 # made by tools/export_phone_models.py
 app/src/main/assets/
+app/libs/
 app/src/androidTest/assets/

@@ -19,6 +19,7 @@ import app.sense.Look.words
 import com.chaquo.python.Python
 import java.util.Locale
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
 /** For a helper who can see: is this phone fast enough, and does it have the voices SENSE needs? */
 class CheckActivity : AppCompatActivity() {
@@ -40,9 +41,6 @@ class CheckActivity : AppCompatActivity() {
             fun add(v: View) = addView(v, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(14) })
             add(words(getString(R.string.phone_check), 30f, serif = true))
             add(start)
-            add(button(getString(R.string.offline_speech)) {
-                result.setText(if (Ears.fetchOfflinePacks(this@CheckActivity)) R.string.offline_asked else R.string.offline_by_hand)
-            })
             add(button(getString(R.string.voices)) {
                 try {
                     startActivity(Intent("com.android.settings.TTS_SETTINGS"))
@@ -82,6 +80,15 @@ class CheckActivity : AppCompatActivity() {
                 val v = voice!!
                 "Voice: " + if (!v.waitUntilReady()) "NONE" else listOf("en" to "English", "hi" to "Hindi")
                     .joinToString { (code, name) -> "$name ${if (v.has(code)) "yes" else "NO"}" }
+            }
+            step("speech") {
+                Speech(this).use { "Understanding a question: English ${it.speed("en")} ms, Hindi ${it.speed("hi")} ms" }
+            }
+            step("microphone") {
+                val second = ShortArray(Speech.RATE)
+                var got = 0
+                Speech.Microphone().use { while (got < second.size) { val n = it.read(second); if (n <= 0) break; got += n } }
+                "Microphone: loudest sound ${second.maxOf { abs(it.toInt()) }} of 32767"
             }
             step("SENSE's own checks") {
                 Python.getInstance().getModule("sense_phone").callAttr("check").toString()

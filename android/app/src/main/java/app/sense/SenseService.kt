@@ -275,6 +275,7 @@ class SenseService : LifecycleService() {
                 Log.i(TAG, String.format(Locale.US, "%.1f pictures a second", speed))
                 screen?.speed(speed)
             }
+            if (looks() > 5) errands.execute { ears.prepare(if (python("language") != "english") "hi-IN" else "en-IN") }
             main.postDelayed(this, 4000)
         }
     }
@@ -312,7 +313,7 @@ class SenseService : LifecycleService() {
             Log.w(TAG, "guard", e)
         }
         Crash.safely(this, "guard") { unbindService(toGuard) }
-        ears.stop()
+        ears.close()
         motion.stop()
         buttons?.release()
         errands.shutdown()

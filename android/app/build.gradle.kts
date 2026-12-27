@@ -25,7 +25,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "1.1.$versionCode"
+        versionName = "1.2.$versionCode"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // arm64-v8a = phones. The CI emulator is a PC, so it adds x86_64.
         ndk { abiFilters += (findProperty("abis") as String? ?: "arm64-v8a").split(",") }
@@ -67,6 +67,7 @@ dependencies {
     implementation("org.tensorflow:tensorflow-lite:2.17.0")
     implementation("org.tensorflow:tensorflow-lite-gpu:2.17.0")
     implementation("org.tensorflow:tensorflow-lite-gpu-api:2.17.0")
+    implementation(files("libs/sherpa-onnx.aar"))          // speech recognition, put there by tools/export_phone_models.py
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
 
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

@@ -26,6 +26,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.concurrent.thread
 import kotlin.math.abs
 
@@ -101,6 +102,36 @@ class PhoneTest {
         assertEquals(90.0, Motion.heading(east)!!, 0.01)
         assertEquals(20.0, Motion.shortest(-340.0), 0.01)
         assertEquals(null, Motion.heading(floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)))
+    }
+
+    /** Spoken questions, played to SENSE's own ears instead of the microphone, with no internet needed. */
+    @Test fun understandsSpokenQuestions() {
+        class Recording(name: String) : Speech.Sound {
+            private val sound = tests.context.assets.open(name).use { it.readBytes() }
+                .let { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer() }
+            override fun read(into: ShortArray): Int {
+                val n = minOf(into.size, sound.remaining())
+                sound.get(into, 0, n)
+                return n
+            }
+            override fun close() {}
+        }
+        fun plain(s: String) = s.lowercase().filter { it.isLetter() || it.isWhitespace() || it.category.code.startsWith("M") }.trim()
+        Speech(app).use { speech ->
+            for (language in listOf("en", "hi")) {
+                val questions = tests.context.assets.open("$language.txt").bufferedReader().readLines()
+                questions.forEachIndexed { i, question ->
+                    val heard = speech.listen(language, Recording("$language$i.pcm")) { false }
+                    Log.i(TAG, "\"$question\" was heard as \"$heard\"")
+                    assertEquals(plain(question).replace("where is", "wheres"), plain(heard!!).replace("where is", "wheres"))
+                }
+            }
+            val silence = object : Speech.Sound {
+                override fun read(into: ShortArray): Int { into.fill(0); return into.size }
+                override fun close() {}
+            }
+            assertEquals("a silenced microphone", null, speech.listen("en", silence) { false })
+        }
     }
 
     @Test fun sensePythonPassesItsOwnTestsHere() {

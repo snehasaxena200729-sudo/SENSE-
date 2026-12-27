@@ -8,6 +8,8 @@ object Files {
     private val FACES_AND_ROOMS = listOf("face_detection_yunet_2023mar.onnx", "face_recognition_sface_2021dec.onnx",
         "image_classification_mobilenetv2_2022apr.onnx")
 
+    private val SPEECH = listOf("vad.onnx", "en.onnx", "en.txt", "hi.onnx", "hi.txt")
+
     /** SENSE's own folder: what it learns, and models/ where its Python looks for them. */
     fun folder(context: Context): File = context.filesDir
 
@@ -18,10 +20,13 @@ object Files {
         if (done.exists() && done.readText() == version) return
         for (name in FACES_AND_ROOMS + "yolov8s.onnx" + "yolov8n-oiv7.onnx" + "yolov8s.tflite") copy(context, name, "models/$name")
         copy(context, "eng.traineddata", "tessdata/eng.traineddata")
+        for (name in SPEECH) copy(context, "speech/$name", "speech/$name")
         done.writeText(version)
     }
 
     fun model(context: Context, name: String): String = File(context.filesDir, "models/$name").path
+
+    fun speech(context: Context, name: String): String = File(context.filesDir, "speech/$name").path
 
     fun names(context: Context, file: String): List<String> =
         context.assets.open(file).bufferedReader().readLines().filter { it.isNotBlank() }

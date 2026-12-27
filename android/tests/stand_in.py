@@ -66,6 +66,9 @@ class Phone:
     def turned(self):
         return self.heading
 
+    def pose(self):
+        return []
+
     def steps(self):
         return self.walked
 

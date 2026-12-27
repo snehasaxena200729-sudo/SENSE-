@@ -19,6 +19,9 @@ class Motion(context: Context) : SensorEventListener {
     /** Degrees turned since the start, more = to the right. Not limited to 360. */
     @Volatile var turned = Double.NaN
         private set
+    /** How the phone is held, as Android's rotation matrix. Empty = not known. */
+    @Volatile var pose = FloatArray(0)
+        private set
     @Volatile var steps = -1
         private set
 
@@ -37,6 +40,7 @@ class Motion(context: Context) : SensorEventListener {
             return
         }
         SensorManager.getRotationMatrixFromVector(matrix, event.values)
+        pose = matrix.clone()
         heading(matrix)?.let { now ->
             turned = if (last.isNaN()) 0.0 else turned + shortest(now - last)
             last = now

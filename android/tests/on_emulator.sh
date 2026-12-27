@@ -27,6 +27,8 @@ x=$((${size%x*} / 2)); y=$((${size#*x} / 3))
 adb shell "input tap $x $y; input tap $x $y"          # double tap
 sleep 25
 need "listening, en-IN" 0 "double tap listens"
+need "speech model en loaded" 0 "SENSE's own speech recognition is ready"
+need "microphone gives no sound\|didn't hear anything\|heard: [A-Za-z]" 0 "the microphone was open"
 adb shell input swipe $x $y $x $y 1500                # press and hold
 sleep 12
 need "हिंदी मोड" 0 "press and hold changes the language"
