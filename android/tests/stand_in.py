@@ -2,6 +2,7 @@
 
 detections() is given each picture and returns [(name, score, x1, y1, x2, y2)] for it.
 """
+import json
 import itertools
 import os
 import shutil
@@ -91,8 +92,8 @@ class Phone:
     def watching(self):
         return True
 
-    def show(self, jpeg):
-        assert jpeg[:2] == b"\xff\xd8"
+    def show(self, drawing):
+        self.drawing = json.loads(drawing)
         self.shown += 1
 
     def texts(self):
@@ -144,7 +145,10 @@ class Session:
 
     def ask(self, question, picture=None, seconds=8):
         """What SENSE says after the question."""
+        self.sense.listening(True)                             # the double tap
+        time.sleep(0.3)
         before = len(self.phone.said)
+        self.sense.listening(False)
         self.sense.heard(question)
         self.until(lambda: (picture is not None and self.picture(picture)) or len(self.phone.said) > before, seconds)
         return self.phone.said[before][2] if len(self.phone.said) > before else ""

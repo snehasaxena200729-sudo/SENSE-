@@ -128,8 +128,8 @@ class Corners(unittest.TestCase):
 
     def test_in_hindi(self):
         import multilingual_tts
-        from phone_sense import _hindi_table_words
-        _hindi_table_words()
+        from phone_sense import _hindi_words
+        _hindi_words()
         words = multilingual_tts.translate("Careful, a table corner on your left, about 5 feet away.", "hindi")
         self.assertIn("मेज़ का कोना", words)
         self.assertIn("मेज़ का कोना", multilingual_tts.translate("Careful, a table corner on your left, very close.", "hindi"))

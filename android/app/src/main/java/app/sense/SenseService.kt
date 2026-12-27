@@ -29,6 +29,7 @@ import android.util.Size
 import android.view.KeyEvent
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -162,7 +163,16 @@ class SenseService : LifecycleService() {
                 }
                 val provider = future.get()
                 provider.unbindAll()
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pictures)
+                val shown = Preview.Builder().setResolutionSelector(size).build()
+                try {
+                    provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pictures, shown)
+                    preview = shown
+                    shown.setSurfaceProvider(surface)
+                } catch (e: IllegalArgumentException) {      // a camera that can't do both: seeing matters, showing doesn't
+                    Log.w(TAG, "no picture on the screen", e)
+                    provider.unbindAll()
+                    provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, pictures)
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "camera", e)                 // SENSE's own camera guard says that it can't see
                 lastError = e.toString()
@@ -315,6 +325,7 @@ class SenseService : LifecycleService() {
         main.postDelayed({ voice.close() }, 4000)               // lets the last sentence end
         awake.release()
         running = null
+        preview = null
         screen?.ended()
         super.onDestroy()
     }
@@ -325,6 +336,15 @@ class SenseService : LifecycleService() {
         @Volatile var running: SenseService? = null
             private set
         @Volatile var screen: SenseActivity? = null
+        private var preview: Preview? = null
+        private var surface: Preview.SurfaceProvider? = null
+
+        /** Where the camera picture is shown, null for nowhere. On the main thread. */
+        fun showOn(provider: Preview.SurfaceProvider?) {
+            surface = provider
+            preview?.setSurfaceProvider(provider)
+        }
+
         @Volatile var lastError = ""
 
         fun start(context: Context) =

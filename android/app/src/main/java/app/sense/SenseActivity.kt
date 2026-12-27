@@ -3,7 +3,6 @@ package app.sense
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -18,10 +17,10 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.addCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.view.PreviewView
 import app.sense.Look.dp
 import app.sense.Look.fit
 import app.sense.Look.words
@@ -29,7 +28,8 @@ import app.sense.Look.words
 /** The whole screen is the button: double tap to speak, press and hold for the other language. */
 class SenseActivity : AppCompatActivity(), SenseScreen {
     private val main = Handler(Looper.getMainLooper())
-    private lateinit var view: ImageView
+    private lateinit var view: PreviewView
+    private lateinit var marks: Marks
     private lateinit var said: TextView
     private lateinit var speed: TextView
     private var volumeAt = 0L
@@ -44,7 +44,8 @@ class SenseActivity : AppCompatActivity(), SenseScreen {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (android.os.Build.VERSION.SDK_INT >= 27) setShowWhenLocked(true)
-        view = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        view = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_CENTER }
+        marks = Marks(this)
         said = words(getString(R.string.starting), 24f, Look.INK).apply {
             background = Look.shape(Look.CREAM, dp(20).toFloat())
             setPadding(dp(20), dp(16), dp(20), dp(16))
@@ -55,12 +56,13 @@ class SenseActivity : AppCompatActivity(), SenseScreen {
             setBackgroundColor(Look.BROWN)
             contentDescription = getString(R.string.sense_screen)
             addView(view, MATCH_PARENT, MATCH_PARENT)
+            addView(marks, MATCH_PARENT, MATCH_PARENT)
             addView(said, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
                 setMargins(dp(12), dp(12), dp(12), dp(12))
             })
             addView(speed)
             speed.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             said.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO        // SENSE says it itself
         }
         val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
@@ -93,10 +95,12 @@ class SenseActivity : AppCompatActivity(), SenseScreen {
     override fun onStart() {
         super.onStart()
         dim(false)
+        SenseService.showOn(view.surfaceProvider)
     }
 
     override fun onStop() {
         super.onStop()
+        SenseService.showOn(null)
         watching = false
         main.removeCallbacks(rest)
     }
@@ -151,10 +155,7 @@ class SenseActivity : AppCompatActivity(), SenseScreen {
     /** For a helper who can see: is this phone quick enough? */
     fun speed(pictures: Double) = runOnUiThread { speed.text = getString(R.string.speed, pictures) }
 
-    override fun picture(jpeg: ByteArray) {
-        val picture = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return
-        runOnUiThread { view.setImageBitmap(picture) }
-    }
+    override fun marks(drawing: String) = marks.show(drawing)
 
     /** Opens the user's own payment app with the scanned code. The PIN is typed only there. */
     fun open(uri: String): Boolean = try {

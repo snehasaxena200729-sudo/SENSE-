@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 import urllib.request
 
@@ -72,6 +73,12 @@ class TrackerTests(unittest.TestCase):
                 np.testing.assert_allclose(a[np.argsort(a[:, 4])], b[np.argsort(b[:, 4])], atol=.05)
 
 
+def shaken(picture):
+    """The next picture of somebody who walks: everything shifts a little."""
+    shaken.n = getattr(shaken, "n", 0) + 1
+    return np.roll(picture, (14 * (-1) ** shaken.n, 10 * (-1) ** (shaken.n // 2)), (0, 1))
+
+
 class SenseOnThePhone(unittest.TestCase):
     """One run of SENSE, in the order a user might live it."""
 
@@ -100,6 +107,7 @@ class SenseOnThePhone(unittest.TestCase):
             self.assertTrue(s.until(walk, 15), phone.texts())
             self.assertTrue(phone.buzzes)
             self.assertGreater(phone.shown, 3)
+            self.assertIn("SENSE BRAIN ACTIVE", str(phone.drawing["marks"]))
 
             size["h"] = 225.0
             s.sense.next_language()
@@ -209,9 +217,44 @@ class SenseOnThePhone(unittest.TestCase):
                 s.until(lambda: s.picture(other), 3)
                 self.assertNotIn("Asha", s.ask("what do you see", other))
             with stand_in.Session(phone, folder) as s:
-                self.assertIn("1 people", phone.texts()[-1])
+                self.assertIn("1 people", [t for t in phone.texts() if "Online" in t][-1])
+                start, before = time.time(), len(phone.said)
+                # she comes into view while the user walks: her name comes by itself, and nothing else before it
+                self.assertTrue(s.until(lambda: s.picture(shaken(asha)) or len(phone.said) > before, 6), phone.texts())
+                self.assertEqual(phone.texts()[before], "Asha is here, in front of you.")
+                print("said after", round(phone.said[before][0] - start, 2), "s")
+                self.assertLess(phone.said[before][0] - start, 2.5)
                 s.until(lambda: s.picture(asha), 4)
+                self.assertEqual(sum("Asha is here" in t for t in phone.texts()[before:]), 1)      # once is enough
                 self.assertIn("Asha", s.ask("what do you see", asha))
+
+    def test_strangers_and_things_in_the_way(self):
+        there = []
+        phone = stand_in.Phone(lambda kind, _p: list(there) if kind == "objects" else [])
+        with tempfile.TemporaryDirectory() as folder, stand_in.Session(phone, folder, lens=1.1) as s:
+            s.until(lambda: s.picture(room()), 1)
+            quiet = len(phone.said)
+
+            def next_words(seconds):
+                n = len(phone.said)
+                s.until(lambda: s.picture(shaken(room())) or len(phone.said) > n, seconds)
+                return phone.texts()[n:]
+            there.append(("chair", 0.9, 290, 380, 430, 610))
+            self.assertRegex(" ".join(next_words(3)), r"^Chair in front of you, about \d+ feet away\.$")
+            self.assertIn("Chair", str(phone.drawing["marks"]))
+            self.assertEqual(next_words(3), [])                                    # said once
+            there.append(("person", 0.9, 30, 200, 250, 900))
+            self.assertRegex(" ".join(next_words(3)), r"^Person on your left")
+            there[:] = [("couch", 0.9, 90, 480, 630, 780), ("person", 0.9, 30, 200, 250, 900), ("person", 0.9, 480, 210, 700, 900)]
+            both = next_words(4) + next_words(4)
+            self.assertRegex(both[0], "^Couch in front of you")                    # what is in the way goes first
+            self.assertRegex(both[1], "^Person on your right")
+            self.assertGreater(quiet, 0)
+        import multilingual_tts
+        self.assertEqual(multilingual_tts.translate("Asha is here, on your left.", "hindi"), "आपकी बाईं ओर Asha है।")
+        self.assertIsNotNone(multilingual_tts.translate("Unknown person on your left, about 6 feet away.", "hindi"))
+        self.assertEqual(multilingual_tts.translate("Chair in front of you, about 7 feet away.", "hindi"),
+                         "आपके सामने कुर्सी है, लगभग 7 फ़ुट दूर।")
 
     @staticmethod
     def portrait(name):

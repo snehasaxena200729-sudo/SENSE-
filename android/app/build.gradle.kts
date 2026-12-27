@@ -63,6 +63,7 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.camera:camera-camera2:$camerax")
     implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.camera:camera-view:$camerax")
     implementation("androidx.lifecycle:lifecycle-service:2.9.4")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
     implementation(files("libs/sherpa-onnx.aar"))          // speech recognition, put there by tools/export_phone_models.py

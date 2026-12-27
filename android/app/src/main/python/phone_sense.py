@@ -14,7 +14,8 @@ sense_master.py expects a computer. This file gives it phone parts with the same
     steps the user counts         bridge.steps(), the phone's step counter
     earphones for the pings       bridge.ping()
 
-Only on the phone: warnings about table corners (phone_corners.py), which need to know how the phone is tilted.
+Only on the phone: warnings about table corners (phone_corners.py), which need to know how the phone is tilted, and
+people and things in the way said at once, also while walking (phone_announce.py).
 
 `bridge` is PhoneBridge.kt in the app, and a stand-in in the tests. Everything SENSE decides, says
 and remembers is therefore the same code as on the computer.
@@ -30,11 +31,11 @@ import types
 
 import numpy as np
 
+import phone_announce
 import phone_corners
 
 VERSION = "8.4.0"                    # the Ultralytics interface this looks like
 MODELS = {"yolov8s": "objects", "yolov8n-oiv7": "scene"}
-SHOW_EVERY_S = 0.2
 MODE = re.compile(r"^(इंग्लिश|हिंदी|हिन्दी|हिंग्लिश) (?:मोर|मोर्ड|मोट)$")          # "mode" as the app's ears write it
 LAPTOP_WORDS = (("press space", "double tap"), ("Press space", "Double tap"), ("स्पेस दबाइए", "दो बार टैप कीजिए"),
                 ("on this computer", "on this phone"),
@@ -296,16 +297,39 @@ def _module(name, **parts):
 
 
 def _show(_title, frame):
-    now = time.time()
-    if now - _show.last >= SHOW_EVERY_S and bridge.watching():
-        import cv2
-        _show.last = now
-        ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
-        if ok:
-            bridge.show(jpeg.tobytes())
+    """The app shows the camera itself, smoothly. From here come only the boxes and names to draw over it."""
+    drawn, _drawn[:] = list(_drawn), []
+    if bridge.watching():
+        height, width = frame.shape[:2]
+        marks = [m for picture, m in drawn if picture is frame]
+        if any(len(m) == 5 for m in marks):
+            _show.last = (time.time(), marks)
+        elif time.time() - _show.last[0] < 0.5:                 # SENSE does not look for things in every picture
+            marks = _show.last[1]
+        bridge.show(json.dumps({"width": width, "height": height, "marks": marks}))
 
 
-_show.last = 0.0
+_show.last = (0.0, [])
+_drawn = []                  # what SENSE drew since the last picture: (picture, [x, y, x, y, colour] or [x, y, words, colour])
+
+
+def _notice_drawing(cv2):
+    write, box = cv2.putText, cv2.rectangle
+
+    def colour(bgr):
+        return "#%02x%02x%02x" % tuple(int(c) for c in reversed(bgr[:3]))
+
+    def put_text(picture, text, at, font, size, bgr, *more, **k):
+        text = text.replace("°", " deg")                       # OpenCV's letters have no degree sign
+        _drawn.append((picture, [int(at[0]), int(at[1]), text, colour(bgr)]))
+        return write(picture, text, at, font, size, bgr, *more, **k)
+
+    def rectangle(picture, *a, **k):
+        if len(a) >= 3 and len(a[0]) == 2 and not np.isscalar(a[2]):
+            _drawn.append((picture, [int(v) for v in (*a[0], *a[1])] + [colour(a[2])]))
+        return box(picture, *a, **k)
+
+    cv2.putText, cv2.rectangle = put_text, rectangle
 
 
 class PatientLearning:
@@ -318,22 +342,28 @@ class PatientLearning:
         program.learn_person = self
 
     def __call__(self, name):
-        if self.program.active_people_crops:
+        if self.program.face_ident is None or self._face_there():
             self.learn(name)
         else:
             self.waiting = (name, time.time() + self.WAIT_S)
 
     def look(self):
-        if self.waiting and (self.program.active_people_crops or time.time() > self.waiting[1]):
+        if self.waiting and (time.time() > self.waiting[1] or self._face_there()):
             (name, _), self.waiting = self.waiting, None
             self.learn(name)
+
+    def _face_there(self):
+        return any(self.program.face_ident.best_face(p["crop"], (0, 0, p["crop"].shape[1], p["crop"].shape[0]))[1] is not None
+                   for p in self.program.active_people_crops.values())
 
 
 def _wait_key(_ms=0):
     program = sys.modules.get("sense_master")
     if not status["ready"]:
         _wait_key.learning = PatientLearning(program)
+        _wait_key.announcer = phone_announce.Announcer(program)
     _wait_key.learning.look()
+    _wait_key.announcer.look(time.time())
     if time.time() - _wait_key.phone_seen > 5:         # this phone is the one payments are handed to
         _wait_key.phone_seen = time.time()
         _phone_is_linked()
@@ -375,10 +405,33 @@ def _create_embedder(download=False):  # noqa: ARG001
     return None
 
 
-def _hindi_table_words():
+def _hindi_words():
     import multilingual_tts
     multilingual_tts.NOUNS.update({"table corner": ("मेज़ का कोना", "table ka kona", "m"),
-                                   "table edge": ("मेज़ का किनारा", "table ka kinara", "m")})
+                                   "table edge": ("मेज़ का किनारा", "table ka kinara", "m"),
+                                   "unknown person": ("अनजान व्यक्ति", "anjaan vyakti", "m")})
+    if not _hindi_words.done:
+        _hindi_words.done = True
+        multilingual_tts.PATTERNS.append((re.compile(                      # "Asha is here, in front of you"
+            rf"^(?P<name>.+?) is here, (?P<dir>{multilingual_tts._DIR_RE})$"), _here))
+        multilingual_tts.PATTERNS.append((re.compile(                      # "Chair in front of you, about 7 feet away"
+            rf"^(?P<obj>[a-z ]+?) (?P<dir>{multilingual_tts._DIR_RE}), (?P<dist>about .+)$"), _thing_and_distance))
+
+
+_hindi_words.done = False
+
+
+def _here(m, lang):
+    import multilingual_tts as t
+    where = t._dir(m["dir"], lang)
+    return where and f"{where} {m['name'].title()} {t._is('m', lang)}"
+
+
+def _thing_and_distance(m, lang):
+    import multilingual_tts as t
+    noun, g = t._noun(m["obj"], lang)
+    where, away = t._dir(m["dir"], lang), t._distance(m["dist"], lang)
+    return None if None in (noun, where, away) else f"{where} {noun} {t._is(g, lang)}, {away}"
 
 
 def prepare(folder, focal_ratio=0.0):
@@ -388,7 +441,7 @@ def prepare(folder, focal_ratio=0.0):
     _use_lens(focal_ratio)
     _wait_key.phone_seen = 0.0
     import multilingual_tts
-    _hindi_table_words()
+    _hindi_words()
     multilingual_tts.catalog.voices = {HINDI: "hi_IN"} if bridge.hasHindiVoice() else {}
     # the models come with the app (SenseService.kt puts them there), so nothing is downloaded
     import face_id
@@ -402,8 +455,7 @@ def prepare(folder, focal_ratio=0.0):
 
     import cv2
     cv2.setNumThreads = lambda _n: None      # changing it while another thread is in OpenCV crashes the app
-    write = cv2.putText
-    cv2.putText = lambda picture, text, *a, **k: write(picture, text.replace("°", " deg"), *a, **k)   # it has no °
+    _notice_drawing(cv2)
     cv2.imshow, cv2.waitKey, cv2.destroyAllWindows = _show, _wait_key, lambda: None
 
     class Recognizer:                # listening is done by Android, see heard()
@@ -451,6 +503,8 @@ def prepare(folder, focal_ratio=0.0):
     push = notifier.Notifier.push
 
     def push_and_buzz(self, priority, key, text):
+        if " is here, " in text:
+            return False                                 # phone_announce.py says it, and sooner
         if key.startswith("near:") and "a table " in text and time.time() - _corners.said_at < 4:
             return False                                 # its corner was just said, which is more exact
         taken = push(self, priority, key, text)

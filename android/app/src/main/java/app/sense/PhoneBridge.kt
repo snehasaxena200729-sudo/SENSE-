@@ -120,8 +120,9 @@ class PhoneBridge(private val context: Context, val voice: Voice, private val mo
     // ------------------------------------------------------------------ the screen
     fun watching(): Boolean = screen()?.watching == true
 
-    fun show(jpeg: ByteArray) {
-        screen()?.picture(jpeg)
+    /** The boxes and names SENSE puts over the camera picture, as JSON. */
+    fun show(drawing: String) {
+        screen()?.marks(drawing)
     }
 
     // ------------------------------------------------------------------ reading text
@@ -176,5 +177,5 @@ class PhoneBridge(private val context: Context, val voice: Voice, private val mo
 interface SenseScreen {
     val watching: Boolean
     fun words(text: String)
-    fun picture(jpeg: ByteArray)
+    fun marks(drawing: String)
 }
