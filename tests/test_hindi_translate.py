@@ -5,11 +5,13 @@
 No model is needed: a stand-in translator answers. With the real models downloaded
 (python -m hindi_translate prepare) RealModel also runs.
 """
+import ast
 import contextlib
 import io
 import os
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -185,6 +187,50 @@ class Replies(unittest.TestCase):
         _, spoken, used = tts.say_command("Qwerty.", "190", tts.HINDI, voices=Voices(), translated="नमस्ते।")
         self.assertEqual((spoken, used), ("नमस्ते।", tts.HINDI))
         self.assertEqual(tts.say_command("Qwerty.", "190", tts.HINDI, voices=Voices(), translated="")[2], tts.ENGLISH)
+
+
+class Speaking(unittest.TestCase):
+    """speak(), say_translated() and is_speaking() from sense_master.py, run with fakes."""
+
+    def setUp(self):
+        with open(os.path.join(ROOT, "sense_master.py"), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        self.said = []
+        db = mock.Mock(get_setting=lambda k, d=None: "hindi" if k == "voice_language" else d)
+        audio = mock.Mock(start_speech=lambda argv, _p: self.said.append(argv[-1]), track_process=lambda _p: None)
+        voices = tts.VoiceCatalog(platform="darwin")
+        voices.voices = {"Lekha": "hi_IN"}
+        import language_config
+        self.ns = {"memory_db": db, "answers": answers, "subprocess": mock.Mock(), "multilingual_tts": tts,
+                   "platform_audio": audio, "language_config": language_config, "hindi_translate": ht, "speech_rate": 190,
+                   "speech_process": None, "waiting_reply": None, "time": time, "print": lambda *a, **k: None}
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name in ("speak", "say_translated", "is_speaking"):
+                exec(compile(ast.Module([node], []), "sense_master.py", "exec"), self.ns)  # noqa: S102 - our own source
+        self.job = Done("बोतल नीली है ।", done=False)
+        for p in (mock.patch.object(ht, "to_hindi", mock.Mock(ready=True, start=lambda _t: self.job)),
+                  mock.patch.object(tts, "catalog", voices), mock.patch.object(tts.platform_audio.sys, "platform", "darwin")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_the_loop_goes_on_and_the_hindi_is_said_when_ready(self):
+        self.ns["speak"]("The bottle looks blue.")
+        self.ns["say_translated"]()
+        self.assertEqual(self.said, [])
+        self.assertTrue(self.ns["is_speaking"]())
+        self.job._done = True
+        self.ns["say_translated"]()
+        self.assertEqual(self.said, ["बोतल नीली है।"])
+        self.ns["say_translated"]()
+        self.assertEqual(len(self.said), 1)
+
+    def test_a_warning_replaces_a_waiting_answer_at_once(self):
+        self.ns["speak"]("The bottle looks blue.")
+        self.ns["speak"]("Careful, Zorb in front of you, about 3 feet away.")
+        self.assertEqual(self.said, ["Careful, Zorb in front of you, about 3 feet away."])
+        self.job._done = True
+        self.ns["say_translated"]()
+        self.assertEqual(len(self.said), 1)
 
 
 class TheWorker(unittest.TestCase):
