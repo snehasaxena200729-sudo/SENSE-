@@ -337,6 +337,42 @@ def understood(english):
 _FORGET_HI = re.compile("भूल|हटा|मिटा|डिलीट|delete|forget|bhool|bhul|hata|mita")
 
 
+# A word that makes a Hindi sentence a question: क्या, कौन, किस, कितना, कब, कहाँ, कैसा, क्यों
+_ASKS_HI = re.compile(r"(?<!\S)(?:क्या|कौन|किस(?!ी|ान)|कितन|कब(?!ा)|कहाँ|कहां|किधर|कैस|क्यों|क्यूँ)")
+_STATEMENT = re.compile(r"^(?:this|that|it|there|these|those)(?:'s| is| are|'re)\b")
+_MINE = re.compile(r"^(?:this|that|it)(?:'s| is) my\b")
+_PLACE_Q = re.compile(r"^(?:where|find|take me to)\b")
+
+
+def list_knows_better(listed, english, text, known_names=None):
+    """True when the word list's answer to a sentence it knows beats the translation. Each rule is a
+    slip the translator really made on a sentence the word list had right."""
+    e, asks = english.lower().strip(" .!?"), bool(_ASKS_HI.search(to_devanagari(text)))
+    if listed.text.startswith("this is my "):
+        return bool(_MINE.match(e))                   # "ye mera phone hai" teaches; "it's my phone" would not
+    if _STATEMENT.match(e):
+        return True                                   # the question was lost: "this is a note of how much"
+    if listed.text == "how much is this note":
+        return "कितन" in to_devanagari(text)          # not "how many notes do I have on hand"
+    if listed.text == "is the path clear":
+        return answers.is_sos_command(e)              # "kya aage khatra hai" asks; it is not an SOS
+    if listed.text == "what is this":
+        return bool(re.match(r"is (?:this|that|it) my\b", e))     # look at it; do not say where the phone is
+    if listed.text == "what do you see":
+        return bool(re.match(r"what(?:'s| is| does) it looks? like", e))
+    if listed.text.startswith("take me to "):         # rooms go by the names SENSE uses, "parents' room"
+        return "room" in listed.text and not (asks and "room" not in e)
+    if answers.classify_intent(e) != "WHERE" or qa_parser.parse(e, "WHERE") is not None:
+        return False
+    if listed.text == "how many people":
+        return True                                   # "is there anybody"
+    if e.startswith("who"):
+        return listed.text.startswith("who")
+    if _PLACE_Q.match(listed.text):                   # "where is darvaza": a word the translator left alone
+        return qa_text.class_in(e) is None and not _has_name(e, known_names)
+    return False
+
+
 def question(text, known_names=None):
     """multilingual_commands.normalise(), for any wording. Same Result."""
     listed = mc.normalise(text, known_names=known_names)
@@ -349,6 +385,10 @@ def question(text, known_names=None):
         return listed
     if listed.status == mc.TRANSLATED and (not understood(english) or _has_name(listed.text, known_names)):
         return listed             # a name SENSE knows is matched by sound, which a translator cannot do
+    if listed.status == mc.TRANSLATED and list_knows_better(listed, english, text, known_names):
+        return listed
+    if answers.classify_intent(english) == "LEARN" and _ASKS_HI.search(to_devanagari(text)):
+        return listed             # a question never teaches a name
     if answers.classify_intent(english) in ("FORGET", "RENAME") and not (
             _FORGET_HI.search(text.lower()) or re.search("नाम|naam|rename", text.lower())):
         return listed             # never delete or rename because of a translation slip

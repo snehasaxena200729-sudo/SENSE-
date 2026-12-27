@@ -105,6 +105,46 @@ class Questions(unittest.TestCase):
         self.assertNotIn("forget", self.ask("मेरी बोतल रख दो", "Forget my bottle").text)
         self.assertEqual(self.ask("मेरी बोतल को भूल जाओ", "Forget my bottle").text, "forget my bottle")
 
+    def test_a_question_never_teaches_a_name(self):
+        for hindi in ("यह कितने का नोट है", "ye kitne ka note hai"):
+            r = self.ask(hindi, "This is a note of how much")
+            self.assertEqual(r.text, "how much is this note")
+        # the word list does not know this one: still no name is learned
+        r = self.ask("यह किस तरह का पौधा है", "This is what kind of plant")
+        self.assertNotEqual((r.status, answers.classify_intent(r.text)), (mc.TRANSLATED, "LEARN"))
+
+    def test_teaching_still_teaches(self):
+        for hindi, english in (("यह मेरा फोन है", "That's my phone"), ("ye mera phone hai", "It's my phone.")):
+            self.assertEqual(self.ask(hindi, english).text, "this is my phone")
+
+    def test_asking_about_danger_is_not_an_sos(self):
+        for hindi, english in (("aage koi khatra hai", "There's a danger ahead"),
+                               ("kya aage khatra hai", "Is there danger ahead?")):
+            self.assertEqual(self.ask(hindi, english).text, "is the path clear")
+
+    def test_word_list_wins_where_the_translation_lost_the_question(self):
+        """Real translations of sentences the word list has right."""
+        for hindi, english, want in (
+                ("paani kahan hai", "Where's the water?", "where is the water bottle"),
+                ("darvaza kahan he", "Where is darvaza", "where is the door"),
+                ("kya dikh raha hai", "What's it look like?", "what do you see"),
+                ("kamre mein koi hai", "There's someone in the room.", "how many people"),
+                ("koi hai kya", "Is there anybody?", "how many people"),
+                ("ye aadmi kaun hai", "Who is this man?", "who is here"),
+                ("mere haath mein kitne ka note hai", "How many notes do I have on hand?", "how much is this note"),
+                ("apne kamre le chalo", "Let's take your room.", "take me to my room"),
+                ("kya ye mera phone hai", "Is this my phone?", "what is this")):
+            with self.subTest(hindi=hindi):
+                self.assertEqual(self.ask(hindi, english).text, want)
+
+    def test_translation_wins_where_the_word_list_misread(self):
+        for hindi, english in (("table par kitni bottles rakhi hain", "How many bottles are on the table"),
+                               ("ye neela hai ya hara", "Is it blue or green"),
+                               ("mera bag kahan rakha hua tha", "Where was my bag kept"),
+                               ("mujhe darwaze tak le chalo", "Take me to the door")):
+            with self.subTest(hindi=hindi):
+                self.assertEqual(self.ask(hindi, english).text, english.lower())
+
     def test_without_the_model_the_word_list_still_works(self):
         t = ht.Translator("hi-en", ht.Worker(["/no/such/program"]))
         with mock.patch.object(ht, "to_english", t), mock.patch.object(ht, "downloaded", return_value=True):
