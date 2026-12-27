@@ -10,7 +10,6 @@ on:
 
 permissions:
   contents: read
-  actions: read         # the last version, to test installing over it
 
 concurrency:
   group: android-${{ github.ref }}

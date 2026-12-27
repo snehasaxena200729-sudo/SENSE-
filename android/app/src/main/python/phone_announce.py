@@ -44,7 +44,7 @@ class Announcer:
     def _may_speak(self, now):
         p = self.p
         return not (p.is_listening or not p.voice_queue.empty() or p.guide.active or p.enrolment is not None or p.is_speaking()
-                    or p.notifier.level == "quiet") \
+                    or p.ocr is not None and p.ocr.active or p.notifier.level == "quiet") \
             and now - p.notifier.last_spoken_at >= 0.8 and p.notifier.safety_clear(1.0)
 
     def _where(self, box):
@@ -75,7 +75,8 @@ class Announcer:
         metres, cls, where, world = min(near)
         self.things.append((cls, world, now))
         self.last_thing = now
-        return f"{cls.capitalize()} {where}{_away(metres)}"
+        name = "TV" if cls == "tv" else cls.capitalize()
+        return f"{name} {where}{_away(metres)}"
 
     # ---------------------------------------------------------------- people
     def _people(self, now):
