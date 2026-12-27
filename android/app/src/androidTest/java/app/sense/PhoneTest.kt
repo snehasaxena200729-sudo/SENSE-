@@ -116,7 +116,7 @@ class PhoneTest {
             }
             override fun close() {}
         }
-        fun plain(s: String) = s.lowercase().filter { it.isLetter() || it.isWhitespace() || it.category.code.startsWith("M") }.trim()
+        fun plain(s: String) = s.lowercase().replace('ँ', 'ं').filter { it.isLetter() || it.isWhitespace() || it.category.code.startsWith("M") }.trim()
         Speech(app).use { speech ->
             for (language in listOf("en", "hi")) {
                 val questions = tests.context.assets.open("$language.txt").bufferedReader().readLines()
