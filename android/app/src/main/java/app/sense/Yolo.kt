@@ -95,6 +95,25 @@ class Yolo(private val names: List<String>, val inputWidth: Int, val inputHeight
         input.rewind()
     }
 
+    /** The same for a picture that is upright and has the model's size already (phone_sense.py makes it so): much quicker. */
+    fun prepared(rgba: ByteArray) {
+        width = inputWidth
+        height = inputHeight
+        scale = 1f
+        padX = 0
+        padY = 0
+        var a = 0
+        for (i in 0 until plane) {
+            pixels[i] = PART[rgba[a].toInt() and 255]
+            pixels[plane + i] = PART[rgba[a + 1].toInt() and 255]
+            pixels[2 * plane + i] = PART[rgba[a + 2].toInt() and 255]
+            a += 4
+        }
+        input.rewind()
+        input.put(pixels)
+        input.rewind()
+    }
+
     private var out = FloatArray(0)
     private var bestScore = FloatArray(0)
     private var bestClass = IntArray(0)
@@ -136,6 +155,8 @@ class Yolo(private val names: List<String>, val inputWidth: Int, val inputHeight
     }
 
     companion object {
+        private val PART = FloatArray(256) { it / 255f }
+
         /** How much of two boxes is shared, 0 to 1. */
         fun overlap(a: Detection, b: Detection): Float {
             val w = max(0f, min(a.x2, b.x2) - max(a.x1, b.x1))

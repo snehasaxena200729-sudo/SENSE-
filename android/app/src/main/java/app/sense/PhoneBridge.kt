@@ -25,6 +25,9 @@ class Picture {
     fun age() = (SystemClock.elapsedRealtime() - at) / 1000.0
 }
 
+/** The middle of a camera picture, small and grey, for the warning about anything that comes close. */
+class Ahead(@JvmField val pixels: ByteArray, @JvmField val at: Long)
+
 /** What SENSE's Python (phone_sense.py) can ask of the phone. Called from Python's threads. */
 class PhoneBridge(private val context: Context, val voice: Voice, private val motion: Motion,
                   private val screen: () -> SenseScreen?) : AutoCloseable {
@@ -37,8 +40,18 @@ class PhoneBridge(private val context: Context, val voice: Voice, private val mo
 
     fun names(kind: String): String = names.getValue(kind).joinToString("\n")
 
-    fun detect(kind: String, rgba: ByteArray, width: Int, height: Int, minScore: Double): FloatArray =
-        finders.getValue(kind).find(rgba, width, height, minScore.toFloat())
+    fun detect(kind: String, rgba: ByteArray, width: Int, height: Int, minScore: Double): FloatArray {
+        val from = SystemClock.elapsedRealtimeNanos()
+        val found = finders.getValue(kind).find(rgba, width, height, minScore.toFloat())
+        if (kind == "objects") { searched++; searchedNs += SystemClock.elapsedRealtimeNanos() - from }
+        return found
+    }
+
+    /** How often objects were looked for, and how long that took together. */
+    @Volatile var searched = 0
+        private set
+    @Volatile var searchedNs = 0L
+        private set
 
     // ------------------------------------------------------------------ camera
     private val lock = Object()
@@ -65,12 +78,62 @@ class PhoneBridge(private val context: Context, val voice: Voice, private val mo
         rgba.get(p.pixels, 0, minOf(size, rgba.remaining()))        // the last line can be shorter
         p.width = width; p.height = height; p.rowStride = rowStride; p.rotation = rotation
         p.at = SystemClock.elapsedRealtime()
+        if (p.at - (ahead?.at ?: 0L) >= AHEAD_MS) {
+            val small = Ahead(middle(p), p.at)
+            synchronized(aheadLock) { ahead = small; aheadLock.notifyAll() }
+        }
         synchronized(lock) {
             filling = newest
             newest = p
             fresh = true
             pictures++
             lock.notifyAll()
+        }
+    }
+
+    private val aheadLock = Object()
+    @Volatile private var ahead: Ahead? = null
+
+    /** The middle 60 percent of the upright picture in [AHEAD_W] x [AHEAD_H] grey pixels. */
+    private fun middle(p: Picture): ByteArray {
+        val turned = p.rotation == 90 || p.rotation == 270
+        val w = if (turned) p.height else p.width
+        val h = if (turned) p.width else p.height
+        val columns = IntArray(2 * AHEAD_W) { (w * (0.2 + 0.6 * (it + 0.5) / (2 * AHEAD_W))).toInt() }
+        val rows = IntArray(2 * AHEAD_H) { (h * (0.2 + 0.6 * (it + 0.5) / (2 * AHEAD_H))).toInt() }
+        // where the upright picture begins in the camera's bytes, and one step right / down in it; 1 = green, nearly the brightness
+        val origin: Int
+        val stepX: Int
+        val stepY: Int
+        when (p.rotation) {
+            90 -> { origin = (p.height - 1) * p.rowStride; stepX = -p.rowStride; stepY = 4 }
+            180 -> { origin = (p.height - 1) * p.rowStride + (p.width - 1) * 4; stepX = -4; stepY = -p.rowStride }
+            270 -> { origin = (p.width - 1) * 4; stepX = p.rowStride; stepY = -4 }
+            else -> { origin = 0; stepX = 4; stepY = p.rowStride }
+        }
+        for (i in columns.indices) columns[i] *= stepX
+        for (i in rows.indices) rows[i] = origin + 1 + rows[i] * stepY
+        val out = ByteArray(AHEAD_W * AHEAD_H)
+        for (y in 0 until AHEAD_H) for (x in 0 until AHEAD_W) {
+            var sum = 0
+            for (row in 2 * y..2 * y + 1) for (column in 2 * x..2 * x + 1) {
+                sum += p.pixels[rows[row] + columns[column]].toInt() and 255
+            }
+            out[y * AHEAD_W + x] = (sum / 4).toByte()
+        }
+        return out
+    }
+
+    /** The first small picture taken after [after], or null when none came within [waitMs]. */
+    fun ahead(after: Long, waitMs: Int): Ahead? {
+        val end = SystemClock.elapsedRealtime() + waitMs
+        synchronized(aheadLock) {
+            while (true) {
+                ahead?.let { if (it.at > after) return it }
+                val left = end - SystemClock.elapsedRealtime()
+                if (left <= 0) return null
+                aheadLock.wait(left)
+            }
         }
     }
 
@@ -159,6 +222,10 @@ class PhoneBridge(private val context: Context, val voice: Voice, private val mo
     }
 
     companion object {
+        const val AHEAD_W = 160                               // as LoomingDetector in hazards.py
+        const val AHEAD_H = 120
+        private const val AHEAD_MS = 60L
+
         /** Also when the phone is silent: these are safety warnings. */
         fun buzz(context: Context, pattern: LongArray) {
             val vibrator = context.getSystemService(Vibrator::class.java) ?: return

@@ -256,6 +256,56 @@ class SenseOnThePhone(unittest.TestCase):
         self.assertEqual(multilingual_tts.translate("Chair in front of you, about 7 feet away.", "hindi"),
                          "आपके सामने कुर्सी है, लगभग 7 फ़ुट दूर।")
 
+    def test_a_wall_ahead_while_the_object_model_is_slow(self):
+        """1 metre a second towards a wall. The object model takes 0.25 s a picture, as on a hot phone."""
+        def slow(_kind, _picture):
+            time.sleep(0.25)
+            return []
+
+        import hazards
+        noise = np.random.default_rng(5)
+        wall = sum(cv2.resize(noise.normal(0, a, (n, n)).astype(np.float32), (900, 900), interpolation=cv2.INTER_CUBIC)
+                   for n, a in ((12, 60), (40, 40), (120, 25)))
+        wall = np.clip(wall + 127, 0, 255).astype(np.uint8)
+
+        def seen(metres):
+            k = 0.75 / metres
+            return cv2.warpAffine(wall, np.float32([[k, 0, 80 - 450 * k], [0, k, 60 - 450 * k]]), (160, 120),
+                                  borderMode=cv2.BORDER_REFLECT)
+        phone, stop = stand_in.Phone(slow), "Stop. Something is right in front of you"
+        with tempfile.TemporaryDirectory() as folder, stand_in.Session(phone, folder) as s:
+            def go(metres, seconds, speed):
+                start = time.time()
+                while time.time() - start < seconds:
+                    gone = time.time() - start
+                    phone.look_ahead(seen(metres - speed * gone), int(time.time() * 1000))
+                    s.picture(self.still)
+                    if any(t.startswith(stop) for t in phone.texts()):
+                        return metres - speed * gone
+                    time.sleep(0.05)
+                return None
+            self.still = room()
+            self.assertIsNone(go(3.0, 3, 0.0))                             # standing: no warning
+            left = go(3.0, 2.7, 1.0)
+            self.assertIsNotNone(left, phone.texts())
+            print("warned", round(left, 2), "m before the wall")
+            self.assertGreater(left, 0.5)
+            self.assertGreater(s.program.looming.looked, 30)
+            self.assertIsInstance(s.program.looming, hazards.LoomingDetector)
+
+    def test_the_same_laptop_is_not_said_again_and_again(self):
+        import phone_sense
+        phone = stand_in.Phone()
+        with tempfile.TemporaryDirectory() as folder, stand_in.Session(phone, folder) as s:
+            p = s.program
+            phone_sense._approached.clear()
+            self.assertTrue(p.notifier.push(p.P1, "approach:laptop", "Careful, a laptop right in front of you"))
+            p.notifier.last_spoken_key_at.clear()                          # its own 6 seconds are over
+            self.assertFalse(p.notifier.push(p.P1, "approach:laptop", "Careful, a laptop right in front of you"))
+            self.assertTrue(p.notifier.push(p.P1, "approach:something", "Careful, something right in front of you"))
+            p.notifier.last_spoken_key_at.clear()
+            self.assertTrue(p.notifier.push(p.P1, "approach:something", "Careful, something right in front of you"))
+
     @staticmethod
     def portrait(name):
         """The biggest face of one of Ultralytics' sample photos, as someone standing close by."""

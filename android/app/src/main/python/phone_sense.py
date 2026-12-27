@@ -36,6 +36,8 @@ import phone_corners
 
 VERSION = "8.4.0"                    # the Ultralytics interface this looks like
 MODELS = {"yolov8s": "objects", "yolov8n-oiv7": "scene"}
+MODEL_W, MODEL_H = 480, 640          # the picture size of the object models (Finder.kt)
+REPEAT_S = 20.0                      # "Careful, a laptop right in front of you" is not said again before this
 MODE = re.compile(r"^(इंग्लिश|हिंदी|हिन्दी|हिंग्लिश) (?:मोर|मोर्ड|मोट)$")          # "mode" as the app's ears write it
 LAPTOP_WORDS = (("press space", "double tap"), ("Press space", "Double tap"), ("स्पेस दबाइए", "दो बार टैप कीजिए"),
                 ("on this computer", "on this phone"),
@@ -216,8 +218,12 @@ class PhoneYOLO:
     def _find(self, frame, conf, classes):
         import cv2
         h, w = frame.shape[:2]
-        rgba = cv2.cvtColor(frame, cv2.COLOR_BGR2RGBA).tobytes()
-        rows = np.array(bridge.detect(self.kind, rgba, w, h, float(conf)), np.float32).reshape(-1, 6)
+        shrink = w / MODEL_W if w > MODEL_W and w * MODEL_H == h * MODEL_W else 1.0    # OpenCV does it much quicker
+        small = cv2.resize(frame, (MODEL_W, MODEL_H), interpolation=cv2.INTER_LINEAR) if shrink > 1 else frame
+        rgba = cv2.cvtColor(small, cv2.COLOR_BGR2RGBA).tobytes()
+        rows = np.array(bridge.detect(self.kind, rgba, small.shape[1], small.shape[0], float(conf)),
+                        np.float32).reshape(-1, 6)
+        rows[:, :4] *= shrink
         _look_for_corners(self, frame, rows)
         return rows if classes is None else rows[np.isin(rows[:, 5], classes)]
 
@@ -380,6 +386,7 @@ def use_folder(folder):
     os.environ["SENSE_PRIVATE_DIR"] = os.path.join(folder, "private_data")
     os.environ["SENSE_DB_PATH"] = os.path.join(folder, "sense_memory.db")
     os.environ.update(SENSE_FAST_OBJECTS="off", SENSE_LLM="off")       # both need a computer
+    os.environ.setdefault("SENSE_CONF_PROFILE", "recall")     # books, tables, plants, bags and cups are found more often
     import memory_db
     memory_db.DB_PATH = os.environ["SENSE_DB_PATH"]
     _send_sos_from_a_thread()
@@ -469,6 +476,9 @@ def prepare(folder, focal_ratio=0.0):
 
     _use_gyroscope()
     _use_step_counter()
+    _watch_ahead()
+    import frame_pick
+    frame_pick.SharpPicker.WINDOW = 1        # objects are looked for in every picture, also while the phone moves
 
     import spatial_audio
     spatial_audio._PyAudioOut = Earphones
@@ -507,11 +517,64 @@ def prepare(folder, focal_ratio=0.0):
             return False                                 # phone_announce.py says it, and sooner
         if key.startswith("near:") and "a table " in text and time.time() - _corners.said_at < 4:
             return False                                 # its corner was just said, which is more exact
+        if key.startswith("approach:") and key != "approach:something":
+            # Things on a table: a phone in the hand is never still, so they seem to come closer again and again.
+            # What SENSE has no name for (a car, for example) is still said as often as before.
+            if time.time() - _approached.get(key, -1e9) < REPEAT_S:
+                return False
         taken = push(self, priority, key, text)
+        if taken and key.startswith("approach:"):
+            _approached[key] = time.time()
         if taken and priority == notifier.P1 and not key.startswith("table corner") and text.startswith(("Stop", "Careful")):
             bridge.buzz(text.startswith("Stop"))
         return taken
     notifier.Notifier.push = push_and_buzz
+
+
+_approached = {}                     # "approach:laptop" -> when it was last said
+
+
+def _watch_ahead():
+    """"Stop. Something is right in front of you" compares pictures and needs 10 or more a second, evenly. SENSE's main
+    loop waits for the object model and has 4 to 8, so a wall was not noticed. Here it has a thread of its own."""
+    import hazards
+
+    class PhoneLooming(hazards.LoomingDetector):
+        KEEP_S = 0.6                                         # an alert the main loop picks up later than this is over
+        newest = None
+
+        def __init__(self):
+            super().__init__()
+            self._alert, self.looked, self._works = None, 0, True
+            type(self).newest = self                         # the thread of an earlier run ends
+            threading.Thread(target=self._run, name="ahead", daemon=True).start()
+
+        def _crop(self, gray):
+            return gray if gray.shape == (self.CROP_H, self.CROP_W) else super()._crop(gray)
+
+        def _run(self):
+            before = 0
+            try:
+                while type(self).newest is self and not _stop.is_set():
+                    small = bridge.ahead(before, 200)
+                    if small is None:
+                        continue
+                    gray = np.array(small.pixels).view(np.uint8).reshape(self.CROP_H, self.CROP_W)
+                    ttc = super().update(gray, (small.at - before) / 1000.0 if before else 0.0)
+                    before = small.at
+                    self.looked += 1
+                    if ttc is not None:
+                        self._alert = (time.time(), ttc)
+            except Exception as e:  # noqa: BLE001  then the main loop compares its own pictures, as on a computer
+                print(f"⚠️ The look-ahead thread ended: {e!r}")
+                self.prev, self._works = None, False
+
+        def update(self, gray, dt):
+            if not self._works:
+                return super().update(gray, dt)
+            alert, self._alert = self._alert, None
+            return alert[1] if alert and time.time() - alert[0] < self.KEEP_S else None
+    hazards.LoomingDetector = PhoneLooming
 
 
 _view = 65.0                         # degrees across the picture

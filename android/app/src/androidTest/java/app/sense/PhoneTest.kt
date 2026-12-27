@@ -94,6 +94,19 @@ class PhoneTest {
         }
     }
 
+    /** The quick way for a picture that has the model's size already gives the model the same numbers. */
+    @Test fun quickPictureWorkIsTheSame() {
+        val names = Files.names(app, "coco.txt")
+        val photo = picture("photo.png")
+        val (slow, quick) = List(2) { Yolo(names, Finder.WIDTH, Finder.HEIGHT) }
+        assertEquals(Finder.WIDTH * Finder.HEIGHT * 4, bytes(photo).remaining())
+        val rgba = ByteArray(bytes(photo).remaining()).also { bytes(photo).get(it) }
+        slow.prepare(java.nio.ByteBuffer.wrap(rgba), photo.width, photo.height, photo.width * 4, 0)
+        quick.prepared(rgba)
+        for (i in 0 until slow.input.capacity()) assertEquals(slow.input.get(i), quick.input.get(i), 1e-6f)
+        assertEquals(slow.width to slow.height, quick.width to quick.height)
+    }
+
     @Test fun turningIsMeasuredToTheRight() {
         // held upright, the back camera looks along the horizon: north, then east
         val north = floatArrayOf(1f, 0f, 0f, 0f, 0f, -1f, 0f, 1f, 0f)

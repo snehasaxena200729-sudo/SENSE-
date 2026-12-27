@@ -33,6 +33,7 @@ class Phone:
         self.detections, self.hindi = detections, hindi
         self.heading, self.walked, self.pings = float("nan"), 0, 0
         self.picture, self.new_picture = None, threading.Condition()
+        self.small, self.new_small = None, threading.Condition()
         self.said, self.buzzes, self.shown, self._n, self._until = [], [], 0, itertools.count(1), 0.0
 
     def names(self, kind):
@@ -41,8 +42,20 @@ class Phone:
     def detect(self, kind, rgba, width, height, score):
         import numpy as np
         picture = np.frombuffer(rgba, np.uint8).reshape(height, width, 4)[:, :, 2::-1]
+        k = width / 720                                       # the tests give boxes for a picture 720 wide
         return [v for n, s, *box in self.detections(kind, picture) if s >= score
-                for v in (*box, s, NAMES[kind].index(n))]
+                for v in (*(b * k for b in box), s, NAMES[kind].index(n))]
+
+    def ahead(self, after, wait_ms):
+        with self.new_small:
+            self.new_small.wait_for(lambda: self.small is not None and self.small.at > after, wait_ms / 1000)
+            return self.small if self.small is not None and self.small.at > after else None
+
+    def look_ahead(self, gray, at):
+        """The small grey middle of a camera picture, taken [at] milliseconds."""
+        with self.new_small:
+            self.small = types.SimpleNamespace(pixels=gray.astype("int8", casting="unsafe"), at=at)      # Java's bytes
+            self.new_small.notify()
 
     def say(self, text, language, _rate):
         self.said.append((time.time(), language, text))

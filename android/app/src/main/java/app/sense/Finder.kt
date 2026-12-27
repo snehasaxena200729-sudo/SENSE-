@@ -11,7 +11,8 @@ class Finder(names: List<String>, private val engine: Engine) : AutoCloseable {
     /** Objects in an upright picture. */
     @Synchronized
     fun look(rgba: ByteArray, width: Int, height: Int, minScore: Float): List<Detection> {
-        yolo.prepare(ByteBuffer.wrap(rgba), width, height, width * 4, 0)
+        if (width == WIDTH && height == HEIGHT) yolo.prepared(rgba)
+        else yolo.prepare(ByteBuffer.wrap(rgba), width, height, width * 4, 0)
         return engine.run(yolo.input) { yolo.read(it, minScore) }
     }
 

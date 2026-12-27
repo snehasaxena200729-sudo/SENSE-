@@ -277,7 +277,13 @@ class SenseService : LifecycleService() {
                 val speed = (looked - lookedBefore) * 1000.0 / (now - lookedAt)
                 lookedBefore = looked
                 lookedAt = now
-                Log.i(TAG, String.format(Locale.US, "%.1f pictures a second", speed))
+                val searched = bridge?.searched ?: 0
+                val ns = bridge?.searchedNs ?: 0L
+                Log.i(TAG, String.format(Locale.US, "%.1f pictures a second, objects %.1f times a second, %.0f ms each", speed,
+                    (searched - searchedBefore) * speed / maxOf(1, looked - lookedLast), (ns - nsBefore) / 1e6 / maxOf(1, searched - searchedBefore)))
+                searchedBefore = searched
+                nsBefore = ns
+                lookedLast = looked
                 screen?.speed(speed)
             }
             if (looks() > 5) errands.execute { ears.prepare(if (python("language") != "english") "hi-IN" else "en-IN") }
@@ -287,6 +293,9 @@ class SenseService : LifecycleService() {
     private fun looks() = bridge?.looked ?: 0
     private var lookedBefore = 0
     private var lookedAt = 0L
+    private var lookedLast = 0
+    private var searchedBefore = 0
+    private var nsBefore = 0L
 
     private val life = Binder()
     private val toGuard = object : ServiceConnection {
