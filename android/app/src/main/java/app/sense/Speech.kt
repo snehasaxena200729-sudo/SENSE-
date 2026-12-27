@@ -107,7 +107,8 @@ class Speech(private val context: Context) : Closeable {
         val from = SystemClock.elapsedRealtime()
         val stream = recognizer!!.createStream()
         try {
-            stream.acceptWaveform(samples, RATE)
+            // silence around it: without that the models lose letters of short questions
+            stream.acceptWaveform(FloatArray(RATE) + samples + FloatArray(RATE), RATE)
             recognizer!!.decode(stream)
             return recognizer!!.getResult(stream).text.trim()
         } finally {
