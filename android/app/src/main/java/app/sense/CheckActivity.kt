@@ -1,8 +1,10 @@
 package app.sense
 
+import android.app.ActivityManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -21,7 +23,8 @@ import java.util.Locale
 import kotlin.concurrent.thread
 import kotlin.math.abs
 
-/** For a helper who can see: is this phone fast enough, and does it have the voices SENSE needs? */
+/** For a helper who can see: is this phone fast enough, and does it have the voices SENSE needs?
+ *  A process of its own: its tests change SENSE's settings and database connection, which must not touch a SENSE that starts. */
 class CheckActivity : AppCompatActivity() {
     private lateinit var result: TextView
     private lateinit var share: View
@@ -55,7 +58,7 @@ class CheckActivity : AppCompatActivity() {
     }
 
     private fun check() {
-        if (SenseService.running != null) return result.setText(R.string.stop_first)
+        if (senseRuns()) return result.setText(R.string.stop_first)
         start.isEnabled = false
         share.visibility = View.GONE
         thread {
@@ -102,11 +105,17 @@ class CheckActivity : AppCompatActivity() {
         }
     }
 
+    /** [SenseService.running] is only known in SENSE's own process. */
+    @Suppress("DEPRECATION")
+    private fun senseRuns() = getSystemService(ActivityManager::class.java)!!.getRunningServices(100)
+        .any { it.service.className == SenseService::class.java.name }
+
     private fun share() = startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
         .putExtra(Intent.EXTRA_TEXT, result.text.toString()), getString(R.string.share)))
 
     override fun onDestroy() {
         voice?.close()
         super.onDestroy()
+        if (isFinishing) Process.killProcess(Process.myPid())       // the rest of the check would only slow SENSE down
     }
 }

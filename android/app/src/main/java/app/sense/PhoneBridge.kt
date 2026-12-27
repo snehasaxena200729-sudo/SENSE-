@@ -38,22 +38,41 @@ class PhoneBridge(private val context: Context, val voice: Voice, private val mo
         "objects" to Finder(names.getValue("objects"), { Finder.onnx(context, "yolov8s.onnx", xnnpack) }),
         "scene" to Finder(names.getValue("scene"), { Finder.onnx(context, "yolov8n-oiv7.onnx", xnnpack) }))
 
-    /** Moves object finding to the graphics chip when TrialService found it right and faster. True once that is decided. */
+    /**
+     * Moves object finding to the graphics chip when TrialService found it right and about as fast: that leaves the
+     * processor to the voice and the camera. Called every few seconds until it returns true. Both are measured while
+     * SENSE works, and if the graphics chip turns out slower there, the processor gets the work back.
+     */
     fun speedUp(): Boolean {
         val ms = TrialService.ms(context) ?: return TrialService.result(context)?.startsWith("no") == true
-        // The processor also has the camera, the voice and heat to deal with, so what it takes now is what counts.
-        val processor = if (searched > 20) (searchedNs / 1e6 / searched).toFloat() else Finder.processorMs(context)
-        Log.i("Sense", "one picture: graphics chip $ms ms, processor now $processor ms")
-        if (ms < processor * 0.8f) {
+        val objects = finders.getValue("objects")
+        if (from < 0) from()
+        val n = searched - from
+        val now = (searchedNs - fromNs) / 1e6 / maxOf(1, n)
+        if (processorMs == 0.0) {
+            if (n < 30) return false
+            Log.i("Sense", "one picture: graphics chip $ms ms alone, processor $now ms in SENSE")
+            if (ms > now * 1.2) return true
             try {
-                finders.getValue("objects").speedUp(Finder.graphics(context))
-                Log.i("Sense", "finding objects on the graphics chip, $ms ms a picture")
+                objects.speedUp(Finder.graphics(context))
             } catch (e: Throwable) {
                 Log.e("Sense", "graphics chip", e)
+                return true
             }
+            Log.i("Sense", "finding objects on the graphics chip")
+            processorMs = now
+            from()
+            return false
         }
+        if (n < 60) return false
+        Log.i("Sense", "one picture in SENSE: graphics chip $now ms, processor $processorMs ms")
+        if (now > processorMs * 1.1) objects.slowDown()
         return true
     }
+    private var processorMs = 0.0
+    private var from = -1
+    private var fromNs = 0L
+    private fun from() { from = searched; fromNs = searchedNs }
 
     fun names(kind: String): String = names.getValue(kind).joinToString("\n")
 

@@ -10,6 +10,10 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         // The small processes (":guard", ":trial", ":report") need no Python.
+        if (getProcessName() == "$packageName:check") {
+            Crash.watch(this)
+            Python.start(AndroidPlatform(this))
+        }
         if (getProcessName() != packageName) return
         Crash.watch(this)
         broken = Crash.startsBadly(this)

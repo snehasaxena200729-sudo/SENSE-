@@ -61,9 +61,11 @@ class OnnxEngine(model: String, private val width: Int, private val height: Int,
 
 /**
  * The same model in Google's LiteRT format, on the graphics chip ([gpu]) or the processor.
- * The graphics chip only works from the thread that started it, so it has a thread of its own.
+ * The graphics chip only works from the thread that started it, so it has a thread of its own. Its programs are kept in
+ * the folder [saved] (Android empties it when the app is updated): making them took a Galaxy S23 FE 22 seconds.
  */
-class LiteEngine(model: String, private val width: Int, private val height: Int, gpu: Boolean) : Engine {
+class LiteEngine(model: String, private val width: Int, private val height: Int, gpu: Boolean,
+                 private val saved: String? = null) : Engine {
     private val worker = Executors.newSingleThreadExecutor()
     private var delegate: GpuDelegate? = null
     private lateinit var interpreter: Interpreter
@@ -86,6 +88,7 @@ class LiteEngine(model: String, private val width: Int, private val height: Int,
     /** For the same speed all the time rather than one quick answer. */
     private fun steady() = GpuDelegateFactory.Options()
         .setInferencePreference(GpuDelegateFactory.Options.INFERENCE_PREFERENCE_SUSTAINED_SPEED)
+        .apply { saved?.let { setSerializationParams(it, "yolov8s") } }
 
     private fun <T> there(what: () -> T): T = try {
         worker.submit(Callable { what() }).get()

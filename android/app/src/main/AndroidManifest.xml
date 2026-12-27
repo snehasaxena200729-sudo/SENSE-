@@ -44,7 +44,7 @@
         <activity android:name=".SenseActivity" android:launchMode="singleTop" android:screenOrientation="portrait" />
         <activity android:name=".GuardianActivity" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden" />
-        <activity android:name=".CheckActivity" android:screenOrientation="portrait" />
+        <activity android:name=".CheckActivity" android:process=":check" android:screenOrientation="portrait" />
         <activity android:name=".ReportActivity" android:process=":report" android:launchMode="singleTask"
             android:taskAffinity="" android:excludeFromRecents="false" />
         <activity android:name=".ShareActivity" android:exported="true" android:excludeFromRecents="true"

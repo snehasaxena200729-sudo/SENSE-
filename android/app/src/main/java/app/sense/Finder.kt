@@ -39,9 +39,20 @@ class Finder(names: List<String>, private val careful: () -> Engine, private var
     /** Changes to the graphics chip between two pictures. */
     @Synchronized
     fun speedUp(engine: Engine) {
+        if (closed) return engine.close()           // SENSE was turned off while the graphics chip was starting
         this.engine.close()
         this.engine = engine
         fast = engine
+    }
+
+    /** Back to the processor. */
+    @Synchronized
+    fun slowDown() {
+        if (closed || fast == null) return
+        val processor = careful()
+        engine.close()
+        engine = processor
+        fast = null
     }
 
     /** Milliseconds for one picture, the middle one of [n]. */
@@ -56,7 +67,13 @@ class Finder(names: List<String>, private val careful: () -> Engine, private var
     }
 
     @Synchronized
-    override fun close() = engine.close()
+    override fun close() {
+        if (closed) return
+        closed = true
+        engine.close()
+    }
+
+    private var closed = false
 
     companion object {
         const val WIDTH = 480
@@ -66,7 +83,7 @@ class Finder(names: List<String>, private val careful: () -> Engine, private var
             OnnxEngine(Files.model(context, model), WIDTH, HEIGHT, xnnpack)
 
         fun graphics(context: Context): Engine =
-            LiteEngine(Files.model(context, "yolov8s.tflite"), WIDTH, HEIGHT, gpu = true)
+            LiteEngine(Files.model(context, "yolov8s.tflite"), WIDTH, HEIGHT, gpu = true, context.codeCacheDir.path)
 
         /** Two ways to calculate the same on the processor: is XNNPACK the faster one here? Measured once per app version. */
         fun xnnpack(context: Context): Boolean {
@@ -82,13 +99,9 @@ class Finder(names: List<String>, private val careful: () -> Engine, private var
                     }
                 }
                 Log.i(SenseService.TAG, "one picture: normal $normal ms, XNNPACK $other ms")
-                saved.edit().putBoolean(key, other < normal).putFloat("ms", minOf(normal, other).toFloat()).apply()
+                saved.edit().putBoolean(key, other < normal).apply()
             }
             return saved.getBoolean(key, false)
         }
-
-        /** Milliseconds a picture on the processor, from [xnnpack]. */
-        fun processorMs(context: Context) =
-            context.getSharedPreferences("phone", Context.MODE_PRIVATE).getFloat("ms", Float.MAX_VALUE)
     }
 }

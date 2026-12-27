@@ -31,7 +31,7 @@ object Files {
     private fun copy(context: Context, asset: String, to: String) {
         val file = File(context.filesDir, to)
         file.parentFile!!.mkdirs()
-        val part = File(file.path + ".part")
+        val part = File("${file.path}.${android.os.Process.myPid()}.part")     // the phone check is a process of its own
         context.assets.open(asset).use { from -> part.outputStream().use { from.copyTo(it) } }
         check(part.renameTo(file)) { "could not save $asset" }
     }
