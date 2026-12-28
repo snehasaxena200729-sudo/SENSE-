@@ -17,7 +17,8 @@ object Files {
         val done = File(context.filesDir, "unpacked")
         val version = BuildConfig.VERSION_CODE.toString()
         if (done.exists() && done.readText() == version) return
-        for (name in FACES_AND_ROOMS + "yolov8s.onnx" + "yolov8n-oiv7.onnx" + "yolov8s.tflite" + "way.onnx") copy(context, name, "models/$name")
+        for (name in FACES_AND_ROOMS + "yolov8s.onnx" + "yolov8n-oiv7.onnx" + "yolov8s.tflite" + "way.onnx" +
+                "small.onnx") copy(context, name, "models/$name")
         copy(context, "eng.traineddata", "tessdata/eng.traineddata")
         done.writeText(version)
     }

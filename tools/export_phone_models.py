@@ -10,6 +10,7 @@ Writes to android/app/src/main/assets/ (not in git, made again by the GitHub bui
     yolov8n-oiv7.onnx, oiv7.txt     doors, stairs and other parts of a room
     way.onnx                        how far away each point of a picture is (Depth Anything V2 small, indoor metres,
                                     Apache 2.0), for walls and everything SENSE has no name for
+    small.onnx                      keys, wallets and other small things (YOLOE-11S), for "do you see my keys"
     face and room models            the same files SENSE downloads on a computer
     eng.traineddata                 Tesseract's English
     speech/                         speech recognition: Silero VAD (MIT) for pauses, and the word pieces of the English
@@ -29,12 +30,16 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "android", "app", "src", "main", "python"))
+from phone_scan import THINGS  # noqa: E402
 ASSETS = os.path.join(ROOT, "android", "app", "src", "main", "assets")
 TEST_ASSETS = os.path.join(ROOT, "android", "app", "src", "androidTest", "assets")
 SCORE = 0.45
 W, H = 480, 640                     # the picture the app gives the models
 READER = ("https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata",
           "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2")
+SMALL_THINGS = "https://github.com/ultralytics/assets/releases/download/v8.3.0/yoloe-11s-seg.pt"
+SMALL_THINGS_SHA = "8e439445c87338b79d9ce21dec109f4621e26df67e94d26ea1a98c1e64dce3e3"
 PHOTOS_SHA = "61e5e3028863d8ffc3b81d6a514603954889f0edd5e4b44c4ce60b2da99aeb8e"
 LIBS = os.path.join(ROOT, "android", "app", "libs")
 SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
@@ -156,13 +161,35 @@ DEPTH_SHA = "e990eb82fbf11b05b7813261196a2b841bdcf5a05f64396724a8987fa90504a3"
 DEPTH_W, DEPTH_H = 252, 336
 
 
+def small_weights(model, to):
+    """Store a model with the weights of its convolutions in 8 bit numbers. They are unpacked when it is loaded, so it
+    calculates as before."""
+    import numpy as np
+    import onnx
+    from onnx import helper, numpy_helper
+    small = onnx.load(model)
+    graph, unpack = small.graph, []
+    weights = {i.name: i for i in graph.initializer}
+    for node in graph.node:
+        weight = weights.pop(node.input[1], None) if node.op_type in ("Conv", "ConvTranspose") else None
+        if weight is None or weight.data_type != onnx.TensorProto.FLOAT:
+            continue
+        a, axis, name = numpy_helper.to_array(weight), int(node.op_type != "Conv"), weight.name
+        scale = np.maximum(np.abs(a).max(axis=tuple(k for k in range(a.ndim) if k != axis)), 1e-9) / 127
+        whole_numbers = np.clip(np.round(a / scale.reshape([-1 if k == axis else 1 for k in range(a.ndim)])), -127, 127)
+        graph.initializer.remove(weight)
+        graph.initializer.extend(numpy_helper.from_array(v, name + end) for v, end in (
+            (whole_numbers.astype(np.int8), "_q"), (scale.astype(np.float32), "_s"), (np.zeros(len(scale), np.int8), "_z")))
+        unpack.append(helper.make_node("DequantizeLinear", [name + "_q", name + "_s", name + "_z"], [name], axis=axis))
+    for node in unpack:
+        graph.node.insert(0, node)
+    onnx.save(small, to)
+
+
 def depth_model(tmp, to):
     """The depth model for one picture size, its weights in 8 bit numbers: 99 -> 27 MB. On 645 rooms of NYU Depth V2 its
     distances are as good as the original's (81 instead of 80 millimetres wrong for each metre)."""
-    import numpy as np
-    import onnx
     import torch
-    from onnx import helper, numpy_helper
     from onnxruntime.quantization import QuantType, quantize_dynamic
     from transformers import DepthAnythingForDepthEstimation
     folder = os.path.join(tmp, "depth")
@@ -183,24 +210,46 @@ def depth_model(tmp, to):
     torch.onnx.export(Metres(), (torch.zeros(1, 3, DEPTH_H, DEPTH_W),), whole, input_names=["picture"],
                       output_names=["metres"], opset_version=17, dynamo=False)
     quantize_dynamic(whole, part, weight_type=QuantType.QInt8, op_types_to_quantize=["MatMul"], per_channel=True)
-    # The convolutions calculate as before, only their weights are stored small and unpacked when the model is loaded
-    small = onnx.load(part)
-    graph, unpack = small.graph, []
-    weights = {i.name: i for i in graph.initializer}
-    for node in graph.node:
-        weight = weights.pop(node.input[1], None) if node.op_type in ("Conv", "ConvTranspose") else None
-        if weight is None or weight.data_type != onnx.TensorProto.FLOAT:
-            continue
-        a, axis, name = numpy_helper.to_array(weight), int(node.op_type != "Conv"), weight.name
-        scale = np.maximum(np.abs(a).max(axis=tuple(k for k in range(a.ndim) if k != axis)), 1e-9) / 127
-        whole_numbers = np.clip(np.round(a / scale.reshape([-1 if k == axis else 1 for k in range(a.ndim)])), -127, 127)
-        graph.initializer.remove(weight)
-        graph.initializer.extend(numpy_helper.from_array(v, name + end) for v, end in (
-            (whole_numbers.astype(np.int8), "_q"), (scale.astype(np.float32), "_s"), (np.zeros(len(scale), np.int8), "_z")))
-        unpack.append(helper.make_node("DequantizeLinear", [name + "_q", name + "_s", name + "_z"], [name], axis=axis))
-    for node in unpack:
-        graph.node.insert(0, node)
-    onnx.save(small, to)
+    small_weights(part, to)
+
+
+def small_things(tmp, to):
+    """The model that finds keys, wallets and other small things: YOLOE-11S, told by small_things.json what the 15 things
+    of phone_scan.py look like. Out come, for each of 8400 places, a box (middle, width, height) and a score for each thing."""
+    import base64
+    import numpy as np
+    import torch
+    from ultralytics import YOLOE
+    with open(os.path.join(ROOT, "tools", "small_things.json"), encoding="utf-8") as f:
+        taught = json.load(f)
+    names = taught["things"]
+    directions = np.frombuffer(base64.b64decode(taught["directions"]), "<f2").reshape(len(names), -1)
+    weights = os.path.join(tmp, "yoloe-11s-seg.pt")
+    fetch(weights, SMALL_THINGS, SMALL_THINGS_SHA)
+    net = YOLOE(weights).model.float().eval()
+    things = torch.from_numpy(directions.astype(np.float32))[None]
+    net.set_classes([f"{name} {i}" for i, name in enumerate(names)], things)
+    head = net.model[-1]
+    head.fuse(things)
+    net.fuse()
+    with torch.no_grad():
+        for scores in head.cv3:
+            scores[-1].bias += torch.tensor(taught["offsets"])
+    head.export, head.format = True, "onnx"
+
+    class Boxes(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.net = net
+
+        def forward(self, picture):
+            found = self.net(picture)[0]                            # boxes, scores, and outlines nobody needs
+            scores = [found[:, [4 + i for i, name in enumerate(names) if name == thing]].amax(1, keepdim=True) for thing in THINGS]
+            return torch.cat([found[:, :4], *scores], 1)
+    whole = os.path.join(tmp, "small.onnx")
+    torch.onnx.export(Boxes(), (torch.zeros(1, 3, 640, 640),), whole, input_names=["picture"], output_names=["found"],
+                      opset_version=17, dynamo=False)
+    small_weights(whole, to)
 
 
 def depth_example(model, photo):
@@ -213,6 +262,20 @@ def depth_example(model, photo):
     x = (picture[..., ::-1].astype(np.float32) / 255 - (0.485, 0.456, 0.406)) / (0.229, 0.224, 0.225)
     metres = onnxruntime.InferenceSession(model).run(None, {"picture": x.transpose(2, 0, 1)[None].astype(np.float32)})[0]
     metres.astype("<f4").tofile(os.path.join(TEST_ASSETS, "depth.f32"))
+
+
+def small_example(model, photo):
+    """A photo as phone_scan.py hands it over, and how sure the model is of each thing in it."""
+    import cv2
+    import numpy as np
+    import onnxruntime
+    from phone_scan import parts
+    picture = parts(cv2.imread(photo))[0][0]
+    cv2.imwrite(os.path.join(TEST_ASSETS, "small.png"), picture)
+    x = (picture[..., ::-1].astype(np.float32) / 255).transpose(2, 0, 1)[None]
+    found = onnxruntime.InferenceSession(model).run(None, {"picture": x})[0][0]
+    with open(os.path.join(TEST_ASSETS, "small.json"), "w", encoding="utf-8") as f:
+        json.dump({name: float(found[4 + i].max()) for i, name in enumerate(THINGS)}, f, indent=1)
 
 
 def camera_pictures(people):
@@ -239,6 +302,9 @@ def camera_pictures(people):
                       interpolation=cv2.INTER_NEAREST)
     made["shop"] = scene([], w=w, h=h)
     made["shop"][300:300 + code.shape[0], 200:200 + code.shape[1]] = code
+    code = cv2.imread(os.path.join(ROOT, "android", "tests", "shop_code.png"))       # one that names no amount
+    made["open_shop"] = scene([], w=w, h=h)
+    made["open_shop"][300:300 + code.shape[0], 200:200 + code.shape[1]] = code
     note = cv2.resize(fake_notes.note_frame(500, "front", note_w=1150, seed=500), (w, w * 9 // 16),
                       interpolation=cv2.INTER_AREA)
     made["note"] = scene([], w=w, h=h)
@@ -274,6 +340,8 @@ def main():
 
         way = os.path.join(ASSETS, "way.onnx")
         depth_model(tmp, way)
+        small_things(tmp, os.path.join(ASSETS, "small.onnx"))
+        small_example(os.path.join(ASSETS, "small.onnx"), str(PHOTOS / "zidane.jpg"))
         depth_example(way, str(PHOTOS / "bus.jpg"))
     photo = cv2.resize(cv2.imread(str(PHOTOS / "bus.jpg")), (W, H), interpolation=cv2.INTER_AREA)
     model = YOLO(os.path.join(ROOT, "yolov8s.pt"))

@@ -117,6 +117,26 @@ class PhoneTest {
     }
 
     /** The quick way for a picture that has the model's size already gives the model the same numbers. */
+    @Test fun findsSmallThings() {
+        val b = picture("small.png")
+        val rgb = ByteArray(3 * b.width * b.height)
+        val pixels = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+        for (i in pixels.indices) for (c in 0..2) rgb[3 * i + c] = (pixels[i] shr (16 - 8 * c)).toByte()
+        val expected = JSONObject(tests.context.assets.open("small.json").bufferedReader().readText())
+        val things = Python.getInstance().getModule("phone_scan").get("THINGS")!!.asList().map { it.toString() }
+        SmallThings(Files.model(app, "small.onnx")).use { finder ->
+            val began = System.nanoTime()
+            val found = finder.look(rgb)
+            Log.i(TAG, "small things: ${(System.nanoTime() - began) / 1_000_000} ms")
+            val places = found.size / (4 + things.size)
+            assertEquals(8400, places)
+            things.forEachIndexed { i, name ->
+                val best = (0 until places).maxOf { found[(4 + i) * places + it] }
+                assertEquals(name, expected.getDouble(name), best.toDouble(), 0.05)
+            }
+        }
+    }
+
     @Test fun quickPictureWorkIsTheSame() {
         val names = Files.names(app, "coco.txt")
         val photo = picture("photo.png")
@@ -312,6 +332,8 @@ class PhoneTest {
         Thread.sleep(4000)
         screenshot("2-sense")
 
+        payTwoHundred(service)
+
         tests.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
         Thread.sleep(3000)
         val loops = service.state().getInt("loops")
@@ -334,6 +356,34 @@ class PhoneTest {
         assertTrue("SENSE did not end", until(40) { SenseService.running == null })
         assertNotNull(home)
         tests.runOnMainSync { home.finish() }
+    }
+
+    /** "Pay 200", the shop's code, a double tap: a payment app (UpiApp.java, made for this test) opens with the 200. */
+    private fun payTwoHundred(service: SenseService) {
+        fun said() = service.state().getJSONArray("said").let { a -> List(a.length()) { a.getString(it) } }
+        assertTrue(sense.callAttr("heard", "pay 200")!!.toBoolean())
+        assertTrue("${said()}", until(30) { said().any { "Hold the QR code" in it } })
+        val b = asCamera(picture("open_shop.png"), 90)
+        val rgba = bytes(b)
+        assertTrue("the code was not read: ${said()}", until(60) {
+            service.bridge?.camera(rgba, b.width, b.height, b.rowBytes, 90)
+            sense.callAttr("payment").toString().contains("upi://")
+        })
+        assertTrue("${said()}", until(20) { said().any { "filled in 200 rupees" in it } })
+        service.doubleTap()
+        fun shown(node: android.view.accessibility.AccessibilityNodeInfo?): List<String> =
+            if (node == null) emptyList() else listOfNotNull(node.text?.toString()) + (0 until node.childCount).flatMap { shown(node.getChild(it)) }
+        var words = emptyList<String>()
+        assertTrue("no payment app opened: $words ${said()}", until(20) {
+            words = shown(tests.uiAutomation.rootInActiveWindow)
+            words.any { it.startsWith("PAY upi://pay") }
+        })
+        Log.i(TAG, "payment app: $words")
+        screenshot("4-payment-app")
+        assertTrue("$words", words.any { "ashastore" in it && Regex("am=200(\\.00)?(&|$)").containsMatchIn(it) })
+        assertTrue("${said()}", until(20) { said().any { "UPI app is opening" in it } })
+        tests.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+        Thread.sleep(2000)
     }
 
     private companion object {

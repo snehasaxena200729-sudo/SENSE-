@@ -35,10 +35,12 @@ import numpy as np
 import phone_announce
 import phone_corners
 import phone_find
+import phone_guardian
 import phone_hindi
 import phone_home
 import phone_mine
 import phone_path
+import phone_scan
 
 VERSION = "8.4.0"                    # the Ultralytics interface this looks like
 MODELS = {"yolov8s": "objects", "yolov8n-oiv7": "scene"}
@@ -96,10 +98,31 @@ def listening(on):
         p.is_listening = bool(on)
 
 
+_PAY = tuple((re.compile(find), put) for find, put in (
+    (r"^(?:(?:hey |okay |ok )?sense |please |now )+", ""),
+    (r"^(?:open|start)(?: my| the| a)? (?:upi|payments?|gpay|google pay|phonepe|phone pay|paytm|bhim)(?: app| application)?$", "pay now"),
+    (r"^(?:do|make|send)(?: a| the| my)? payment (?:of |for )?(?=\S)", "pay "),
+    (r"^(?:play|bay|pe|pays|paid|they|hey|day|pay to|pay for|pay off|pay me) (?=(?:rs |rupees )?\d+(?: rupees)?$)", "pay "),
+    (r"^(?:play|bay|pe|pays|hey|they) (?=.+ rupees$|(?:to|too|two) (?:hundred|thousand)\b)", "pay "),
+    (r"^pay (?:to|too) (?=hundred|thousand)", "pay two "),
+    (r"^pay for (?=hundred|thousand)", "pay four "),
+    (r"^(pay .*?)(?: (?:to (?:the |this )?(?:shop|shopkeeper|store|person|man|lady|guy)|(?:through|with|using|by|via|on|from) (?:my |the )?"
+     r"(?:upi|gpay|google pay|phonepe|phone pay|paytm|bhim)(?: app)?|here|now|please))+$", r"\1")))
+
+
+def _as_payment(text):
+    """"Pay 200" the way it is often heard: "play 200", "pay to hundred". The amount is said back before the app opens."""
+    t = re.sub(r"\s+", " ", re.sub(r"(?<!\d)[,.]|[,.](?!\d)|[?!]", " ", text.lower())).strip()
+    for find, put in _PAY:
+        t = find.sub(put, t)
+    from upi import amounts
+    return t if t == "pay now" or t.startswith("pay ") and amounts.said_amount(t) not in (None, amounts.UNCLEAR) else text
+
+
 def as_sense_knows_it(text):
     """The same question in words that SENSE's own program understands."""
     text = re.sub(r"\b(where|who|what)'s\b", r"\1 is", MODE.sub(r"\1 मोड", text), flags=re.I)
-    return next((known for heard_as, known in SAME_QUESTION if heard_as.match(text)), text)
+    return _as_payment(next((known for heard_as, known in SAME_QUESTION if heard_as.match(text)), text))
 
 
 def heard(text):
@@ -155,6 +178,8 @@ def run(phone, folder, focal_ratio=0.0):
                 traceback.print_exc()
             status["ready"] = False
             _way.end()
+            if _wait_key.at_home is not None:
+                _wait_key.at_home._stop_looking()
             if not _stop.is_set():
                 bridge.say(RESTARTED, "en", 1.0)
                 _stop.wait(3.0)
@@ -515,10 +540,12 @@ class AtHome:
     """Gives phone_home.py what the camera sees, and speaks its sentences when nothing more important is said."""
 
     def __init__(self, program):
-        self.p, self.home, self.made = program, None, 0
+        self.p, self.home, self.made, self.scan = program, None, 0, None
         self.mine = self._try(phone_mine.Mine, program)
         if program.home_map is not None and getattr(program.home_map, "plan", None) is not None:
             self.home = self._try(phone_home.Home, program, bridge, _way)
+        if self.home is not None:
+            self.home.scan = self._look_for
 
     @staticmethod
     def _try(make, *a):
@@ -550,6 +577,51 @@ class AtHome:
             things.append((word, own, angle, _way.metres(box)))
         return things
 
+    # ---------------------------------------------------------------- "do you see my keys?"
+    def _look_for(self, name, now):
+        """Starts looking. Returns what to say, or None: not something this model knows."""
+        thing = phone_scan.known_as(name)
+        if thing is None:
+            return None
+        self._stop_looking()
+        if self.p.guide.active:
+            self.p.guide.stop("user")
+        self.scan = phone_scan.Scan(bridge, thing, name, now)
+        return f"I look for your {name}. Move slowly from side to side."
+
+    def _stop_looking(self):
+        if self.scan is not None:
+            self.scan.end()
+            self.scan = None
+
+    def _angle(self, box, shape):
+        return self.p.spatial.pixel_to_angle((box[0] + box[2]) / 2 * self.p.frame_width / shape[1], self.p.frame_width)
+
+    def _looked(self, now, may_speak):
+        """The answer, once there is one and SENSE may speak."""
+        scan = self.scan
+        if _way._picture is not None:
+            scan.see(_way._picture[0], bridge.turned(), now)
+        if not may_speak:
+            return None
+        found = scan.poll(now, bridge.turned(), self._angle)
+        if found is None:
+            return None
+        self.scan = None
+        be = phone_home.be(scan.name)
+        if found is False:
+            if scan.error:
+                return f"I can't look for your {scan.name} on this phone."
+            return f"I can't see your {scan.name} here. {'They' if be == 'are' else 'It'} may be hidden or somewhere else. Feel around carefully, or ask me again from another side."
+        when, turned, _, box, shape = found
+        angle = self._angle(box, shape)
+        if turned == turned:
+            angle -= bridge.turned() - turned                      # the user went on turning
+        h, w = shape[:2]
+        metres = _way.metres((box[0] / w, box[1] / h, box[2] / w, box[3] / h)) if now - when < 1.5 else None
+        height = " Low down." if (box[1] + box[3]) / 2 > 0.8 * h else ""
+        return f"Yes, I think I see your {scan.name}, {self.p.spatial.direction_phrase(angle)}{phone_announce._away(metres)}.{height}"
+
     def look(self, now):
         if self.home is None:
             return
@@ -560,7 +632,11 @@ class AtHome:
             p = self.p
             busy = (p.is_listening or not p.voice_queue.empty() or p.guide.active or p.enrolment is not None or p.is_speaking()
                     or p.ocr is not None and p.ocr.active or not p.notifier.safety_clear(1.0))
-            if not busy:
+            if self.scan is not None:
+                words = self._looked(now, not busy)
+                if words:
+                    p.speak(words)
+            elif not busy:
                 made, self.made = self.made, 0
                 words = self.home.say(now, made)
                 if words:
@@ -569,6 +645,7 @@ class AtHome:
             traceback.print_exc()
             status["home_error"] = repr(e)
             self.home.guide = self.home.wanted = None
+            self._stop_looking()
 
 
 def _how_far(cls, angle):
@@ -1095,5 +1172,9 @@ def start_guardian(folder, port=8000):
                 break
             except OSError:          # another app has this number
                 continue
+        try:
+            phone_guardian.add_to(_guardian, folder)
+        except Exception:  # noqa: BLE001  the page works without this card
+            traceback.print_exc()
         threading.Thread(target=_guardian.serve_forever, name="guardian", daemon=True).start()
     return f"http://localhost:{_guardian.server_address[1]}/"

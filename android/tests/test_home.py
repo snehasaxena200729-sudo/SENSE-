@@ -217,10 +217,47 @@ class Learning(unittest.TestCase):
         again = World(6, "kitchen_5", conn=conn)
         self.assertEqual(len(again.home.known.spots("bottle")), 1)
 
+    def test_things_that_were_put_somewhere(self):
+        """Said by the user or by the guardian: remembered, told, led to, and looked for there."""
+        from phone_home import kept
+        self.assertEqual(kept("remember i am keeping the keys on the tv cabinet"), [("keys", "on the tv cabinet")])
+        self.assertEqual(kept("remember i am keeping the keys on the tv cabinet i am keeping the bottle on the couch"),
+                         [("keys", "on the tv cabinet"), ("bottle", "on the couch")])
+        self.assertEqual(kept("remember that i have kept his glasses in the drawer and his wallet under the pillow"),
+                         [("glasses", "in the drawer"), ("wallet", "under the pillow")])
+        self.assertEqual(kept("i've put my phone next to the bed"), [("phone", "next to the bed")])
+        for other in ("remember to call mom at 5", "remember the doctor is at 5", "what is on the table", "where are my keys",
+                      "remind me to take my keys", "this is my laptop", "i am in the kitchen", "take me to the kitchen", "pay 200"):
+            self.assertEqual(kept(other), [], other)
+        w = World(2, "gate")
+        looked = []
+        w.home.scan = lambda name, now: looked.append(name) or f"I look for your {name}."
+        self.assertRegex(w.ask("Remember, I am keeping the keys on the TV cabinet. I am keeping the bottle on the couch"),
+                         "your keys are on the TV cabinet and your bottle is on the couch")
+        self.assertRegex(w.ask("where is my keys"), "You told me just now: your keys are on the TV cabinet. Say, take me to my keys")
+        self.assertRegex(w.ask("where is the bottle"), "your bottle is on the couch")
+        self.assertRegex(w.ask("what did I keep on the tv cabinet"), "your keys are on the TV cabinet")
+        w.ask("i am at the main gate")
+        heard = w.follow(w.ask("take me to the tv cabinet"))
+        self.assertRegex(heard[-1], "arrived.*TV cabinet.*You told me: your keys are on the TV cabinet.*do you see my keys", heard)
+        self.assertEqual(looked, [])
+        self.assertRegex(w.ask("do you see keys"), "I look for your keys")
+        self.assertRegex(w.ask("do you see the keys here"), "I look for your keys")
+        w = World(3, "gate", conn=w.program.home_map.rooms.conn)      # the next day
+        w.home.scan = lambda name, now: looked.append(name) or f"I look for your {name}."
+        w.ask("i am at the main gate")
+        heard = w.follow(w.ask("take me to my keys"))
+        self.assertRegex(heard[-1], "arrived.*TV cabinet.*I look for your keys", heard)
+        w.ask("I kept the keys in the kitchen")                      # moved: the last word counts
+        self.assertRegex(w.ask("where are the keys"), "your keys are in the kitchen")
+        for other in ("do you see anyone", "what do you see", "is the gas on", "remember to call mom at 5"):
+            w.home.scan = lambda name, now: None
+            self.assertEqual(w.ask(other), "?" + other)
+
     def test_words(self):
         w = World(1, "gate")
         self.assertIn("Find my bottle", w.ask("what can you do"))
-        self.assertRegex(w.ask("find my keys"), "can't recognise keys")
+        self.assertRegex(w.ask("find my keys"), "I don't know where your keys are. When you put them down, say, remember")
         self.assertRegex(w.ask("I put my keys on the corner table"), "your keys are on the corner table")
         self.assertRegex(w.ask("where are my keys"), "You told me .*keys are on the corner table")
         w.ask("i am at the main gate")

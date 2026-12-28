@@ -31,9 +31,10 @@ NAMES = {"objects": [n for part in COCO.split("|") for n in ([part] if part in S
 class Phone:
     def __init__(self, detections=lambda kind, picture: [], hindi=True):
         self.detections, self.hindi, self.depths = detections, hindi, None
+        self.smalls = lambda picture: {}                          # {thing: (score, x1, y1, x2, y2)} in 640 x 640
         self.heading, self.walked, self.pings = float("nan"), 0, 0
         self.picture, self.new_picture = None, threading.Condition()
-        self.small, self.new_small = None, threading.Condition()
+        self.near, self.new_small = None, threading.Condition()
         self.said, self.buzzes, self.shown, self._n, self._until = [], [], 0, itertools.count(1), 0.0
 
     def names(self, kind):
@@ -53,15 +54,27 @@ class Phone:
             return []
         return np.asarray(self.depths(np.frombuffer(rgb, np.uint8).reshape(336, 252, 3)), np.float32).ravel()
 
+    def small(self, rgb):
+        import numpy as np
+        from phone_scan import THINGS
+        out = np.zeros((4 + len(THINGS), 100), np.float32)
+        for i, (thing, (score, a, b, c, d)) in enumerate(self.smalls(np.frombuffer(rgb, np.uint8).reshape(640, 640, 3)).items()):
+            out[:4, i] = (a + c) / 2, (b + d) / 2, c - a, d - b
+            out[4 + THINGS.index(thing), i] = score
+        return out.ravel()
+
+    def smallDone(self):
+        self.small_done = True
+
     def ahead(self, after, wait_ms):
         with self.new_small:
-            self.new_small.wait_for(lambda: self.small is not None and self.small.at > after, wait_ms / 1000)
-            return self.small if self.small is not None and self.small.at > after else None
+            self.new_small.wait_for(lambda: self.near is not None and self.near.at > after, wait_ms / 1000)
+            return self.near if self.near is not None and self.near.at > after else None
 
     def look_ahead(self, gray, at):
         """The small grey middle of a camera picture, taken [at] milliseconds."""
         with self.new_small:
-            self.small = types.SimpleNamespace(pixels=gray.astype("int8", casting="unsafe"), at=at)      # Java's bytes
+            self.near = types.SimpleNamespace(pixels=gray.astype("int8", casting="unsafe"), at=at)      # Java's bytes
             self.new_small.notify()
 
     def say(self, text, language, _rate):

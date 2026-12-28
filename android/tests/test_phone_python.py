@@ -171,6 +171,71 @@ class SenseOnThePhone(unittest.TestCase):
             self.assertTrue(s.until(lambda: s.picture(shop) or any("250 rupees paid" in t for t in phone.texts()), 8),
                             phone.texts())
 
+    def test_pay_200(self):
+        """A shop's code without an amount: the 200 goes to the UPI app."""
+        import phone_sense
+        for said in ("pay 200", "Pay 200.", "play 200", "pay to hundred", "pay two hundred", "Sense, pay 200", "pay 200 to the shop", "hey 200",
+                     "pay 200 through google pay", "make a payment of 200 rupees", "play two hundred rupees", "pay to 200", "Pay, 200"):
+            from upi import amounts
+            self.assertEqual(amounts.said_amount(phone_sense.as_sense_knows_it(said)), "200.00", said)
+        self.assertEqual(phone_sense.as_sense_knows_it("open google pay"), "pay now")
+        for other in ("play some music", "what do you see", "hey", "pay attention", "they are 2 people", "how much is this note",
+                      "remind me to pay 200 rupees tomorrow", "मुझे 200 रुपये देने हैं"):
+            self.assertEqual(phone_sense.as_sense_knows_it(other), other)
+        still, shop, phone = room(), room(), stand_in.Phone()
+        code = cv2.imread(os.path.join(stand_in.HERE, "shop_code.png"))
+        shop[300:300 + code.shape[0], 180:180 + code.shape[1]] = code
+        with tempfile.TemporaryDirectory() as folder, stand_in.Session(phone, folder) as s:
+            self.assertIn("200 rupees. Hold the QR code", s.ask("pay 200", still))
+            self.assertTrue(s.until(lambda: s.picture(shop) or any("Asha General Store" in t for t in phone.texts()), 15), phone.texts())
+            self.assertIn("I've filled in 200 rupees for you", phone.texts()[-1])
+            self.assertIn("Double tap to open your UPI app", phone.texts()[-1])
+            self.assertIn("am=200", json.loads(s.sense.payment())["uri"])
+
+    def test_things_kept(self):
+        """Remember, where is, take me to, do you see - from the user and from the guardian's page."""
+        phone = stand_in.Phone()
+        phone.heading = 0.0
+        with tempfile.TemporaryDirectory() as folder, stand_in.Session(phone, folder) as s:
+            still = room()
+            said = s.ask("remember i am keeping the keys on the tv cabinet i am keeping the bottle on the couch", still)
+            self.assertIn("I will remember that your keys are on the TV cabinet and your bottle is on the couch", said)
+            self.assertIn("your keys are on the TV cabinet", s.ask("where is my keys", still))
+            self.assertIn("your bottle is on the couch", s.ask("where is the bottle", still))
+            self.assertIn("TV cabinet", s.ask("take me to the tv cabinet", still))
+            s.ask("stop", still)
+
+            def answer(seconds):
+                n = len(phone.said)
+                s.until(lambda: s.picture(shaken(still)) or len(phone.said) > n, seconds)
+                return " ".join(phone.texts()[n:])
+            self.assertIn("I look for your keys", s.ask("do you see the keys", still))
+            self.assertIn("I can't see your keys here", answer(45))
+            phone.smalls = lambda _p: {"keys": (0.95, 400, 300, 440, 340)}
+            self.assertIn("I look for your keys", s.ask("do you see my keys", still))
+            self.assertRegex(answer(15), "Yes, I think I see your keys, .*right")
+            self.assertTrue(phone.small_done)
+
+            address = s.sense.start_guardian(folder)
+            opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+
+            def call(path, body=None, csrf=""):
+                r = urllib.request.Request(address + path, None if body is None else json.dumps(body).encode(),
+                                           {"Content-Type": "application/json", "X-CSRF-Token": csrf})
+                with opener.open(r, timeout=10) as page:
+                    return page.read().decode()
+            with self.assertRaises(urllib.error.HTTPError):               # not signed in
+                call("api/kept")
+            csrf = json.loads(call("api/setup", {"username": "guardian", "password": "a long password 42"}))["csrf"]
+            self.assertEqual({k["name"] for k in json.loads(call("api/kept"))["kept"]}, {"keys", "bottle"})
+            rows = json.loads(call("api/kept", {"name": "The glasses", "where": "Kitchen platform"}, csrf))["kept"]
+            self.assertEqual((rows[0]["name"], rows[0]["where"]), ("glasses", "on the kitchen platform"))
+            self.assertIn("your glasses are on the kitchen platform", s.ask("where are my glasses", still))
+            call(f"api/kept/{rows[0]['id']}/delete", {}, csrf)
+            self.assertNotIn("kitchen platform", s.ask("where are my glasses", still))
+            self.assertIn("things_seen.js", call("static/js/views/things.js"))
+            self.assertIn("Every thing Sense remembers", call("static/js/views/things_seen.js"))
+
     @unittest.skipUnless(shutil.which("tesseract"), "tesseract is not installed")
     def test_words_from_tesseracts_page(self):
         """hocr_to_tsv gives the table Tesseract itself writes."""
@@ -311,7 +376,7 @@ class SenseOnThePhone(unittest.TestCase):
                     time.sleep(0.05)
                 return " ".join(phone.texts()[n:])
             self.assertIn("Find my bottle", s.ask("what can you do", still))
-            self.assertIn("I can't recognise keys with the camera yet", s.ask("find my keys", still))
+            self.assertIn("I don't know where your comb is", s.ask("find my comb", still))
             self.assertIn("I will remember that your keys are on the table", s.ask("my keys are on the table", still))
             self.assertIn("your keys are on the table", s.ask("where are my keys", still))
             self.assertIn("I don't know yet where we are", s.ask("take me to the couch", still))

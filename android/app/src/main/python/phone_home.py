@@ -109,6 +109,10 @@ class Learned:
                           (name, *(place or (None, None)), now, words))
         self.conn.commit()
 
+    def untold(self, spot_id):
+        self.conn.execute("DELETE FROM phone_spots WHERE id = ? AND kind = 'told'", (spot_id,))
+        self.conn.commit()
+
     def walked(self, a, b, steps):
         row = self.conn.execute("SELECT n, steps FROM phone_ways WHERE a = ? AND b = ?", (a, b)).fetchone()
         n, known = row or (0, steps)
@@ -253,6 +257,7 @@ class Goal:
     def __init__(self, words, x, y, spot, side=None, look_for=None):
         self.words, self.x, self.y, self.spot = words, x, y, spot        # words: "the kitchen"
         self.side, self.look_for = side, look_for                        # look_for: the camera takes over at the end
+        self.at, self.scan = None, None                                  # a thing that was put there: the place, and what to look for
 
 
 class Guide:
@@ -389,12 +394,35 @@ _HERE = re.compile(r"^(?:(?:no|sense|okay|now|right now|actually) )*(?:i am|i'm|
                    r"(?:at|in|near|by|next to|beside|in front of|on|inside|outside) (?P<n>.+)$|^this (?:room )?is (?P<r>.+)$")
 _NAME_IT = re.compile(r"^(?:remember|save|call|name|learn) this (?:place|spot|corner|position|location) (?:as |is |by the name )?(?P<n>.+)$|"
                       r"^this (?:place|spot|corner) is (?:called |named )?(?P<m>.+)$")
-_TOLD = re.compile(r"^(?:(?:remember|note|remember that|please remember|please remember that) )?(?:i (?:have |just |am )*(?:put|kept|left|keeping|leaving|placed|putting) )?"
-                   r"(?:my |the )(?P<n>[a-z ]+?) (?:are |is |were |was |kept )?(?P<w>(?:on|in|under|behind|beside|near|next to|inside|at|by) .+)$|"
-                   r"^(?:(?:remember|note) )?(?:i (?:have |just )*(?:put|kept|left|placed) )(?:my |the )(?P<o>[a-z]+(?: [a-z]+)?) here$")
+_KEEP = r"(?:i|we)(?:'m|'ve| am| are| have| had| just| will| was)*(?: just| now)* (?:keeping|putting|leaving|placing|put|keep|kept|left|leave|placed) "
+_KEPT = re.compile(rf"^(?:{_KEEP}(?:(?:my|the|his|her|their|your|our|a|an|some) )?|(?:my|the|his|her|their|your|our) )(?P<n>[a-z]+(?: [a-z]+){{0,3}}?) "
+                   r"(?:are |is |were |was |kept |lying |sitting |placed )*(?P<w>(?:(?:back )?(?:on|in|under|behind|beside|near|next to|inside|at|by|below|above|over|between) |"
+                   r"(?:here|there)$).*)$")
+_REMEMBER = re.compile(r"^(?:(?:please|sense|hey sense|okay|can you|and|also) )*(?:remember|note|note down|keep in mind|don't forget)(?: that)? ")
+_ANOTHER = re.compile(rf"(?:,| and| also)* (?={_KEEP})| and (?=(?:my|the|his|her|their|your) [a-z ]+? (?:on|in|under|behind|beside|near|next to|inside|below) )")
+
+
+def kept(text):
+    """[(thing, where)] from "remember I am keeping the keys on the TV cabinet and the bottle on the couch", or []."""
+    remember = _REMEMBER.match(text)
+    if remember:
+        text = text[remember.end():]
+    out, keeping = [], False
+    for part in _ANOTHER.split(text):
+        m = _KEPT.match(part.strip())
+        if not m or re.match(r"at (?:\d|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|night|noon)", m["w"]):
+            return []
+        keeping = keeping or bool(re.match(_KEEP, part))
+        out.append((m["n"], m["w"]))
+    return out if keeping or remember or len(out) == 1 else []
+
+
 _FIND = re.compile(r"^(?:(?:please|sense|hey sense|can you|could you|will you|help me|i want to|i need to|i can't|i cannot|to) )*"
                    r"(?:find|look for|search for|search|locate|looking for|where (?:are|is|did i (?:keep|put|leave))|"
                    r"where have i (?:kept|put|left)) (?:me )?(?P<n>.+)$")
+_SEE = re.compile(r"^(?:(?:okay|please|sense|now|and|so) )*(?:(?:do|can|could) you (?:see|spot|find)|are|is|scan for|scan|look (?:here )?for|check (?:here )?(?:for|if)|"
+                  r"do you see any|can you see any) (?:my |the |his |her |any |a )?(?P<n>[a-z ]+?)(?: (?:are|is))?(?P<h> (?:here|there|on it|in front of me|around|over here|anywhere))?$")
+_WHATS_THERE = re.compile(r"^what (?:did|have|do) i (?:keep|put|kept|leave|left|have) (?:on|in|under|near|at) (?P<n>.+)$")
 _CAN_DO = re.compile(r"^(?:tell me )?(?:what (?:all )?(?:can|could) (?:you|sense|i) (?:all )?(?:do|help(?: me)?(?: with)?|ask|say)(?: for me| you)?|"
                      r"what are your features|how can you help(?: me)?|what do you do|help me use (?:you|sense)|what are you able to do)$")
 _LEARNED = re.compile(r"^(?:tell me )?what (?:have|did) you (?:learn|learned|learnt|learned about)(?: about)?(?: my| the| this)?(?: home| house)?(?: so far| today)?$|"
@@ -405,7 +433,7 @@ STOP = {"stop", "cancel", "stop it", "stop guiding", "stop directions", "never m
 _STOP = re.compile(r"^(?:okay |please |now )*(?:stop|cancel|end|quit|leave)(?: (?:the|my|this|giving|me|to|directions?|guiding|guidance|leading|"
                    r"navigation|navigating|way|walk|walking|taking|there))*$")
 CAN_DO = ("I warn you about walls, steps and things in your way, and I say who is in front of you. You can say: "
-          "what do you see. Find my bottle. This is my laptop. My keys are on the table. Take me to the kitchen. "
+          "what do you see. Find my bottle. This is my laptop. Remember I am keeping my keys on the table. Do you see my keys. Take me to the kitchen. "
           "Where am I. Read this. How much is this note. Remind me at 8 to take my medicine. And in danger: help me.")
 # often asked for, and the object finder does not know them
 UNKNOWN_THINGS = {"keys", "key", "glasses", "spectacles", "specs", "wallet", "stick", "cane", "white cane", "charger", "earphones",
@@ -423,12 +451,22 @@ def bare(name):
     return re.sub(r"^(?:the|a|an|to|my|your|our) ", "", name.strip())
 
 
+def place_of(words):
+    """"on the TV cabinet" -> "the TV cabinet\""""
+    return re.sub(r"^(?:on top of|next to|on|in|under|behind|beside|near|inside|at|by|below|above|over|between) ", "", words)
+
+
+def be(name):
+    return "are" if name.endswith("s") and not name.endswith("ss") else "is"
+
+
 def the(name):
+    name = re.sub(r"\btv\b", "TV", name)
     n = name.lower()
     if n.startswith("my "):
-        return "your " + n[3:]
+        return "your " + name[3:]
     if n.startswith(("parents'", "mother's")):
-        return "your " + n
+        return "your " + name
     return name if n.startswith("your ") else "the " + name
 
 
@@ -647,13 +685,20 @@ class Home:
     def _arrived(self, guide, now):
         goal, self.guide = guide.goal, None
         x, y, turn = self.me.best
-        words = f"You have arrived at {goal.words}."
+        words = f"You have arrived at {goal.at or goal.words}."
         if goal.look_for:
             self.p.start_find(f"find {goal.look_for}", now, walk=False)
             return None
         from mapping.floorplan import side_words
         if goal.side is not None:
-            words = f"You have arrived. {goal.words[0].upper() + goal.words[1:]} is {side_words(goal.side - turn - self.turned)}."
+            name = goal.at or goal.words
+            words = f"You have arrived. {name[0].upper() + name[1:]} is {side_words(goal.side - turn - self.turned)}."
+        if goal.scan:
+            looking = self._scan(goal.scan, now)
+            return words + (" " + looking if looking else f" Your {goal.scan} should be here.")
+        there = self.kept_at(bare(goal.words))
+        if there:
+            words += f" You told me: {self.listed(there)}. To check, say, do you see my {there[0][0]}."
         return words
 
     # ------------------------------------------------------------------ what the user says
@@ -740,9 +785,21 @@ class Home:
                 if here is not None and here.kind != "ambiguous":
                     self._at(here)
             return self._go(m["n"], now)
-        m = _TOLD.match(t)
-        if m and not t.startswith(("is ", "are ", "where")):
-            return self._keep_in_mind(bare(m["n"] or m["o"]), m["w"], now)
+        m = _WHATS_THERE.match(t)
+        if m:
+            there = self.kept_at(bare(m["n"]))
+            if there:
+                return f"You told me: {self.listed(there)}."
+        m = _SEE.match(t)
+        if m and (m["h"] or not t.startswith(("is ", "are "))):
+            reply = self._scan(bare(m["n"]), now)
+            if reply is not None:
+                return reply
+        things = kept(t)
+        if things:
+            replies = [self._keep_in_mind(bare(n), w, now) for n, w in things]
+            if all(replies):
+                return "Okay. I will remember that " + " and ".join(replies) + "."
         m = _FIND.match(t)
         if m:
             return self._find(m["n"], t, now)
@@ -834,7 +891,7 @@ class Home:
         first = self.guide.step(now, self.turned, 0)
         return words + (" " + first if first and first not in ("arrived", "gave up") else "")
 
-    def _goal(self, name):
+    def _goal(self, name, only_places=False):
         """A Goal, a question to ask back, '' (the camera leads already) or None (not a place SENSE knows)."""
         name = name.strip()
         word = bare(name)
@@ -863,6 +920,16 @@ class Home:
             if moved:
                 return Goal(the(hit.name), *moved, self.me.spot(moved)[0], look_for=kind)
             return Goal(the(hit.name), x, y, hit.stand, hit.side)
+        if only_places:
+            return None
+        told = self.told_about(word)
+        if told:
+            place = self.place_in(told[7])
+            if place or told[3] is not None:
+                goal = place or Goal("", told[3], told[4], self.me.spot((told[3], told[4]))[0])
+                goal.words, goal.scan = "your " + told[1], told[1]
+                goal.at = place_of(told[7]) if place else None
+                return goal
         thing = personal[0] if personal else kind
         if any(thing in (own, n) for n, own, _, _ in self.now_seen()):
             self.p.start_find(f"find {thing}", time.time())              # in view: the camera leads
@@ -871,11 +938,10 @@ class Home:
         if spots:
             if self.me.known():
                 spots.sort(key=lambda s: math.dist((s[3] or 0, s[4] or 0), self.me.best[:2]) if s[2] == "thing" else 0)
-            _, _, kind_of, x, y, _, _, words = spots[0]
-            if x is None:
+            _, _, kind_of, x, y, _, _, _ = spots[0]
+            if x is None or kind_of == "told":
                 return None
-            look_for = None if kind_of == "told" else thing
-            return Goal(the(thing if kind_of == "thing" else "my " + bare(thing)), x, y, self.me.spot((x, y))[0], look_for=look_for)
+            return Goal(the(thing if kind_of == "thing" else "my " + bare(thing)), x, y, self.me.spot((x, y))[0], look_for=thing)
         return None
 
     def _learned_place(self, hit, kind):
@@ -895,6 +961,7 @@ class Home:
         return near if 2.5 < math.dist(near, mine) < 12 else None
 
     seen_now = (-1e9, [])
+    scan = None                                                          # phone_scan.py, set by phone_sense.py
     said_room = ("", -1e9)
     sure_since = None
     said_name = None                                                     # of two places side by side, the one the user named
@@ -904,23 +971,29 @@ class Home:
 
     def _find(self, name, text, now):
         word = bare(name)
-        told = next(iter(self.known.spots(word, "told")), None) or next(iter(self.known.spots(word.rstrip("s"), "told")), None)
+        told = self.told_about(word)
         thing = AS_FOUND.get(word, word)
         taught = [n for n in self.p.known_objects if n in (name, word, "my " + word)]
         seen = any((taught or [thing])[0] in (own, n) for n, own, _, _ in self.now_seen())
         if told and not seen:
             import answers
             import memory_db
-            newer = memory_db.find_latest_memory((taught or [word])[0])
-            if newer is not None and newer["last_seen"] > told[6]:
-                return None                                              # the camera saw it after that
-            _, _, _, x, _, _, at, words = told
-            way = " Say take me to my " + word + " and I will lead you there." if x is not None else ""
-            return f"You told me {answers.format_time_ago(now - at) if now - at > 20 else 'just now'}: your {word} {'are' if word.endswith('s') else 'is'} {words}.{way}"
+            _, word, _, x, _, _, at, words = told
+            newer = memory_db.find_latest_memory((taught or [thing])[0])
+            if taught and newer is not None and newer["last_seen"] > at:
+                return None                                              # the camera saw this very thing after that
+            when = answers.format_time_ago(now - at) if now - at > 20 else "just now"
+            reply = f"You told me {when}: your {word} {be(word)} {words}."
+            if newer is not None and newer["last_seen"] > at + 60:       # perhaps another bottle
+                reply += f" After that I saw a {word}, {answers.format_time_ago(now - newer['last_seen'])}."
+            return reply + (f" Say, take me to my {word}, and I will lead you there." if x is not None or self.place_in(words) else "")
         if word in UNKNOWN_THINGS and not taught and not self.p.find_target(word):
-            be = "are" if word.endswith("s") else "is"
-            return (f"I can't recognise {word} with the camera yet. But I can remember where you put them: when you put them down, "
-                    f"say, my {word} {be} on the table. Then ask me, where {be} my {word}.").replace("them", "them" if be == "are" else "it")
+            reply = self._scan(word, now) if not re.search(r"\bwhere\b", text) else None
+            if reply is not None:
+                return reply
+            them = "them" if be(word) == "are" else "it"
+            return (f"I don't know where your {word} {be(word)}. When you put {them} down, say, remember I am keeping my {word} on the table. "
+                    f"Or say, do you see my {word}, and I look around here.")
         if not seen and not re.search(r"\bwhere\b", text) and self.me.known() and self.steps >= 0:
             goal = self._goal(name)
             if isinstance(goal, Goal) and math.dist((goal.x, goal.y), self.me.best[:2]) > 3.5:
@@ -930,23 +1003,48 @@ class Home:
         return None
 
     def _keep_in_mind(self, name, words, now):
-        if not name or name in self.p.ALLOWED_ITEMS.values() and self.p.known_objects.get("my " + name):
+        """Returns what is remembered, "your keys are on the TV cabinet", or None: that was about something else."""
+        if self.plan.find(name) is not None or name in ("room", "house", "home", "way", "person", "gas", "door") or name.startswith("to "):
             return None
-        if len(name.split()) > 3 or self.plan.find(name) is not None:
-            return None
-        place = self.me.best[:2] if self.me.known() else None
-        hit = None
-        if words:
-            words = re.sub(r"\bmy\b", "your", words)
-            hit = self.plan.find(re.sub(r"^(?:on|in|under|behind|beside|near|next to|inside|at|by) ", "", words).replace("your ", "my "))
-            if hit is not None and hit.kind == "ambiguous":
-                hit = None
-            if hit is not None:
-                place = self.plan.pos[hit.stand]
-        else:
-            words = "here" if not self.me.known() else "in " + the(self.plan.room_of(self.me.spot()[0]) or "home")
-        self.known.told(name, words, place, now)
-        return f"Okay. I will remember that your {name} {'are' if name.endswith('s') else 'is'} {words}."
+        words = re.sub(r"\b(?:my|his|her|their)\b", "your", re.sub(r"^back ", "", words))
+        words = re.sub(r"\btv\b", "TV", words)
+        place = self.place_in(words)
+        x = place and (place.x, place.y)
+        if words in ("here", "there"):
+            x = self.me.best[:2] if self.me.known() else None
+            words = "in " + the(self.plan.room_of(self.me.spot()[0]) or "home") if x else words
+        self.known.told(name, words, x, now)
+        return f"your {name} {be(name)} {words}"
+
+    def place_in(self, words):
+        """The Goal for the place in "on the TV cabinet", or None."""
+        name = re.sub(r"^your ", "my ", place_of(words.lower()))
+        which, self.which = self.which, None
+        goal = self._goal(name, only_places=True)
+        self.which = which
+        return goal if isinstance(goal, Goal) else None
+
+    def told_about(self, word):
+        """The row of what the user or the guardian said about this thing."""
+        for name in (word, word + "s", re.sub(r"s$", "", word)):
+            for row in self.known.spots(name, "told"):
+                return row
+        return None
+
+    def kept_at(self, name):
+        """What was said to be at this place: [(thing, words)]."""
+        goal = self.place_in("on " + name)
+        rows = self.known.spots(kind="told")
+        return [(r[1], r[7]) for r in rows if bare(place_of(r[7])).lower() == name.lower()
+                or goal is not None and r[3] is not None and math.dist((goal.x, goal.y), (r[3], r[4])) < 1.0]
+
+    @staticmethod
+    def listed(things):
+        return " and ".join(f"your {n} {be(n)} {w}" for n, w in things)
+
+    def _scan(self, name, now):
+        """"Do you see my keys?" Looks with the finder for small things. None: that is not for it."""
+        return self.scan and self.scan(name, now)
 
     def _what_i_learned(self):
         things = sorted({SPOKEN.get(s[1], s[1]) for s in self.known.spots(kind="thing")})

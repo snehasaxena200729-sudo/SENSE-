@@ -93,9 +93,30 @@ class PhoneBridge(private val context: Context, val voice: Voice, private val mo
             FloatArray(0)
         }
     }
+
+    /** "Do you see my keys?": a picture 640 x 640. Returns boxes and scores (phone_scan.py), or nothing: no model. */
+    fun small(rgb: ByteArray): FloatArray = synchronized(smallLock) {
+        if (closed) return FloatArray(0)
+        try {
+            (small ?: SmallThings(Files.model(context, "small.onnx")).also { small = it }).look(rgb)
+        } catch (e: Throwable) {
+            Log.e("Sense", "small", e)
+            FloatArray(0)
+        }
+    }
+
+    /** The user has the answer: the memory is given back. */
+    fun smallDone() = synchronized(smallLock) {
+        small?.close()
+        small = null
+    }
+
+    private val smallLock = Any()
+    private var small: SmallThings? = null
+
     private val depthLock = Any()
     private var depth: Depth? = null
-    private var closed = false
+    @Volatile private var closed = false
 
     /** How often objects were looked for, and how long that took together. */
     @Volatile var searched = 0
@@ -271,6 +292,7 @@ class PhoneBridge(private val context: Context, val voice: Voice, private val mo
             depth?.close()
             depth = null
         }
+        smallDone()
         synchronized(reading) {
             reader?.recycle()
             reader = null
