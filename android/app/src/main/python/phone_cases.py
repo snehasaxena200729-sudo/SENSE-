@@ -26,7 +26,8 @@ class _Walk:
 
     def __init__(self, rng):
         import spatial
-        self.spatial, self.frame_width, self.now, self.speaking_until = spatial, W, 0.0, -1.0
+        self.spatial, self.now, self.speaking_until = spatial, 0.0, -1.0
+        self.frame_width, self.frame_height = W, H
         self.is_listening, self.voice_queue, self.enrolment = False, queue.Queue(), None
         self.guide, self.ocr = types.SimpleNamespace(active=False), types.SimpleNamespace(active=False)
         self.notifier = types.SimpleNamespace(level="normal", last_spoken_at=-1e9, safety_clear=lambda s: True)

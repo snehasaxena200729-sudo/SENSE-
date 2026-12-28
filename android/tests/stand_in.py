@@ -87,6 +87,9 @@ class Phone:
     def turned(self):
         return self.heading
 
+    def north(self):
+        return float("nan")
+
     def pose(self):
         return []
 

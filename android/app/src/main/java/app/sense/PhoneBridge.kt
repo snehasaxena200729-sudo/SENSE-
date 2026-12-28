@@ -207,6 +207,7 @@ class PhoneBridge(private val context: Context, val voice: Voice, private val mo
     }
 
     fun turned(): Double = motion.turned
+    fun north(): Double = motion.north
 
     fun pose(): FloatArray = motion.pose
 

@@ -33,8 +33,12 @@ import types
 import numpy as np
 
 import phone_announce
-import phone_path
 import phone_corners
+import phone_find
+import phone_hindi
+import phone_home
+import phone_mine
+import phone_path
 
 VERSION = "8.4.0"                    # the Ultralytics interface this looks like
 MODELS = {"yolov8s": "objects", "yolov8n-oiv7": "scene"}
@@ -477,10 +481,12 @@ def _wait_key(_ms=0):
     program = sys.modules.get("sense_master")
     if not status["ready"]:
         _wait_key.learning = PatientLearning(program)
-        _wait_key.announcer = phone_announce.Announcer(program, _way)
+        _wait_key.at_home = AtHome(program)
+        _wait_key.announcer = phone_announce.Announcer(program, _way, _wait_key.at_home)
         _way.start()
     _way.say(program)
     _wait_key.learning.look()
+    _wait_key.at_home.look(time.time())
     _wait_key.announcer.look(time.time())
     if time.time() - _wait_key.phone_seen > 5:         # this phone is the one payments are handed to
         _wait_key.phone_seen = time.time()
@@ -489,7 +495,82 @@ def _wait_key(_ms=0):
     return ord("q") if _stop.is_set() else 255
 
 
-_wait_key.phone_seen = 0.0
+_wait_key.phone_seen, _wait_key.at_home = 0.0, None
+
+
+class AtHome:
+    """Gives phone_home.py what the camera sees, and speaks its sentences when nothing more important is said."""
+
+    def __init__(self, program):
+        self.p, self.home, self.made = program, None, 0
+        self.mine = self._try(phone_mine.Mine, program)
+        if program.home_map is not None and getattr(program.home_map, "plan", None) is not None:
+            self.home = self._try(phone_home.Home, program, bridge, _way)
+
+    @staticmethod
+    def _try(make, *a):
+        try:
+            return make(*a)
+        except Exception as e:  # noqa: BLE001  SENSE and its warnings go on without it
+            traceback.print_exc()
+            status["home_error"] = repr(e)
+            return None
+
+    @property
+    def leading(self):
+        return self.home is not None and self.home.guide is not None
+
+    def _things(self, now):
+        """[(what the finder calls it, the user's own name for it or None, degrees to the right, metres)]"""
+        when, names = _way.names
+        if now - when > 0.7:
+            return []
+        p, things = self.p, []
+        seen_at, seen = p.last_guide_seen
+        for name, score, box in names:
+            word = name if name in phone_home.FIXED else p.ALLOWED_ITEMS.get(name)
+            if score < 0.5 or word is None or word == "person":
+                continue
+            angle = p.spatial.pixel_to_angle((box[0] + box[2]) / 2 * p.frame_width, p.frame_width)
+            own = next((n for o in (seen if now - seen_at < 0.7 else []) if o["cls"] == p.ALLOWED_ITEMS.get(name)
+                        and abs(o["angle"] - angle) < 4 for n in o["names"] if n in p.known_objects), None)
+            things.append((word, own, angle, _way.metres(box)))
+        return things
+
+    def look(self, now):
+        if self.home is None:
+            return
+        try:
+            things = self._things(now)
+            self.home.seen_now = (now, things)
+            self.made += self.home.look(now, things)
+            p = self.p
+            busy = (p.is_listening or not p.voice_queue.empty() or p.guide.active or p.enrolment is not None or p.is_speaking()
+                    or p.ocr is not None and p.ocr.active or not p.notifier.safety_clear(1.0))
+            if not busy:
+                made, self.made = self.made, 0
+                words = self.home.say(now, made)
+                if words:
+                    p.speak(words)
+        except Exception as e:  # noqa: BLE001  the warnings must go on
+            traceback.print_exc()
+            status["home_error"] = repr(e)
+            self.home.guide = self.home.wanted = None
+
+
+def _how_far(cls, angle):
+    """Metres to the thing of this kind that is seen in this direction, for "find my ..."."""
+    program = _program()
+    when, names = _way.names
+    if program is None or time.time() - when > 1.0:
+        return None
+    best = None
+    for name, _score, box in names:
+        if program.ALLOWED_ITEMS.get(name, name) == cls:
+            off = abs(program.spatial.pixel_to_angle((box[0] + box[2]) / 2 * program.frame_width, program.frame_width) - angle)
+            if off < 6 and (best is None or off < best[0]):
+                best = (off, box)
+    return _way.metres(best[1]) if best else None
 
 
 def use_folder(folder):
@@ -533,6 +614,7 @@ def _hindi_words():
         multilingual_tts.NOUNS.setdefault(name, word)
     if not _hindi_words.done:
         _hindi_words.done = True
+        phone_hindi.add()
         multilingual_tts.PATTERNS.append((re.compile(                      # "Asha is here, in front of you"
             rf"^(?P<name>.+?) is here, (?P<dir>{multilingual_tts._DIR_RE})$"), _here))
         multilingual_tts.PATTERNS.append((re.compile(                      # "Chair in front of you, about 7 feet away"
@@ -621,6 +703,11 @@ def prepare(folder, focal_ratio=0.0):
     import latest_frame
     latest_frame.open_live = lambda _source, _cv2: PhoneCamera()
 
+    import guidance
+    guidance.FindGuide = phone_find.PhoneFind
+    phone_find.PhoneFind.turned = staticmethod(lambda: bridge.turned())
+    phone_find.PhoneFind.metres = staticmethod(_how_far)
+
     _use_gyroscope()
     _use_step_counter()
     _watch_ahead()
@@ -665,6 +752,8 @@ def prepare(folder, focal_ratio=0.0):
     def push_and_buzz(self, priority, key, text):
         if " is here, " in text:
             return False                                 # phone_announce.py says it, and sooner
+        if priority == notifier.P3 and _wait_key.at_home is not None and _wait_key.at_home.leading:
+            return False                                 # on the way somewhere only the way and the dangers count
         if key.startswith(("near:", "approach:", "looming", "table corner")) and time.time() - _way.said_at < 3:
             return False                                 # the way was just said, and that was the nearest thing
         if key.startswith("near:") and "a table " in text and time.time() - _corners.said_at < 4:

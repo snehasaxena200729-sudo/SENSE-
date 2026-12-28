@@ -131,8 +131,10 @@ class SenseOnThePhone(unittest.TestCase):
             self.assertIn("main gate", answer.lower())
             self.assertIn("alk", s.ask("ready", picture))
             s.until(lambda: s.picture(picture), 0.7)                     # still standing
-            phone.walked += 30                                           # the phone counts the steps
-            self.assertTrue(s.until(lambda: s.picture(picture) or "Now turn " in phone.texts()[-1], 8), phone.texts())
+            for _ in range(4):                                           # the phone counts the steps
+                phone.walked += 1
+                s.until(lambda: s.picture(picture), 0.4)
+            self.assertTrue(s.until(lambda: s.picture(picture) or phone.texts()[-1].startswith("Turn "), 8), phone.texts())
             s.ask("stop", picture)
             answer = s.ask("help me", picture)
             self.assertIn("no guardian contact", answer)
@@ -289,6 +291,55 @@ class SenseOnThePhone(unittest.TestCase):
             self.assertRegex(both[0], "something low", both)
             self.assertNotIn("Chair", " ".join(both))
             self.assertIsNone(s.sense.status.get("way_error"))
+
+    def test_leading_and_finding(self):
+        """The whole app: test_home.py checks the ways themselves, with many simulated walks."""
+        couch = []
+        phone = stand_in.Phone(lambda kind, _p: list(couch) if kind == "objects" else [])
+        phone.heading = 0.0
+        with tempfile.TemporaryDirectory() as folder, stand_in.Session(phone, folder) as s:
+            still = room()
+
+            def go(seconds, turn=0.0, steps=0.0, until=None):
+                n, begin, first, walked = len(phone.said), time.time(), phone.heading, phone.walked
+                while time.time() - begin < seconds:
+                    gone = time.time() - begin
+                    phone.heading, phone.walked = first + turn * gone, walked + int(steps * gone)
+                    s.picture(shaken(still))
+                    if until and any(until in t for t in phone.texts()[n:]):
+                        break
+                    time.sleep(0.05)
+                return " ".join(phone.texts()[n:])
+            self.assertIn("Find my bottle", s.ask("what can you do", still))
+            self.assertIn("I can't recognise keys with the camera yet", s.ask("find my keys", still))
+            self.assertIn("I will remember that your keys are on the table", s.ask("my keys are on the table", still))
+            self.assertIn("your keys are on the table", s.ask("where are my keys", still))
+            self.assertIn("I don't know yet where we are", s.ask("take me to the couch", still))
+            lead = s.ask("I am at the main gate", still)
+            self.assertRegex(lead, "at the main gate. I take you to the .*sofa.*, about [0-9]+ steps")
+            self.assertIn("Turn halfway to your right", go(9, until="Turn "))
+            self.assertIn("Walk straight about", go(4, turn=15, until="Walk straight"))
+            self.assertIn("I stopped the way to", s.ask("stop", still))
+            self.assertRegex(s.ask("take me to the kitchen", still), "I take you to the kitchen, about [0-9]+ steps")
+            s.ask("stop", still)
+
+            self.assertIn("Looking for", s.ask("find the bottle", still))       # one turn without seeing it, and that's it
+            self.assertIn("I looked all around and can't see", go(12, turn=60, until="looked all around"))
+            self.assertNotIn("bottle", go(4, turn=60))
+            s.ask("find the chair", still)
+            couch.append(("chair", 0.9, 200, 420, 520, 900))
+            go(3)
+            couch.clear()                                                         # close, then below the picture
+            self.assertRegex(go(6, until="Reach out"), "Reach out slowly")
+            self.assertNotIn("Found", go(3))
+            self.assertIsNone(s.sense.status.get("home_error"))
+        import multilingual_tts
+        for words in ("Careful, something low on the floor 7 feet ahead, a little to the left.", "Stop. Wall right in front of you.",
+                      "Stop. Something low at your feet.", "Careful, table corner 4 feet ahead.", "Turn halfway to your right.",
+                      "I take you to the kitchen, about 12 steps. Walk straight about 4 steps, to the door of the kitchen.",
+                      "You have arrived at the kitchen."):
+            for language in ("hindi", "hinglish"):
+                self.assertIsNotNone(multilingual_tts.translate(words, language), words)
 
     def test_a_wall_ahead_while_the_object_model_is_slow(self):
         """1 metre a second towards a wall. The object model takes 0.25 s a picture, as on a hot phone."""

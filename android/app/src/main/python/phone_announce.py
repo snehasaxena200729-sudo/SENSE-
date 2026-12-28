@@ -20,8 +20,8 @@ GONE_S = 8.0               # who was away this long is announced again
 
 
 class Announcer:
-    def __init__(self, program, way=None):
-        self.p, self.way = program, way             # way: phone_sense.WayAhead
+    def __init__(self, program, way=None, home=None):
+        self.p, self.way, self.home = program, way, home      # phone_sense.WayAhead, phone_sense.AtHome
         self.things = []           # (class, world angle, when it was said)
         self.last_thing = -1e9
         self.people = {}           # name -> last seen
@@ -75,10 +75,12 @@ class Announcer:
             elif obj.hits < SURE:
                 coming = True                            # people wait for it: what is in the way goes first
             else:
-                near.append((metres or 0.0, obj.cls, where, world))
+                near.append((metres or 0.0, obj.cls, where, world, getattr(obj, "bt_id", None)))
         if not near or now - self.last_thing < BETWEEN_S:
             return WAIT if coming else None
-        metres, cls, where, world = min(near)
+        metres, cls, where, world, track = min(near, key=lambda n: n[0])
+        if self.home and self.home.leading and metres > FAR_M:
+            return None
         if self.way is not None:
             in_the_way = self.way.watch.metres
             if metres > FAR_M and now - self.way.said_at < 6 or in_the_way and metres > in_the_way + 0.8:
@@ -86,6 +88,9 @@ class Announcer:
         self.things.append((cls, world, now))
         self.last_thing = now
         name = "TV" if cls == "tv" else cls.capitalize()
+        own = self.home and self.home.mine and self.home.mine.of(track)
+        if own:
+            name = own[0].upper() + own[1:]
         return f"{name} {where}{_away(metres)}"
 
     # ---------------------------------------------------------------- people

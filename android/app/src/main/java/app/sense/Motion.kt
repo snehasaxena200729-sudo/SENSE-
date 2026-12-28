@@ -12,12 +12,16 @@ import kotlin.math.hypot
 class Motion(context: Context) : SensorEventListener {
     private val sensors = context.getSystemService(SensorManager::class.java)!!
     private val turning = sensors.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+    private val compass = sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
     private val walking = sensors.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR)
     private val matrix = FloatArray(9)
     private var last = Double.NaN
 
     /** Degrees turned since the start, more = to the right. Not limited to 360. */
     @Volatile var turned = Double.NaN
+        private set
+    /** Where the back camera looks: degrees clockwise from north. NaN = no compass, or it has not settled yet. */
+    @Volatile var north = Double.NaN
         private set
     /** How the phone is held, as Android's rotation matrix. Empty = not known. */
     @Volatile var pose = FloatArray(0)
@@ -27,6 +31,7 @@ class Motion(context: Context) : SensorEventListener {
 
     fun start(mayCountSteps: Boolean) {
         turning?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+        compass?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         if (mayCountSteps && walking != null && sensors.registerListener(this, walking, SensorManager.SENSOR_DELAY_NORMAL)) {
             steps = 0
         }
@@ -37,6 +42,12 @@ class Motion(context: Context) : SensorEventListener {
     override fun onSensorChanged(event: SensorEvent) {
         if (event.sensor.type == Sensor.TYPE_STEP_DETECTOR) {
             steps++
+            return
+        }
+        if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
+            val r = FloatArray(9)
+            SensorManager.getRotationMatrixFromVector(r, event.values)
+            north = if (event.accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE) Double.NaN else heading(r) ?: north
             return
         }
         SensorManager.getRotationMatrixFromVector(matrix, event.values)
