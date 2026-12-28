@@ -217,7 +217,9 @@ class Watch:
         if way is None:
             return None
         self.seen.append((now, way))
-        near = [w.metres for t, w in self.seen if w.metres is not None and now - t < 1.6]
+        # the last two or three pictures, also on a phone that needs a second for each
+        lately = max(1.6, 2.2 * (now - self.seen[-2][0])) if len(self.seen) > 1 and now - self.seen[-2][0] < 2.5 else 1.6
+        near = [w.metres for t, w in self.seen if w.metres is not None and now - t < lately]
         if way.metres is None or len(near) < 2:
             self.metres = None
             if way.metres is None:
@@ -248,6 +250,10 @@ class Watch:
         if level == 2:
             self.stopped = (steps, turned)
         return level, self._words(level, way, metres, name)
+
+    def between(self, now, steps=-1, turned=0.0):
+        """Between two pictures only the steps are counted: a low thing can be at the feet before the next one is measured."""
+        return self._at_the_feet(steps, turned, now)
 
     def _at_the_feet(self, steps, turned, now):
         """A box on the floor is below the picture when the user is about to walk into it."""

@@ -334,7 +334,8 @@ class WayAhead:
                     continue
                 self._new.clear()
                 frame, when, pose, steps, turned = self._picture
-                if _program() is None:
+                program = _program()
+                if program is None:
                     continue
                 began = time.time()
                 small = cv2.cvtColor(cv2.resize(frame, (self.W, self.H), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
@@ -343,20 +344,26 @@ class WayAhead:
                     print("⚠️ No depth model: walls and things without a name are found by movement only.")
                     return
                 import distance
-                focal = distance.focal_px(self.W, focal_ratio=_program().FOCAL_RATIO)
+                focal = distance.focal_px(self.W, focal_ratio=program.FOCAL_RATIO)
                 way = self.eyes.look(depth.reshape(self.H, self.W), focal, pose)
                 turned = 0.0 if turned != turned else turned
-                warning = mine.look(way, when, steps, turned, self._name(way))
+                self._warn(mine.look(way, when, steps, turned, self._name(way)))
                 self.seen_at, self.looks = time.time(), self.looks + 1
                 self.ms = 1000 * (self.seen_at - began)
-                if warning:
-                    bridge.buzz(warning[0] == 2)                 # felt at once; the words come with the next picture
-                    self.warning = (self.seen_at, *warning)
                 took = self.seen_at - began
-                time.sleep(self.REST * took if took < 0.3 else min(2.0, 1.5 * took))      # a slow phone: the voice and the object model go on
+                rest = self.seen_at + (self.REST * took if took < 0.3 else min(2.0, 1.5 * took))      # a slow phone: the voice and the object model go on
+                while self.watch is mine and time.time() < rest:
+                    time.sleep(max(0.0, min(0.1, rest - time.time())))
+                    turned = bridge.turned()
+                    self._warn(mine.between(time.time(), bridge.steps(), 0.0 if turned != turned else turned))
         except Exception as e:  # noqa: BLE001  the other warnings go on
             traceback.print_exc()
             status["way_error"] = repr(e)
+
+    def _warn(self, warning):
+        if warning:
+            bridge.buzz(warning[0] == 2)                         # felt at once; the words come with the next picture
+            self.warning = (time.time(), *warning)
 
     def _name(self, way):
         """What the object finder calls the thing in the way."""
