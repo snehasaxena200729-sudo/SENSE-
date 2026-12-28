@@ -35,6 +35,7 @@ import numpy as np
 import phone_announce
 import phone_corners
 import phone_talk
+import phone_help
 import phone_find
 import phone_guardian
 import phone_hindi
@@ -71,6 +72,7 @@ RESTARTED = "Sense had a problem and is starting again. Please stop walking for 
 bridge = None
 _corners = phone_corners.Corners()
 _talk = phone_talk.Talk(lambda: bridge)
+_help = phone_help.Help()
 _way = None                          # WayAhead, further down
 _stop = threading.Event()
 _running = threading.Lock()
@@ -132,7 +134,12 @@ def heard(text):
     p = _program()
     if p is not None:
         _talk.asked()
-        p.voice_queue.put(("text", as_sense_knows_it(text)))
+        status["heard"] = text.strip()
+        words = _help.heard(text)
+        if words is phone_help.ASK:
+            p.voice_queue.put(("error", phone_help.QUESTION_HI if language() == "hindi" else phone_help.QUESTION))
+        else:
+            p.voice_queue.put(("text", as_sense_knows_it(words)))
     return p is not None
 
 
@@ -317,7 +324,11 @@ class WayAhead:
 
     thread = None
 
+    FREE_M = 2.2
+    free = False                     # the last look saw nothing nearer than this in the way
+
     def reset(self):
+        self.free = False
         self.eyes, self.watch = phone_path.Eyes(), phone_path.Watch()
         self.warning, self.looks, self.ms, self.seen_at, self.said_at = None, 0, 0.0, -1e9, -1e9
 
@@ -359,6 +370,7 @@ class WayAhead:
                 focal = distance.focal_px(self.W, focal_ratio=program.FOCAL_RATIO)
                 way = self.eyes.look(depth.reshape(self.H, self.W), focal, pose)
                 turned = 0.0 if turned != turned else turned
+                self.free = way is not None and (way.metres is None or way.metres > self.FREE_M)
                 mine.close_only = _leading()
                 self._warn(mine.look(way, when, steps, turned, self._name(way)))
                 self.seen_at, self.looks = time.time(), self.looks + 1
@@ -463,6 +475,8 @@ def _start_speech(argv, _popen=None):
     text = argv[-1]
     for old, new in LAPTOP_WORDS:
         text = text.replace(old, new)
+    if text.startswith("I heard you, but I did not catch which item") and 0 < len(status.get("heard", "")) < 60:
+        text = f"I heard: {status['heard']}. I don't know what to do with that. Ask: what can you do."
     hindi = "-v" in argv and argv[argv.index("-v") + 1] == HINDI
     rate = float(argv[argv.index("-r") + 1]) / 190.0 if "-r" in argv else 1.0     # 190 words a minute is normal
     status["said"] = status["said"][-99:] + [text]
@@ -888,6 +902,8 @@ def prepare(folder, focal_ratio=0.0):
             return False                                 # on the way somewhere only the way and close dangers count
         if key.startswith(("near:", "approach:", "looming", "table corner")) and time.time() - _way.said_at < 3:
             return False                                 # the way was just said, and that was the nearest thing
+        if key.startswith(("approach:", "looming")) and _way.works() and _way.free:
+            return False                                 # it seemed to grow because the phone moved: the distance says free
         if key.startswith("near:") and "a table " in text and (_way.works() or time.time() - _corners.said_at < 4):
             return False                                 # phone_corners.py says it, with the measured distance of its edge
         waits = priority == notifier.P1 and _asking() and not _talk.cannot_wait(key, text, _way.walking())

@@ -19,6 +19,7 @@ HEAD_M = 1.85              # what hangs higher is no obstacle
 STICKS_OUT_M = 0.08        # lower than this is a carpet, a door sill or a measuring error...
 UNSURE = 0.035             # ...which grows by this for each metre
 FAR_M = 3.5
+DOUBT_M = 0.36             # things lower than this can be a mistake about the floor
 OWN_FEET_M = 0.45          # lower things nearer than this are the user's own feet and legs
 STEP = 2                   # every second point of the depth picture is enough
 UPRIGHT = np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]])
@@ -33,6 +34,7 @@ class Way:
     wall = False
     corner = False         # it comes towards the user with a point, like the corner of a table
     box = None             # its place in the picture, as parts of width and height
+    doubt = False          # low, and it may as well be the floor itself, see _is_doubtful()
     free_m = None          # the nearest floor to be seen on the user's way
     floor = False          # the floor was seen, so the metres are measured and not only estimated
 
@@ -97,7 +99,20 @@ class Eyes:
                 way.free_m = float(np.percentile(ahead[way_floor], 3))
             solid &= ~((ahead < OWN_FEET_M) & (height < 0.5))
         self._nearest(way, solid, ahead, right, height, focal / STEP, level)
+        if way.floor and way.metres is not None and way.top < DOUBT_M:
+            way.doubt = self._is_doubtful(way, solid, level, focal / STEP)
         return way
+
+    def _is_doubtful(self, way, solid, level, focal):
+        """In photos of 345 real rooms 25 of 98 low things were not there. Most of those were tiny, or as level as the
+        floor with no floor to be seen before them: this finds 18 of 25, and doubts 18 of 73 real ones, which are seen
+        better in the next pictures as the user comes nearer."""
+        thing = solid & (self.ahead >= way.metres - 0.05) & (self.ahead < way.metres + 0.3)
+        if thing.sum() * (way.metres / focal) ** 2 < 0.021:            # square metres
+            return True
+        before = (np.abs(self.right - way.right) < 0.2) & (self.ahead > way.metres - 0.45) & \
+            (self.ahead < way.metres - 0.08) & (self.height < 0.5)
+        return bool(before.sum() <= 5 and way.metres < 1.2 and np.median(level[thing]) > 0.79)
 
     def metres(self, box):
         """How far away the thing in a box is (x1, y1, x2, y2 as parts of the picture)."""
@@ -214,7 +229,7 @@ CAREFUL_M = 2.0            # "Careful" while walking...
 LED_M, LED_LOW_M = 1.7, 2.1  # "Careful" while SENSE leads the user somewhere: only what is close
 LOW_M = 2.7                # ...and earlier for low things: the camera looks over them once they are nearer
 STEP_M = 0.65
-SMALL_M = 0.21             # what seems lower than this is often only a mark on the floor or a carpet, but can be a small
+SMALL_M = 0.18             # what seems lower than this is often only a mark on the floor or a carpet, but can be a small
                            # box: it must look as high each time, and SENSE says "maybe"
 LOWEST_M = 0.11
 AWAY_M = 0.5               # it must have been this much farther than the last warning before it is said again
@@ -263,11 +278,11 @@ class Watch:
             return None
         self.free_since = None
         metres = self.metres = way.metres
-        if sum(m < max(1.35 * metres, metres + 0.4) for m in near) < 2:
+        is_low = way.floor and way.top < 0.5 and not way.wall       # those are checked by their place in the room, below
+        if not (is_low and steps >= 0) and sum(m < max(1.35 * metres, metres + 0.4) for m in near) < 2:
             return None                             # one picture alone is not believed
         if self.warned and metres > self.warned_m + AWAY_M:
             self.warned = 0
-        is_low = way.floor and way.top < 0.5 and not way.wall
         sure_low, small = self._low(way, now) if is_low else (True, False)
         if not sure_low:
             return None
@@ -304,7 +319,7 @@ class Watch:
         """(is it really there, is it a small one). Low things are where the depth model errs most: they must have been
         in the same place of the room for a few pictures, whatever the user walked in between."""
         here = way.metres + max(0, self.steps) * STEP_M
-        same = [w.top for t, w, s in self.seen if w.metres is not None and w.floor and w.top < 0.6
+        same = [w.top for t, w, s in self.seen if w.metres is not None and w.floor and w.top < 0.6 and not w.doubt
                 and abs(w.metres + s * STEP_M - here) < 0.55 and now - t < 4.0]
         slow = len(self.seen) > 1 and now - self.seen[-2][0] > 0.8          # each picture took a second
         top = float(np.median(same)) if same else way.top

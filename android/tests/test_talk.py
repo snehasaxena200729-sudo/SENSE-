@@ -9,6 +9,7 @@ import types
 import unittest
 
 import stand_in
+import phone_help
 import phone_path
 import phone_talk
 
@@ -122,6 +123,27 @@ class InSense(unittest.TestCase):
             finally:
                 s.sense._leading = leading
 
+    def test_help(self):
+        phone = stand_in.Phone()
+        with tempfile.TemporaryDirectory() as folder, stand_in.Session(phone, folder) as s:
+            import numpy as np
+            blank = np.full((960, 720, 3), 127, np.uint8)
+            s.until(lambda: s.picture(blank) or not s.program.is_speaking(), 10)
+            self.assertIn("Do you need help?", s.ask("Hell", blank))
+            self.assertIn("mergency alert", s.ask("yes", blank))
+            self.assertIn("I heard: purple window", s.ask("purple window", blank))
+
+    def test_nothing_there(self):
+        """The picture seems to come closer, but the depth picture shows a free way."""
+        phone = stand_in.Phone()
+        with tempfile.TemporaryDirectory() as folder, stand_in.Session(phone, folder) as s:
+            p, way = s.program, s.sense._way
+            text = "Stop. Something is right in front of you"
+            way.seen_at, way.free = time.time() + 5, True
+            self.assertFalse(p.notifier.push(p.P1, "looming", text))
+            way.free = False
+            self.assertTrue(p.notifier.push(p.P1, "looming", text))
+
     def test_no_cat(self):
         seen = [("cat", 0.95, 200, 300, 520, 900), ("dog", 0.7, 200, 300, 520, 900), ("suitcase", 0.6, 200, 300, 520, 900)]
         phone = stand_in.Phone(lambda kind, _: seen if kind == "objects" else [])
@@ -132,6 +154,29 @@ class InSense(unittest.TestCase):
             self.assertFalse([t for t in phone.texts() if any(w in t.lower() for w in ("cat", "dog", "suitcase"))], phone.texts())
             seen[:] = [("chair", 0.8, 200, 300, 520, 900)]
             self.assertTrue(s.until(lambda: s.picture(picture) or "hair" in phone.texts()[-1], 8), phone.texts())
+
+
+class HelpHeardBadly(unittest.TestCase):
+    """What SENSE's own speech recognition made of "help me" and "help" in a test with four voices."""
+    def test_calls(self):
+        for t in ("Hath me", "Hal me", "Ha me.", "Sense hud me", "Sons help me.", "help command", "send help", "हेल्प मी", "हेल्थ मी",
+                  "Emma Dani", "एमरजेन्सी", "इमरजेंसी", "Halp"):
+            self.assertEqual(phone_help.Help().heard(t), "help me" if t != "Ha me." else t, t)
+
+    def test_other_questions_stay(self):
+        for t in ("help me read this", "can you help me find my phone", "hello", "take me to the hall", "stop", "yes", "where is my bottle",
+                  "मेरी बोतल कहाँ है", "help me", "find me a chair", "tell me the time"):
+            self.assertEqual(phone_help.Help().heard(t), t)
+
+    def test_one_short_word(self):
+        h = phone_help.Help()
+        self.assertIs(h.heard("Hell"), phone_help.ASK)
+        self.assertEqual(h.heard("Yes."), "help me")
+        self.assertIs(h.heard("है"), phone_help.ASK)
+        self.assertEqual(h.heard("H"), "help me")
+        self.assertIs(h.heard("H"), phone_help.ASK)
+        self.assertEqual(h.heard("no"), "no")
+        self.assertEqual(h.heard("yes"), "yes")
 
 
 class Low(unittest.TestCase):
