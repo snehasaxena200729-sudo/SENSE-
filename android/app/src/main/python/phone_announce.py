@@ -20,8 +20,9 @@ GONE_S = 8.0               # who was away this long is announced again
 
 
 class Announcer:
-    def __init__(self, program, way=None, home=None):
+    def __init__(self, program, way=None, home=None, talk=None):
         self.p, self.way, self.home = program, way, home      # phone_sense.WayAhead, phone_sense.AtHome
+        self.talk = talk           # phone_talk.Talk
         self.things = []           # (class, world angle, when it was said)
         self.last_thing = -1e9
         self.people = {}           # name -> last seen
@@ -45,13 +46,19 @@ class Announcer:
     def _may_speak(self, now):
         p = self.p
         return not (p.is_listening or not p.voice_queue.empty() or p.guide.active or p.enrolment is not None or p.is_speaking()
-                    or p.ocr is not None and p.ocr.active or p.notifier.level == "quiet") \
+                    or p.ocr is not None and p.ocr.active or p.notifier.level == "quiet"
+                    or self.talk is not None and self.talk.busy(p)) \
             and now - p.notifier.last_spoken_at >= 0.8 and p.notifier.safety_clear(1.0)
 
-    def _measured(self, box):
+    def _measured(self, box, table=False):
         """Metres from the depth picture, which is much nearer to the truth than the size of the box."""
         w, h = self.p.frame_width, self.p.frame_height
-        return self.way and self.way.metres((box[0] / w, box[1] / h, box[2] / w, box[3] / h))
+        part = (box[0] / w, box[1] / h, box[2] / w, box[3] / h)
+        if table and self.way:
+            edge = self.way.edge(part)                   # its nearest side, not its middle or what stands on it
+            if edge:
+                return edge[0]
+        return self.way and self.way.metres(part)
 
     def _where(self, box):
         angle = self.p.spatial.pixel_to_angle((box[0] + box[2]) / 2, self.p.frame_width)
@@ -63,7 +70,7 @@ class Announcer:
         near, coming = [], False
         for obj in self.p.coco_objects.visible(now):
             angle, where = self._where(obj.box)
-            metres = self._measured(obj.box) or obj.current_distance(now)
+            metres = self._measured(obj.box, obj.cls == "table") or obj.current_distance(now)
             if obj.cls == "person" or abs(angle) > WAY_DEG or \
                     not (obj.filled or metres is not None and metres <= WAY_M):
                 continue

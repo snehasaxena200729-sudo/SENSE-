@@ -35,6 +35,7 @@ class Phone:
         self.heading, self.walked, self.pings = float("nan"), 0, 0
         self.picture, self.new_picture = None, threading.Condition()
         self.near, self.new_small = None, threading.Condition()
+        self.pace, self.ends, self.adding = 0.03, {}, False       # ten times faster than speech
         self.said, self.buzzes, self.shown, self._n, self._until = [], [], 0, itertools.count(1), 0.0
 
     def names(self, kind):
@@ -78,15 +79,22 @@ class Phone:
             self.new_small.notify()
 
     def say(self, text, language, _rate):
-        self.said.append((time.time(), language, text))
-        self._until = time.time() + 0.03 * len(text.split())     # ten times faster than speech
-        return next(self._n)
+        now, number = time.time(), next(self._n)
+        if self.said and self.adding:                            # a sentence after the others, as Android's voice does it
+            self.said[-1] = (*self.said[-1][:2], self.said[-1][2] + " " + text)
+        else:
+            self.said.append((now, language, text))
+        self.adding = True
+        self._until = max(now, self._until) + self.pace * len(text.split())
+        self.ends[number] = self._until
+        return number
 
-    def talking(self, _number):
-        return time.time() < self._until
+    def talking(self, number):
+        return time.time() < self.ends.get(number, 0.0)
 
     def hush(self):
-        self._until = 0.0
+        self._until, self.adding = 0.0, False
+        self.ends.clear()
 
     def hasHindiVoice(self):
         return self.hindi
@@ -191,6 +199,7 @@ class Session:
         self.sense.listening(False)
         self.sense.heard(question)
         self.until(lambda: (picture is not None and self.picture(picture)) or len(self.phone.said) > before, seconds)
+        time.sleep(0.05)                                       # an answer comes sentence by sentence
         return self.phone.said[before][2] if len(self.phone.said) > before else ""
 
     def __exit__(self, *_):

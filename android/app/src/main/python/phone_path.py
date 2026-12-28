@@ -19,6 +19,7 @@ HEAD_M = 1.85              # what hangs higher is no obstacle
 STICKS_OUT_M = 0.08        # lower than this is a carpet, a door sill or a measuring error...
 UNSURE = 0.035             # ...which grows by this for each metre
 FAR_M = 3.5
+OWN_FEET_M = 0.45          # lower things nearer than this are the user's own feet and legs
 STEP = 2                   # every second point of the depth picture is enough
 UPRIGHT = np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]])
 
@@ -32,6 +33,7 @@ class Way:
     wall = False
     corner = False         # it comes towards the user with a point, like the corner of a table
     box = None             # its place in the picture, as parts of width and height
+    free_m = None          # the nearest floor to be seen on the user's way
     floor = False          # the floor was seen, so the metres are measured and not only estimated
 
 
@@ -69,7 +71,7 @@ class Eyes:
             return None
         ahead, right, up = places
         self.scale = self.scale or TYPICAL * focal / depth.shape[1]
-        level = self._level(ahead, right, up)
+        level = self.level = self._level(ahead, right, up)
         floor = self._floor(ahead, right, up, level)
         if floor is not None:
             way.floor = True
@@ -82,13 +84,18 @@ class Eyes:
             scale = self.scale
             height = up * scale + self.camera_m
         ahead, right = ahead * scale, right * scale
-        self.ahead = ahead
+        self.ahead, self.right, self.height = ahead, right, height
         solid = (height > STICKS_OUT_M + UNSURE * ahead) & (height < HEAD_M) & (ahead > 0.15) & (ahead < FAR_M) & \
             (np.abs(right) < BODY_M)
         solid[:3] = solid[-2:] = False               # the model is often wrong along the edge of the picture
         solid[:, :2] = solid[:, -2:] = False
         if floor is None:                            # without the floor in view, low things can't be told from it
             solid &= height > 0.35
+        if floor is not None:
+            way_floor = (np.abs(height) < STICKS_OUT_M) & (np.abs(right) < BODY_M) & (ahead > 0)
+            if way_floor.sum() > 20:
+                way.free_m = float(np.percentile(ahead[way_floor], 3))
+            solid &= ~((ahead < OWN_FEET_M) & (height < 0.5))
         self._nearest(way, solid, ahead, right, height, focal / STEP, level)
         return way
 
@@ -102,6 +109,27 @@ class Eyes:
         part = self.ahead[int(max(0, y1 + dy) * h):int(np.ceil(min(1, y2 - dy) * h)),
                           int(max(0, x1 + dx) * w):int(np.ceil(min(1, x2 - dx) * w))]
         return float(np.percentile(part, 30)) if part.size else None
+
+    def edge(self, box, aside=0.6, low=0.3, high=1.15):
+        """The nearest part of a table top in a box (as in metres()), no further than [aside] from the user's way:
+        (metres ahead, metres to the right, does it end in a corner there), or None. Chairs before it and what stands on it are not taken for it."""
+        if self.ahead is None:
+            return None
+        h, w = self.ahead.shape
+        x1, y1, x2, y2 = box
+        place = np.s_[int(max(0, y1) * h):int(np.ceil(min(1, y2) * h)), int(max(0, x1) * w):int(np.ceil(min(1, x2) * w))]
+        ahead, right, height = self.ahead[place], self.right[place], self.height[place]
+        top = (height > low) & (height < high) & (ahead > 0.15) & (self.level[place] > 0.8)
+        if top.sum() < 12:
+            return None
+        tall = np.median(height[top])                            # how high this table is
+        top &= np.abs(height - tall) < 0.12
+        near = top & (np.abs(right) < aside)
+        if near.sum() < 8:
+            return None
+        first = np.percentile(ahead[near], 4)
+        tip = near & (ahead < first + 0.12)
+        return float(first), float(np.median(right[tip])), _pointed(ahead[top], right[top])
 
     @staticmethod
     def _level(ahead, right, up):
@@ -185,6 +213,7 @@ FEET_M = 1.4               # the same for low things, which are soon out of sigh
 CAREFUL_M = 2.0            # "Careful" while walking...
 LOW_M = 2.7                # ...and earlier for low things: the camera looks over them once they are nearer
 STEP_M = 0.65
+LOWEST_M = 0.21            # what seems lower than this is too often only a mark on the floor or a carpet
 AWAY_M = 0.5               # it must have been this much farther than the last warning before it is said again
 FREE_S = 1.5               # ...or the way was free this long
 STILL_S = 2.5              # no step for this long = the user stands
@@ -196,9 +225,9 @@ class Watch:
     """Makes warnings from Ways. One warning when something comes near, one when the next step would hit it."""
 
     def __init__(self):
-        self.seen = deque(maxlen=4)                 # (time, Way, steps, turned)
+        self.seen = deque(maxlen=6)                 # (time, Way, steps)
         self.warned, self.warned_m, self.warned_at = 0, 0.0, -1e9     # 0 nothing, 1 careful, 2 stop
-        self.free_since = None
+        self.free_since, self.missing = None, 0
         self.low = None                             # a low thing that will leave the picture: (metres, steps, turned, name, when)
         self.stopped = None                         # (steps, turned) at the last "stop"
         self.steps, self.walked_at = None, -1e9
@@ -216,10 +245,11 @@ class Watch:
             return feet
         if way is None:
             return None
-        self.seen.append((now, way))
+        self.seen.append((now, way, max(0, steps)))
+        self._gone(way, steps)
         # the last two or three pictures, also on a phone that needs a second for each
         lately = max(1.6, 2.2 * (now - self.seen[-2][0])) if len(self.seen) > 1 and now - self.seen[-2][0] < 2.5 else 1.6
-        near = [w.metres for t, w in self.seen if w.metres is not None and now - t < lately]
+        near = [w.metres for t, w, _ in self.seen if w.metres is not None and now - t < lately]
         if way.metres is None or len(near) < 2:
             self.metres = None
             if way.metres is None:
@@ -234,6 +264,8 @@ class Watch:
         if self.warned and metres > self.warned_m + AWAY_M:
             self.warned = 0
         is_low = way.floor and way.top < 0.5 and not way.wall
+        if is_low and not self._sure_of_low(way, now):
+            return None
         if is_low and metres < 3.2 and steps >= 0:
             sure = metres
             if self.low and abs(turned - self.low[2]) < 25:      # only its far end is in the picture: it is no farther
@@ -254,6 +286,33 @@ class Watch:
     def between(self, now, steps=-1, turned=0.0):
         """Between two pictures only the steps are counted: a low thing can be at the feet before the next one is measured."""
         return self._at_the_feet(steps, turned, now)
+
+    def again(self):
+        """What was warned about could not be said: it is new again."""
+        self.warned, self.warned_at = 0, -1e9
+
+    def _sure_of_low(self, way, now):
+        """Low things are where the depth model errs most: it must have been in the same place of the room for
+        a few pictures, whatever the user walked in between."""
+        if way.top < LOWEST_M:
+            return False
+        here = way.metres + max(0, self.steps) * STEP_M
+        looks = [(t, w.metres + s * STEP_M) for t, w, s in self.seen if w.metres is not None and w.floor and w.top < 0.6]
+        same = [t for t, at in looks if abs(at - here) < 0.55 and now - t < 3.5]
+        slow = len(self.seen) > 1 and now - self.seen[-2][0] > 0.8          # each picture took a second
+        return len(same) >= (2 if slow or way.top >= 0.35 else 3)
+
+    def _gone(self, way, steps):
+        """Is there free floor where the low thing should be? Then it was a mistake, or somebody took it away."""
+        if self.low is None or not way.floor or way.free_m is None:
+            return
+        left = self.low[0] - (steps - self.low[1]) * STEP_M
+        if left > way.free_m + 0.25 and (way.metres is None or way.metres > left + 0.8):
+            self.missing += 1
+            if self.missing >= 2:
+                self.low = None
+        else:
+            self.missing = 0
 
     def _at_the_feet(self, steps, turned, now):
         """A box on the floor is below the picture when the user is about to walk into it."""
@@ -278,7 +337,8 @@ class Watch:
         if way.wall and name not in ("door", "refrigerator", "person"):
             what = "wall"
         elif way.corner and (way.top > 0.55 or name in TABLES):
-            what = "table corner" if name is None or name in TABLES else f"corner of the {name}"
+            table = name in TABLES or name is None and 0.6 < way.top < 0.9
+            what = "table corner" if table else "sharp corner" if name is None else f"corner of the {name}"
         elif name:
             what = name
         elif way.top < 0.5 and way.floor:

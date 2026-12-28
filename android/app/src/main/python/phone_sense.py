@@ -34,6 +34,7 @@ import numpy as np
 
 import phone_announce
 import phone_corners
+import phone_talk
 import phone_find
 import phone_guardian
 import phone_hindi
@@ -69,6 +70,7 @@ RESTARTED = "Sense had a problem and is starting again. Please stop walking for 
 
 bridge = None
 _corners = phone_corners.Corners()
+_talk = phone_talk.Talk(lambda: bridge)
 _way = None                          # WayAhead, further down
 _stop = threading.Event()
 _running = threading.Lock()
@@ -129,6 +131,7 @@ def heard(text):
     """What the user said. Answered by SENSE's main loop, as on the computer."""
     p = _program()
     if p is not None:
+        _talk.asked()
         p.voice_queue.put(("text", as_sense_knows_it(text)))
     return p is not None
 
@@ -166,6 +169,7 @@ def run(phone, folder, focal_ratio=0.0):
     global bridge
     with _running:
         bridge = phone
+        _talk.reset()
         _stop.clear()
         prepare(folder, focal_ratio)
         while not _stop.is_set():
@@ -246,6 +250,13 @@ class Boxes:
             yield Boxes(row, None if self._ids is None else self._ids[i:i + 1])
 
 
+# In 645 photos of real rooms the object model saw cats and dogs in blankets, chairs and cushions, some with a score
+# of 0.8. A cat is never said. The others are rare at home and must be seen very clearly.
+SURE = {"cat": 9.0, "dog": 0.85, "suitcase": 0.7, "bench": 0.7, "bicycle": 0.6, "backpack": 0.6, "handbag": 0.6,
+        **{name: 9.0 for name in ("bird", "horse", "sheep", "elephant", "bear", "zebra", "giraffe", "airplane",
+                                  "train", "boat", "surfboard", "snowboard", "skis")}}
+
+
 class PhoneYOLO:
     """The part of ultralytics.YOLO that SENSE uses."""
 
@@ -270,6 +281,7 @@ class PhoneYOLO:
         rows = np.array(bridge.detect(self.kind, rgba, small.shape[1], small.shape[0], float(conf)),
                         np.float32).reshape(-1, 6)
         rows[:, :4] *= shrink
+        rows = rows[[row[4] >= SURE.get(self.names[int(row[5])], 0.0) for row in rows]]
         _look_for_corners(self, frame, rows)
         return rows if classes is None else rows[np.isin(rows[:, 5], classes)]
 
@@ -388,11 +400,27 @@ class WayAhead:
         if warning is None or time.time() - warning[0] > 1.5:
             return
         _, level, words = warning
+        if _talk.busy(program) and not _talk.cannot_wait("way:", words, self.walking()):
+            return                                     # it was felt, and is said after the answer
         notifier = program.notifier
         # the nearest thing in the way goes before every other warning that still waits
         notifier.pending = [p for p in notifier.pending if p[0] != program.P1 or p[3].startswith(("gas", "sos"))]
         self.said_at = time.time()
         notifier.push(program.P1, f"way:{self.looks}", words)
+
+    def walking(self):
+        """Did the user take a step just now? Also True on a phone that can't tell."""
+        watch = self.watch
+        return watch is None or watch.steps is None or watch.steps < 0 or time.time() - watch.walked_at < phone_path.STILL_S
+
+    def answered(self):
+        """SENSE has answered a question: a warning that had to wait is made again if it is still true."""
+        if self.watch is not None:
+            self.watch.again()
+
+    def edge(self, box):
+        """The nearest part of the table in this box: (metres ahead, metres to the right, is it a corner), or None."""
+        return self.eyes.edge(box) if self.works() else None
 
     def metres(self, box):
         """How far away the thing in this box is (parts of the picture), or None."""
@@ -413,9 +441,13 @@ def _look_for_corners(finder, frame, rows):
         _corners.saw(finder.names[int(kind)], score, box, now)
     if finder.kind == "objects":
         import distance
-        words = _corners.look(frame, distance.focal_px(frame.shape[1], focal_ratio=program.FOCAL_RATIO), _pose(), now)
+        words = _corners.look(frame, distance.focal_px(frame.shape[1], focal_ratio=program.FOCAL_RATIO), _pose(), now,
+                              _way.edge if _way.works() else None)
         if words and program.notifier.push(program.P1, "table corner:" + words[-10:], words):
             bridge.buzz(words.endswith("very close"))
+        elif words and _talk.busy(program):
+            bridge.buzz(words.endswith("very close"))
+            _corners.said_at = now - phone_corners.QUIET_S + 2.0         # said after the answer
 
 
 def _pose():
@@ -426,21 +458,6 @@ def _pose():
 _way = WayAhead()
 
 
-class Sentence:
-    """Looks like the `say` process: poll() is None while it is being spoken."""
-
-    def __init__(self, number):
-        self.number = number
-
-    def poll(self):
-        return None if bridge.talking(self.number) else 0
-
-    def terminate(self):
-        bridge.hush()
-
-    kill = terminate
-
-
 def _start_speech(argv, _popen=None):
     text = argv[-1]
     for old, new in LAPTOP_WORDS:
@@ -448,7 +465,7 @@ def _start_speech(argv, _popen=None):
     hindi = "-v" in argv and argv[argv.index("-v") + 1] == HINDI
     rate = float(argv[argv.index("-r") + 1]) / 190.0 if "-r" in argv else 1.0     # 190 words a minute is normal
     status["said"] = status["said"][-99:] + [text]
-    return Sentence(bridge.say(text, "hi" if hindi else "en", rate))
+    return _talk.start(text, "hi" if hindi else "en", rate)
 
 
 HINDI = "Lekha"                      # the name SENSE knows its Hindi voice by
@@ -527,8 +544,12 @@ def _wait_key(_ms=0):
     if not status["ready"]:
         _wait_key.learning = PatientLearning(program)
         _wait_key.at_home = AtHome(program)
-        _wait_key.announcer = phone_announce.Announcer(program, _way, _wait_key.at_home)
+        _wait_key.announcer = phone_announce.Announcer(program, _way, _wait_key.at_home, _talk)
         _way.start()
+    asking = _talk.busy(program)
+    if _wait_key.asking and not asking:
+        _way.answered()                                # what still stands in the way is said now
+    _wait_key.asking = asking
     _way.say(program)
     _wait_key.learning.look()
     _wait_key.at_home.look(time.time())
@@ -540,7 +561,7 @@ def _wait_key(_ms=0):
     return ord("q") if _stop.is_set() else 255
 
 
-_wait_key.phone_seen, _wait_key.at_home = 0.0, None
+_wait_key.phone_seen, _wait_key.at_home, _wait_key.asking = 0.0, None, False
 
 
 class AtHome:
@@ -639,15 +660,17 @@ class AtHome:
             p = self.p
             busy = (p.is_listening or not p.voice_queue.empty() or p.guide.active or p.enrolment is not None or p.is_speaking()
                     or p.ocr is not None and p.ocr.active or not p.notifier.safety_clear(1.0))
+            quiet = _talk.busy(p)
             if self.scan is not None:
                 words = self._looked(now, not busy)
                 if words:
                     p.speak(words)
-            elif not busy:
+            elif not busy and not quiet:
                 made, self.made = self.made, 0
                 words = self.home.say(now, made)
                 if words:
-                    p.speak(words)
+                    with _talk.saying("news"):
+                        p.speak(words)
         except Exception as e:  # noqa: BLE001  the warnings must go on
             traceback.print_exc()
             status["home_error"] = repr(e)
@@ -704,7 +727,7 @@ def _create_embedder(download=False):  # noqa: ARG001
 
 def _hindi_words():
     import multilingual_tts
-    multilingual_tts.NOUNS.update({"table corner": ("मेज़ का कोना", "table ka kona", "m"),
+    multilingual_tts.NOUNS.update({"table corner": ("मेज़ का कोना", "table ka kona", "m"), "sharp corner": ("नुकीला कोना", "nukila kona", "m"),
                                    "table edge": ("मेज़ का किनारा", "table ka kinara", "m"),
                                    "unknown person": ("अनजान व्यक्ति", "anjaan vyakti", "m")})
     for name, word in MORE_THINGS.items():                    # without a word the whole warning would be in English
@@ -802,6 +825,16 @@ def prepare(folder, focal_ratio=0.0):
 
     import guidance
     guidance.FindGuide = phone_find.PhoneFind
+    if not hasattr(phone_find.PhoneFind.poll, "news"):
+        poll = phone_find.PhoneFind.poll
+
+        def poll_news(self, *a, **k):
+            cue = poll(self, *a, **k)
+            if cue:
+                _talk.cue()                              # "a little left" is old by the time a warning is over
+            return cue
+        poll_news.news = True
+        phone_find.PhoneFind.poll = poll_news
     phone_find.PhoneFind.turned = staticmethod(lambda: bridge.turned())
     phone_find.PhoneFind.metres = staticmethod(_how_far)
 
@@ -826,7 +859,7 @@ def prepare(folder, focal_ratio=0.0):
 
     import platform_audio
     platform_audio.start_speech = _start_speech
-    platform_audio.stop_speech = lambda *a, **k: bridge.hush()
+    platform_audio.stop_speech = lambda *a, **k: _talk.hush()
     platform_audio.missing_hindi_notice = lambda *a: NO_HINDI
     platform_audio.ocr_unavailable_reply = lambda *a: NO_READING
     platform_audio.mic_guide_message = lambda *a: MIC_HELP
@@ -853,20 +886,43 @@ def prepare(folder, focal_ratio=0.0):
             return False                                 # on the way somewhere only the way and the dangers count
         if key.startswith(("near:", "approach:", "looming", "table corner")) and time.time() - _way.said_at < 3:
             return False                                 # the way was just said, and that was the nearest thing
-        if key.startswith("near:") and "a table " in text and time.time() - _corners.said_at < 4:
-            return False                                 # its corner was just said, which is more exact
+        if key.startswith("near:") and "a table " in text and (_way.works() or time.time() - _corners.said_at < 4):
+            return False                                 # phone_corners.py says it, with the measured distance of its edge
+        waits = priority == notifier.P1 and _asking() and not _talk.cannot_wait(key, text, _way.walking())
+        if waits and _way.works():                       # made again after the answer, if it is still true
+            if text.startswith("Careful") and not key.startswith("table corner"):
+                bridge.buzz(False)
+            return False
         if key.startswith("approach:") and key != "approach:something":
             # Things on a table: a phone in the hand is never still, so they seem to come closer again and again.
             # What SENSE has no name for (a car, for example) is still said as often as before.
             if time.time() - _approached.get(key, -1e9) < REPEAT_S:
                 return False
         taken = push(self, priority, key, text)
-        if taken and key.startswith("approach:"):
+        if taken and key.startswith("approach:") and not waits:
             _approached[key] = time.time()
         if taken and priority == notifier.P1 and not key.startswith(("table corner", "way:")) and text.startswith(("Stop", "Careful")):
             bridge.buzz(text.startswith("Stop"))
         return taken
     notifier.Notifier.push = push_and_buzz
+    tick = notifier.Notifier.tick
+
+    def tick_between(self, camera_moving=False, hold=False):
+        """While the user asks or SENSE answers, only what can't wait is said."""
+        asking, wait = _asking(), []
+        if asking:
+            wait = [p for p in self.pending if p[0] == notifier.P1 and not _talk.cannot_wait(p[3], p[4], _way.walking())]
+            self.pending = [p for p in self.pending if p not in wait]
+        with _talk.saying("warning" if any(p[0] == notifier.P1 for p in self.pending) else "news"):
+            said = tick(self, camera_moving=camera_moving, hold=hold or asking)
+        self.pending = sorted(self.pending + wait)
+        return said
+    notifier.Notifier.tick = tick_between
+
+
+def _asking():
+    program = _program()
+    return program is not None and _talk.busy(program)
 
 
 _approached = {}                     # "approach:laptop" -> when it was last said

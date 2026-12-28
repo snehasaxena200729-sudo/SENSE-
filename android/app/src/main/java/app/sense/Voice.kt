@@ -90,7 +90,8 @@ class Voice(private val context: Context) {
             this.language = language
         }
         tts.setSpeechRate(rate.toFloat().coerceIn(0.5f, 3f))
-        speaking[id] = SystemClock.elapsedRealtime() + 4000 + 150L * text.length    // if Android never answers
+        val before = maxOf(SystemClock.elapsedRealtime(), speaking.values.maxOrNull() ?: 0L)     // sentences wait for each other
+        speaking[id] = before + 4000 + 150L * text.length                           // if Android never answers
         val taken = try {
             tts.speak(text, TextToSpeech.QUEUE_ADD, null, id.toString())
         } catch (e: Exception) {
