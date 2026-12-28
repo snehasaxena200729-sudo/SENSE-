@@ -142,6 +142,10 @@ class Session:
     def __init__(self, phone, folder, lens=0.0):
         import phone_sense
         self.sense, self.phone = phone_sense, phone
+        if phone_sense._guardian is not None:                 # the page of the session before, whose folder is gone
+            phone_sense._guardian.shutdown()
+            phone_sense._guardian.server_close()
+            phone_sense._guardian = None
         phone_sense.status.update(ready=False, loops=0, said=[], error=None)
         self.thread = threading.Thread(target=phone_sense.run, args=(phone, folder, lens), daemon=True)
 
