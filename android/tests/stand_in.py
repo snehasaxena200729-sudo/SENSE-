@@ -30,7 +30,7 @@ NAMES = {"objects": [n for part in COCO.split("|") for n in ([part] if part in S
 
 class Phone:
     def __init__(self, detections=lambda kind, picture: [], hindi=True):
-        self.detections, self.hindi = detections, hindi
+        self.detections, self.hindi, self.depths = detections, hindi, None
         self.heading, self.walked, self.pings = float("nan"), 0, 0
         self.picture, self.new_picture = None, threading.Condition()
         self.small, self.new_small = None, threading.Condition()
@@ -45,6 +45,13 @@ class Phone:
         k = width / 720                                       # the tests give boxes for a picture 720 wide
         return [v for n, s, *box in self.detections(kind, picture) if s >= score
                 for v in (*(b * k for b in box), s, NAMES[kind].index(n))]
+
+    def depth(self, rgb):
+        """depths(picture 252 x 336, red green blue) gives metres, or None: this phone has no depth model."""
+        import numpy as np
+        if self.depths is None:
+            return []
+        return np.asarray(self.depths(np.frombuffer(rgb, np.uint8).reshape(336, 252, 3)), np.float32).ravel()
 
     def ahead(self, after, wait_ms):
         with self.new_small:

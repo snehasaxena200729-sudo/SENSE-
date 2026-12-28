@@ -9,6 +9,7 @@ from people import UNKNOWN
 
 WAY_DEG = 20.0             # what stands in the way
 WAY_M = 4.0
+FAR_M = 2.0                # not said soon after a warning about something nearer
 AGAIN_S = 30.0             # the same thing in the same place is not said again before this
 SAME_PLACE_DEG = 30.0
 BETWEEN_S = 3.0            # between two things in the way, so that a furnished room is not one long list
@@ -19,8 +20,8 @@ GONE_S = 8.0               # who was away this long is announced again
 
 
 class Announcer:
-    def __init__(self, program):
-        self.p = program
+    def __init__(self, program, way=None):
+        self.p, self.way = program, way             # way: phone_sense.WayAhead
         self.things = []           # (class, world angle, when it was said)
         self.last_thing = -1e9
         self.people = {}           # name -> last seen
@@ -47,6 +48,11 @@ class Announcer:
                     or p.ocr is not None and p.ocr.active or p.notifier.level == "quiet") \
             and now - p.notifier.last_spoken_at >= 0.8 and p.notifier.safety_clear(1.0)
 
+    def _measured(self, box):
+        """Metres from the depth picture, which is much nearer to the truth than the size of the box."""
+        w, h = self.p.frame_width, self.p.frame_height
+        return self.way and self.way.metres((box[0] / w, box[1] / h, box[2] / w, box[3] / h))
+
     def _where(self, box):
         angle = self.p.spatial.pixel_to_angle((box[0] + box[2]) / 2, self.p.frame_width)
         return angle, self.p.spatial.direction_phrase(angle)
@@ -57,7 +63,7 @@ class Announcer:
         near, coming = [], False
         for obj in self.p.coco_objects.visible(now):
             angle, where = self._where(obj.box)
-            metres = obj.current_distance(now)
+            metres = self._measured(obj.box) or obj.current_distance(now)
             if obj.cls == "person" or abs(angle) > WAY_DEG or \
                     not (obj.filled or metres is not None and metres <= WAY_M):
                 continue
@@ -73,6 +79,10 @@ class Announcer:
         if not near or now - self.last_thing < BETWEEN_S:
             return WAIT if coming else None
         metres, cls, where, world = min(near)
+        if self.way is not None:
+            in_the_way = self.way.watch.metres
+            if metres > FAR_M and now - self.way.said_at < 6 or in_the_way and metres > in_the_way + 0.8:
+                return None                              # first what is right in front, a chair 9 feet away can wait
         self.things.append((cls, world, now))
         self.last_thing = now
         name = "TV" if cls == "tv" else cls.capitalize()
@@ -121,6 +131,9 @@ class Announcer:
         return sentence
 
     def _metres(self, box, now):
+        measured = self._measured(box)
+        if measured:
+            return measured
         same = [o for o in self.p.coco_objects.visible(now) if o.cls == "person"
                 and abs((o.box[0] + o.box[2]) - (box[0] + box[2])) < 0.5 * (box[2] - box[0])]
         return same[0].current_distance(now) if same else None

@@ -16,6 +16,7 @@ sense_master.py expects a computer. This file gives it phone parts with the same
 
 Only on the phone: warnings about table corners (phone_corners.py), which need to know how the phone is tilted, and
 people and things in the way said at once, also while walking (phone_announce.py).
+whatever stands in the way, also walls and things without a name: phone_path.py, on a thread of its own.
 
 `bridge` is PhoneBridge.kt in the app, and a stand-in in the tests. Everything SENSE decides, says
 and remembers is therefore the same code as on the computer.
@@ -32,6 +33,7 @@ import types
 import numpy as np
 
 import phone_announce
+import phone_path
 import phone_corners
 
 VERSION = "8.4.0"                    # the Ultralytics interface this looks like
@@ -61,6 +63,7 @@ RESTARTED = "Sense had a problem and is starting again. Please stop walking for 
 
 bridge = None
 _corners = phone_corners.Corners()
+_way = None                          # WayAhead, further down
 _stop = threading.Event()
 _running = threading.Lock()
 status = {"loops": 0, "last_loop": 0.0, "said": [], "error": None, "ready": False}
@@ -167,7 +170,9 @@ class PhoneCamera:
             if picture is not None:
                 self.received += 1
                 self.frame_time = time.time() - picture.age()
-                return True, _upright(picture)
+                upright = _upright(picture)
+                _way.see(upright, self.frame_time)
+                return True, upright
             if time.time() >= end:
                 break
         return False, None
@@ -258,12 +263,103 @@ class PhoneYOLO:
         return done
 
 
+class WayAhead:
+    """Looks at the way with the depth model, on a thread of its own, a few times a second."""
+    W, H = 252, 336
+    REST = 0.6                       # of the time a look takes: the object model and the voice need the processor too
+
+    def __init__(self):
+        self._new, self._picture = threading.Event(), None
+        self.names = (0.0, [])       # what the object finder saw last: (time, [(name, score, box in parts of the picture)])
+        self.reset()
+
+    def reset(self):
+        self.eyes, self.watch = phone_path.Eyes(), phone_path.Watch()
+        self.warning, self.looks, self.ms, self.seen_at, self.said_at = None, 0, 0.0, -1e9, -1e9
+
+    def see(self, frame, when):
+        self._picture = (frame, when, _pose(), bridge.steps(), bridge.turned())
+        self._new.set()
+
+    def start(self):
+        self.reset()
+        threading.Thread(target=self._run, args=(self.watch,), name="way", daemon=True).start()
+
+    def _run(self, mine):
+        import cv2
+        try:
+            while self.watch is mine and not _stop.is_set():
+                if not self._new.wait(0.5):
+                    continue
+                self._new.clear()
+                frame, when, pose, steps, turned = self._picture
+                if _program() is None:
+                    continue
+                began = time.time()
+                small = cv2.cvtColor(cv2.resize(frame, (self.W, self.H), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
+                depth = np.array(bridge.depth(small.tobytes()), np.float32)
+                if depth.size != self.W * self.H:
+                    print("⚠️ No depth model: walls and things without a name are found by movement only.")
+                    return
+                import distance
+                focal = distance.focal_px(self.W, focal_ratio=_program().FOCAL_RATIO)
+                way = self.eyes.look(depth.reshape(self.H, self.W), focal, pose)
+                turned = 0.0 if turned != turned else turned
+                warning = self.watch.look(way, when, steps, turned, self._name(way))
+                self.seen_at, self.looks = time.time(), self.looks + 1
+                self.ms = 1000 * (self.seen_at - began)
+                if warning:
+                    bridge.buzz(warning[0] == 2)                 # felt at once; the words come with the next picture
+                    self.warning = (self.seen_at, *warning)
+                time.sleep(min(0.3, self.REST * (self.seen_at - began)))
+        except Exception as e:  # noqa: BLE001  the other warnings go on
+            traceback.print_exc()
+            status["way_error"] = repr(e)
+
+    def _name(self, way):
+        """What the object finder calls the thing in the way."""
+        when, things = self.names
+        if way is None or way.box is None or time.time() - when > 1.0:
+            return None
+        x1, y1, x2, y2 = way.box
+        size, best = max(1e-6, (x2 - x1) * (y2 - y1)), None
+        for name, score, box in things:
+            common = max(0.0, min(x2, box[2]) - max(x1, box[0])) * max(0.0, min(y2, box[3]) - max(y1, box[1]))
+            whole = (box[2] - box[0]) * (box[3] - box[1])
+            if score >= 0.35 and common >= 0.5 * size and whole < 8 * size and (best is None or whole < best[0]):
+                best = (whole, name)
+        return best and best[1]
+
+    def works(self):
+        return time.time() - self.seen_at < 1.5
+
+    def say(self, program):
+        """On SENSE's own thread, once for each picture."""
+        warning, self.warning = self.warning, None
+        if warning is None or time.time() - warning[0] > 1.5:
+            return
+        _, level, words = warning
+        notifier = program.notifier
+        # the nearest thing in the way goes before every other warning that still waits
+        notifier.pending = [p for p in notifier.pending if p[0] != program.P1 or p[3].startswith(("gas", "sos"))]
+        self.said_at = time.time()
+        notifier.push(program.P1, f"way:{self.looks}", words)
+
+    def metres(self, box):
+        """How far away the thing in this box is (parts of the picture), or None."""
+        return self.eyes.metres(box) if self.works() else None
+
+
 def _look_for_corners(finder, frame, rows):
     """Both finders know tables. The corner is looked for after the finder that runs on every picture."""
     program = _program()
     if program is None:
         return
     now = time.time()
+    if finder.kind == "objects":
+        h, w = frame.shape[:2]
+        _way.names = (now, [(finder.names[int(kind)], score, (x1 / w, y1 / h, x2 / w, y2 / h))
+                            for x1, y1, x2, y2, score, kind in rows.tolist()])
     for *box, score, kind in rows.tolist():
         _corners.saw(finder.names[int(kind)], score, box, now)
     if finder.kind == "objects":
@@ -276,6 +372,9 @@ def _look_for_corners(finder, frame, rows):
 def _pose():
     pose = np.array(bridge.pose(), np.float64)
     return pose if pose.size == 9 else None
+
+
+_way = WayAhead()
 
 
 class Sentence:
@@ -378,7 +477,9 @@ def _wait_key(_ms=0):
     program = sys.modules.get("sense_master")
     if not status["ready"]:
         _wait_key.learning = PatientLearning(program)
-        _wait_key.announcer = phone_announce.Announcer(program)
+        _wait_key.announcer = phone_announce.Announcer(program, _way)
+        _way.start()
+    _way.say(program)
     _wait_key.learning.look()
     _wait_key.announcer.look(time.time())
     if time.time() - _wait_key.phone_seen > 5:         # this phone is the one payments are handed to
@@ -564,6 +665,8 @@ def prepare(folder, focal_ratio=0.0):
     def push_and_buzz(self, priority, key, text):
         if " is here, " in text:
             return False                                 # phone_announce.py says it, and sooner
+        if key.startswith(("near:", "approach:", "looming", "table corner")) and time.time() - _way.said_at < 3:
+            return False                                 # the way was just said, and that was the nearest thing
         if key.startswith("near:") and "a table " in text and time.time() - _corners.said_at < 4:
             return False                                 # its corner was just said, which is more exact
         if key.startswith("approach:") and key != "approach:something":
@@ -574,7 +677,7 @@ def prepare(folder, focal_ratio=0.0):
         taken = push(self, priority, key, text)
         if taken and key.startswith("approach:"):
             _approached[key] = time.time()
-        if taken and priority == notifier.P1 and not key.startswith("table corner") and text.startswith(("Stop", "Careful")):
+        if taken and priority == notifier.P1 and not key.startswith(("table corner", "way:")) and text.startswith(("Stop", "Careful")):
             bridge.buzz(text.startswith("Stop"))
         return taken
     notifier.Notifier.push = push_and_buzz

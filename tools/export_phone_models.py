@@ -1,13 +1,15 @@
 """
 tools/export_phone_models.py - the models the Android app carries, and the pictures its tests use.
 
-    pip install ultralytics onnx onnxslim onnxruntime "litert-torch>=0.11.0" piper-tts
+    pip install ultralytics onnx onnxslim onnxruntime transformers "litert-torch>=0.11.0" piper-tts
     python tools/export_phone_models.py
 
 Writes to android/app/src/main/assets/ (not in git, made again by the GitHub build):
     yolov8s.onnx, coco.txt          objects, for ONNX Runtime, any picture size
     yolov8s.tflite, trial.png       the same for the graphics chip, and a photo to try it with
     yolov8n-oiv7.onnx, oiv7.txt     doors, stairs and other parts of a room
+    way.onnx                        how far away each point of a picture is (Depth Anything V2 small, indoor metres,
+                                    Apache 2.0), for walls and everything SENSE has no name for
     face and room models            the same files SENSE downloads on a computer
     eng.traineddata                 Tesseract's English
     speech/                         speech recognition: Silero VAD (MIT) for pauses, and the word pieces of the English
@@ -149,6 +151,70 @@ def whole_numbers(model, to, photos):
                     activation_type=QuantType.QUInt8, weight_type=QuantType.QInt8, nodes_to_exclude=exact)
 
 
+DEPTH = FACE + "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf/resolve/8078d68a9c75a972131914f6afd0c1723be0da7f/"
+DEPTH_SHA = "e990eb82fbf11b05b7813261196a2b841bdcf5a05f64396724a8987fa90504a3"
+DEPTH_W, DEPTH_H = 252, 336
+
+
+def depth_model(tmp, to):
+    """The depth model for one picture size, its weights in 8 bit numbers: 99 -> 27 MB. On 645 rooms of NYU Depth V2 its
+    distances are as good as the original's (81 instead of 80 millimetres wrong for each metre)."""
+    import numpy as np
+    import onnx
+    import torch
+    from onnx import helper, numpy_helper
+    from onnxruntime.quantization import QuantType, quantize_dynamic
+    from transformers import DepthAnythingForDepthEstimation
+    folder = os.path.join(tmp, "depth")
+    fetch(os.path.join(folder, "model.safetensors"), DEPTH + "model.safetensors", DEPTH_SHA)
+    urllib.request.urlretrieve(DEPTH + "config.json", os.path.join(folder, "config.json"))
+    model, loaded = DepthAnythingForDepthEstimation.from_pretrained(folder, output_loading_info=True)
+    if any(loaded.values()):
+        raise SystemExit(f"the depth model did not load completely: {loaded}")
+
+    class Metres(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.model = model.eval()
+
+        def forward(self, picture):
+            return self.model(pixel_values=picture).predicted_depth
+    whole, part = os.path.join(tmp, "whole.onnx"), os.path.join(tmp, "part.onnx")
+    torch.onnx.export(Metres(), (torch.zeros(1, 3, DEPTH_H, DEPTH_W),), whole, input_names=["picture"],
+                      output_names=["metres"], opset_version=17, dynamo=False)
+    quantize_dynamic(whole, part, weight_type=QuantType.QInt8, op_types_to_quantize=["MatMul"], per_channel=True)
+    # The convolutions calculate as before, only their weights are stored small and unpacked when the model is loaded
+    small = onnx.load(part)
+    graph, unpack = small.graph, []
+    weights = {i.name: i for i in graph.initializer}
+    for node in graph.node:
+        weight = weights.pop(node.input[1], None) if node.op_type in ("Conv", "ConvTranspose") else None
+        if weight is None or weight.data_type != onnx.TensorProto.FLOAT:
+            continue
+        a, axis, name = numpy_helper.to_array(weight), int(node.op_type != "Conv"), weight.name
+        scale = np.maximum(np.abs(a).max(axis=tuple(k for k in range(a.ndim) if k != axis)), 1e-9) / 127
+        whole_numbers = np.clip(np.round(a / scale.reshape([-1 if k == axis else 1 for k in range(a.ndim)])), -127, 127)
+        graph.initializer.remove(weight)
+        graph.initializer.extend(numpy_helper.from_array(v, name + end) for v, end in (
+            (whole_numbers.astype(np.int8), "_q"), (scale.astype(np.float32), "_s"), (np.zeros(len(scale), np.int8), "_z")))
+        unpack.append(helper.make_node("DequantizeLinear", [name + "_q", name + "_s", name + "_z"], [name], axis=axis))
+    for node in unpack:
+        graph.node.insert(0, node)
+    onnx.save(small, to)
+
+
+def depth_example(model, photo):
+    """What the depth model says about a photo, for the app's test: the photo and the metres of its points."""
+    import cv2
+    import numpy as np
+    import onnxruntime
+    picture = cv2.resize(cv2.imread(photo), (DEPTH_W, DEPTH_H), interpolation=cv2.INTER_AREA)
+    cv2.imwrite(os.path.join(TEST_ASSETS, "depth.png"), picture)
+    x = (picture[..., ::-1].astype(np.float32) / 255 - (0.485, 0.456, 0.406)) / (0.229, 0.224, 0.225)
+    metres = onnxruntime.InferenceSession(model).run(None, {"picture": x.transpose(2, 0, 1)[None].astype(np.float32)})[0]
+    metres.astype("<f4").tofile(os.path.join(TEST_ASSETS, "depth.f32"))
+
+
 def camera_pictures(people):
     """What the phone's camera would see in the tests: two people, a street, a medicine and a shop's UPI code."""
     import cv2
@@ -206,6 +272,9 @@ def main():
             with open(os.path.join(ASSETS, classes), "w", encoding="utf-8") as f:
                 f.write("\n".join(model.names[i] for i in range(len(model.names))) + "\n")
 
+        way = os.path.join(ASSETS, "way.onnx")
+        depth_model(tmp, way)
+        depth_example(way, str(PHOTOS / "bus.jpg"))
     photo = cv2.resize(cv2.imread(str(PHOTOS / "bus.jpg")), (W, H), interpolation=cv2.INTER_AREA)
     model = YOLO(os.path.join(ROOT, "yolov8s.pt"))
     found = model.predict(photo, imgsz=(H, W), conf=SCORE, verbose=False)[0].boxes

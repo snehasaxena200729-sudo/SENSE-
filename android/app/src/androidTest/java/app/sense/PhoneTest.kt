@@ -96,6 +96,26 @@ class PhoneTest {
         }
     }
 
+    /** The distances are the ones the model gives on a computer. */
+    @Test fun measuresHowFarThingsAre() {
+        val photo = picture("depth.png")
+        val rgb = ByteArray(3 * Depth.WIDTH * Depth.HEIGHT)
+        for (y in 0 until Depth.HEIGHT) for (x in 0 until Depth.WIDTH) {
+            val c = photo.getPixel(x, y)
+            for (k in 0 until 3) rgb[3 * (y * Depth.WIDTH + x) + k] = (c shr (16 - 8 * k)).toByte()
+        }
+        val want = ByteBuffer.wrap(tests.context.assets.open("depth.f32").readBytes()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        Depth(Files.model(app, "way.onnx")).use { depth ->
+            val found = depth.look(rgb)
+            assertEquals(want.remaining(), found.size)
+            val wrong = found.indices.map { abs(found[it] - want.get(it)) / want.get(it) }.sorted()
+            assertTrue("half of the points are ${wrong[wrong.size / 2]} off", wrong[wrong.size / 2] < 0.05)
+            val start = SystemClock.elapsedRealtime()
+            repeat(5) { depth.look(rgb) }
+            Log.i("Sense", "one look at the way: ${(SystemClock.elapsedRealtime() - start) / 5} ms")
+        }
+    }
+
     /** The quick way for a picture that has the model's size already gives the model the same numbers. */
     @Test fun quickPictureWorkIsTheSame() {
         val names = Files.names(app, "coco.txt")

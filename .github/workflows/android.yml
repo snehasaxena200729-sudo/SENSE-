@@ -34,7 +34,7 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr fonts-dejavu-core > /dev/null
           pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
-          pip install -q ultralytics onnx onnxslim lap pillow piper-tts onnxruntime onnx_ir "litert-torch>=0.11.0"
+          pip install -q ultralytics onnx onnxslim lap pillow piper-tts onnxruntime onnx_ir transformers "litert-torch>=0.11.0"
           python tools/export_phone_models.py
           mkdir photos && cp "$(python -c 'from ultralytics.utils import ASSETS; print(ASSETS)')"/*.jpg photos/
       - uses: actions/setup-python@v7       # the Python version inside the app
@@ -74,7 +74,7 @@ jobs:
           cp installer/build/outputs/apk/debug/installer-debug.apk "$RUNNER_TEMP/SENSE-installer.apk"
           ls -la "$RUNNER_TEMP"/*.apk; sha256sum "$RUNNER_TEMP"/*.apk
           unzip -v "$app" | awk '$1 > 900000 {print $1, $3, $8}' | sort -rn
-          [ "$(stat -c %s "$app")" -lt 215000000 ]            # small enough for a phone's browser
+          [ "$(stat -c %s "$app")" -lt 245000000 ]            # small enough for a phone's browser
           # The file itself must carry this signature, or the next version can't be installed over it
           signer=$("$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "$app")
           echo "$signer"

@@ -27,7 +27,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "1.3.$versionCode"
+        versionName = "1.4.$versionCode"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // arm64-v8a = phones. The CI emulator is a PC, so it adds x86_64.
         ndk { abiFilters += (findProperty("abis") as String? ?: "arm64-v8a").split(",") }

@@ -83,6 +83,20 @@ class PhoneBridge(private val context: Context, val voice: Voice, private val mo
         return found
     }
 
+    /** Metres to each point of a small picture (Depth.kt). Empty when this phone can't run the model. */
+    fun depth(rgb: ByteArray): FloatArray = synchronized(depthLock) {
+        if (closed) return FloatArray(0)
+        try {
+            (depth ?: Depth(Files.model(context, "way.onnx")).also { depth = it }).look(rgb)
+        } catch (e: Exception) {
+            Log.e("Sense", "depth", e)
+            FloatArray(0)
+        }
+    }
+    private val depthLock = Any()
+    private var depth: Depth? = null
+    private var closed = false
+
     /** How often objects were looked for, and how long that took together. */
     @Volatile var searched = 0
         private set
@@ -251,6 +265,11 @@ class PhoneBridge(private val context: Context, val voice: Voice, private val mo
 
     override fun close() {
         finders.values.forEach { it.close() }
+        synchronized(depthLock) {
+            closed = true
+            depth?.close()
+            depth = null
+        }
         synchronized(reading) {
             reader?.recycle()
             reader = null

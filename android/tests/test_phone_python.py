@@ -257,6 +257,39 @@ class SenseOnThePhone(unittest.TestCase):
         self.assertEqual(multilingual_tts.translate("Chair in front of you, about 7 feet away.", "hindi"),
                          "आपके सामने कुर्सी है, लगभग 7 फ़ुट दूर।")
 
+    def test_walls_and_boxes_from_the_depth_picture(self):
+        """Things SENSE has no name for, and the nearest one first. test_path.py checks the measuring itself."""
+        import test_path
+        chair = []
+        phone = stand_in.Phone(lambda kind, _p: list(chair) if kind == "objects" else [])
+        upright = test_path.tilt(0, 0)
+        phone.pose = lambda: list(upright.ravel())
+        self.at, self.boxes = 0.0, []
+        phone.depths = lambda _picture: test_path.depth(self.boxes, self.at, upright) / 0.5 / 0.9
+        with tempfile.TemporaryDirectory() as folder, stand_in.Session(phone, folder, lens=1.0) as s:
+            def go(boxes, start, seconds, speed=0.8):
+                n, begin, self.boxes = len(phone.said), time.time(), boxes
+                while time.time() - begin < seconds:
+                    self.at = start + speed * (time.time() - begin)
+                    phone.walked += max(0, int(self.at / 0.65) - getattr(self, "step", 0))
+                    self.step = int(self.at / 0.65)
+                    s.picture(shaken(room()))
+                    time.sleep(0.05)
+                return phone.texts()[n:]
+            self.assertEqual([t for t in go([], 0, 3) if t.startswith(("Careful", "Stop"))], [])
+            wall = go([(-9, 9, 4, 5, 0, 3)], 0, 4.4)
+            self.assertRegex(" ".join(wall), r"Careful, wall \d feet ahead.*Stop\. Wall right in front of you")
+            self.assertIn(True, phone.buzzes)
+            go([], 0, 3)
+            box = go([(-0.15, 0.15, 4, 4.3, 0, 0.25)], 0, 4.4)
+            self.assertRegex(" ".join(box), r"Careful, something low on the floor \d+ feet ahead.*Stop\.")
+            go([], 0, 3)
+            chair.append(("chair", 0.9, 290, 380, 430, 610))           # farther away, behind the box
+            both = go([(-0.15, 0.15, 2, 2.3, 0, 0.25), (-0.5, 0.5, 3.2, 3.8, 0, 0.9)], 0, 3, speed=0)
+            self.assertRegex(both[0], "something low", both)
+            self.assertNotIn("Chair", " ".join(both))
+            self.assertIsNone(s.sense.status.get("way_error"))
+
     def test_a_wall_ahead_while_the_object_model_is_slow(self):
         """1 metre a second towards a wall. The object model takes 0.25 s a picture, as on a hot phone."""
         def slow(_kind, _picture):
