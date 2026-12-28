@@ -2,8 +2,10 @@
 
     python -m unittest test_talk
 """
+import queue
 import tempfile
 import time
+import types
 import unittest
 
 import stand_in
@@ -55,8 +57,25 @@ class Talk(unittest.TestCase):
             self.speak("Stop. Wall right in front of you")
         self.assertEqual(self.phone.texts()[-1], "Stop. Wall right in front of you")
 
+    def test_an_instruction_on_the_way_is_said_again(self):
+        with self.talk.saying("way"):
+            self.speak("Turn left at the fridge.")
+        program = types.SimpleNamespace(is_listening=False, voice_queue=queue.Queue())
+        self.assertFalse(self.talk.busy(program))      # but it does not hold back other warnings
+        with self.talk.saying("warning"):
+            self.speak("Stop. Chair right in front of you.")
+        self.assertEqual(self.phone.texts()[-1], "Stop. Chair right in front of you. Turn left at the fridge.")
+
+    def test_close(self):
+        for text, close in (("Careful, a bottle in front of you, about 9 feet away", False), ("Careful, chair 5 feet ahead", True),
+                            ("Careful, a chair in front of you, about 4 to 6 feet away", True), ("Careful, a bed, very close", True)):
+            self.assertEqual(phone_talk.is_close(text), close, text)
+
     def test_what_cannot_wait(self):
-        for key, text, walking, now in (("seen:stairs", "Stairs in front of you", False, True), ("door", "Door ahead", False, True),
+        for key, text, walking, now in (("seen:stairs", "Stairs in front of you", False, True), ("seen:door", "Door detected very close in front of you, less than about 4 feet away", False, True),
+                                        ("seen:door", "Door detected approximately 5 feet in front of you", False, True),
+                                        ("seen:door", "Door detected approximately 12 feet in front of you", False, False),
+                                        ("seen:door", "Door detected in front of you, but I cannot estimate its distance reliably", False, False),
                                         ("gas:on", "The stove is on", False, True), ("way:", "Stop. Chair right in front of you", True, True),
                                         ("way:", "Stop. Chair right in front of you", False, False),
                                         ("approach:bottle", "Careful, a bottle right in front of you", True, False)):
@@ -86,6 +105,22 @@ class InSense(unittest.TestCase):
             self.assertTrue(s.until(lambda: s.picture(blank) or not p.is_speaking(), 40))
             p.notifier.push(p.P1, "approach:bottle", "Careful, a bottle right in front of you")
             self.assertTrue(s.until(lambda: s.picture(blank) or "bottle right" in phone.texts()[-1], 3), phone.texts())
+
+    def test_on_the_way_only_what_is_close(self):
+        phone = stand_in.Phone()
+        with tempfile.TemporaryDirectory() as folder, stand_in.Session(phone, folder) as s:
+            p, leading = s.program, s.sense._leading
+            s.sense._leading = lambda: True
+            try:
+                for priority, key, text, said in (
+                        (p.P2, "keys:changed", "Your keys moved", False),
+                        (p.P1, "approach:bottle", "Careful, a bottle in front of you, about 9 feet away", False),
+                        (p.P1, "seen:door", "Door detected approximately 12 feet in front of you", False),
+                        (p.P1, "near:coco:1", "Careful, a chair in front of you, about 4 to 5 feet away", True),
+                        (p.P1, "seen:stairs", "Stairs in front of you", True)):
+                    self.assertEqual(bool(p.notifier.push(priority, key, text)), said, text)
+            finally:
+                s.sense._leading = leading
 
     def test_no_cat(self):
         seen = [("cat", 0.95, 200, 300, 520, 900), ("dog", 0.7, 200, 300, 520, 900), ("suitcase", 0.6, 200, 300, 520, 900)]

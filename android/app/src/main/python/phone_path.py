@@ -211,6 +211,7 @@ TABLES = ("dining table", "table", "coffee table", "desk")
 STOP_M = 1.15              # "Stop": the next step or the one after
 FEET_M = 1.4               # the same for low things, which are soon out of sight
 CAREFUL_M = 2.0            # "Careful" while walking...
+LED_M, LED_LOW_M = 1.7, 2.1  # "Careful" while SENSE leads the user somewhere: only what is close
 LOW_M = 2.7                # ...and earlier for low things: the camera looks over them once they are nearer
 STEP_M = 0.65
 SMALL_M = 0.21             # what seems lower than this is often only a mark on the floor or a carpet, but can be a small
@@ -233,6 +234,7 @@ class Watch:
         self.low = None                             # a low thing that will leave the picture: (metres, steps, turned, name, when)
         self.stopped = None                         # (steps, turned) at the last "stop"
         self.steps, self.walked_at = None, -1e9
+        self.close_only = False                     # SENSE leads the user somewhere
         self.metres = None                          # what stands in the way now, for the other announcements
 
     def look(self, way, now, steps=-1, turned=0.0, name=None):
@@ -275,10 +277,11 @@ class Watch:
                 sure = min(metres, max(0.3, self.low[0] - (steps - self.low[1]) * STEP_M) + 0.3)
                 name = name or self.low[3]
             self.low = (sure, steps, turned, name, now)
+        low_m, careful_m = (LED_LOW_M, LED_M) if self.close_only else (LOW_M, CAREFUL_M)
         if small:
-            level = 1 if metres <= LOW_M and walking else 0       # too unsure for "stop"
+            level = 1 if metres <= low_m and walking else 0       # too unsure for "stop"
         else:
-            level = 2 if metres <= (FEET_M if is_low else STOP_M) else 1 if metres <= (LOW_M if is_low else CAREFUL_M) and walking else 0
+            level = 2 if metres <= (FEET_M if is_low else STOP_M) else 1 if metres <= (low_m if is_low else careful_m) and walking else 0
         again = level == 2 and self.warned == 2 and now - self.warned_at > AGAIN_S and self.walked_at > self.warned_at
         if level <= self.warned and not again:
             return None

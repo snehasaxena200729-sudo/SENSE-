@@ -359,6 +359,7 @@ class WayAhead:
                 focal = distance.focal_px(self.W, focal_ratio=program.FOCAL_RATIO)
                 way = self.eyes.look(depth.reshape(self.H, self.W), focal, pose)
                 turned = 0.0 if turned != turned else turned
+                mine.close_only = _leading()
                 self._warn(mine.look(way, when, steps, turned, self._name(way)))
                 self.seen_at, self.looks = time.time(), self.looks + 1
                 self.ms = 1000 * (self.seen_at - began)
@@ -669,7 +670,7 @@ class AtHome:
                 made, self.made = self.made, 0
                 words = self.home.say(now, made)
                 if words:
-                    with _talk.saying("news"):
+                    with _talk.saying("way" if self.leading else "news"):
                         p.speak(words)
         except Exception as e:  # noqa: BLE001  the warnings must go on
             traceback.print_exc()
@@ -882,14 +883,15 @@ def prepare(folder, focal_ratio=0.0):
     def push_and_buzz(self, priority, key, text):
         if " is here, " in text:
             return False                                 # phone_announce.py says it, and sooner
-        if priority == notifier.P3 and _wait_key.at_home is not None and _wait_key.at_home.leading:
-            return False                                 # on the way somewhere only the way and the dangers count
+        if _leading() and (priority != notifier.P1 or not (
+                _talk.cannot_wait(key, text, True) or phone_talk.is_close(text))):
+            return False                                 # on the way somewhere only the way and close dangers count
         if key.startswith(("near:", "approach:", "looming", "table corner")) and time.time() - _way.said_at < 3:
             return False                                 # the way was just said, and that was the nearest thing
         if key.startswith("near:") and "a table " in text and (_way.works() or time.time() - _corners.said_at < 4):
             return False                                 # phone_corners.py says it, with the measured distance of its edge
         waits = priority == notifier.P1 and _asking() and not _talk.cannot_wait(key, text, _way.walking())
-        if waits and _way.works():                       # made again after the answer, if it is still true
+        if waits and _way.works() and "door" not in text.lower():                       # made again after the answer, if it is still true
             if text.startswith("Careful") and not key.startswith("table corner"):
                 bridge.buzz(False)
             return False
@@ -918,6 +920,11 @@ def prepare(folder, focal_ratio=0.0):
         self.pending = sorted(self.pending + wait)
         return said
     notifier.Notifier.tick = tick_between
+
+
+def _leading():
+    home = _wait_key.at_home
+    return home is not None and home.leading
 
 
 def _asking():

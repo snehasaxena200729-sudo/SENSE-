@@ -1,9 +1,12 @@
 """An answer is spoken to its end.
 
 On a computer every warning cuts off what SENSE is saying, and the rest of the answer is lost. On the phone, while the
-user asks something and while SENSE answers, only what can't wait may come in between: stairs, doors, gas, an emergency,
-and "Stop" while the user walks. SENSE then goes on with the sentence that was cut off. Every other warning is only felt
+user asks something and while SENSE answers, only what can't wait may come in between: stairs, a close door, gas, an
+emergency, and "Stop" while the user walks. SENSE then goes on with the sentence that was cut off. Every other warning is only felt
 (the phone vibrates) and is said after the answer, if it is still true then.
+
+While SENSE leads the user somewhere, only dangers and what is close is said, and an instruction that a warning cut off
+is said again after it.
 
 An answer is given to the voice sentence by sentence, so SENSE knows how far it came.
 """
@@ -12,11 +15,26 @@ import threading
 import time
 from contextlib import contextmanager
 
-NO_WAIT = re.compile(r"\b(stairs?|staircase|escalator|door|gas|fire|smoke|emergency)\b", re.I)
+NO_WAIT = re.compile(r"\b(stairs?|staircase|escalator|gas|fire|smoke|emergency)\b", re.I)
+DOOR = re.compile(r"\bdoor\b", re.I)
+CLOSE = re.compile(r"\b(very close|within arm|right in front)\b", re.I)
+FEET = re.compile(r"(\d+)(?: to (\d+))? (?:feet|foot)")
+CLOSE_FEET = 6
 SENTENCE = re.compile(r"(?<=[.!?।])(?<!\bRs\.)(?<!\bDr\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bMrs\.)\s+")
 SHORT = 12                 # letters: shorter pieces stay with the next one
 THINKS_S = 6.0             # this long after a question SENSE stays quiet for its answer
 ASKED_S = 60.0             # what is said this long after a question belongs to the answer
+
+
+def is_close(text):
+    """Does a warning say that something is close? True also when it says no distance at all, except for doors."""
+    if CLOSE.search(text):
+        return True
+    feet = FEET.search(text)
+    if feet is None:
+        return not DOOR.search(text)
+    low, high = float(feet[1]), float(feet[2] or feet[1])
+    return (low + high) / 2 <= CLOSE_FEET
 
 
 def sentences(text):
@@ -60,7 +78,7 @@ class Talk:
 
     @contextmanager
     def saying(self, kind):
-        """kind: "warning" (goes on with the answer it cuts off) or "news" (nobody asked for it)."""
+        """kind: "warning" (goes on with what it cuts off), "way" (an instruction on the way) or "news"."""
         self._kind.now = kind
         try:
             yield
@@ -89,14 +107,15 @@ class Talk:
 
     @staticmethod
     def cannot_wait(key, text, walking):
-        return key.startswith(("gas", "sos")) or bool(NO_WAIT.search(text)) or walking and text.startswith("Stop")
+        return key.startswith(("gas", "sos")) or bool(NO_WAIT.search(text)) or \
+            bool(DOOR.search(text)) and is_close(text) or walking and text.startswith("Stop")
 
     def hush(self):
         spoken, self.now = self.now, None
         self.rest = None
-        if spoken and spoken.kind == "answer" and self._is() == "warning":
+        if spoken and spoken.kind in ("answer", "way") and self._is() == "warning":
             left = spoken.left()
-            self.rest = (left, spoken.voice, spoken.asked) if left else None
+            self.rest = (left, spoken.voice, spoken.asked, spoken.kind) if left else None
         self.bridge().hush()
 
     def start(self, text, language, rate):
@@ -105,7 +124,7 @@ class Talk:
             kind = "news"
         self.cue_at = -1e9
         say = self.bridge().say
-        if kind == "answer":
+        if kind in ("answer", "way"):
             parts = [(say(part, *voice), part, False) for part in sentences(text)]
         else:
             parts = [(say(text, *voice), text, True)]
@@ -113,9 +132,8 @@ class Talk:
         if asked:
             self.answered = True
         if kind == "warning" and rest:               # then on with the answer
-            left, voice, asked = rest
+            left, voice, asked, kind = rest
             parts += [(say(part, *voice), part, False) for part in left]
-            kind = "answer"
         self.now = Spoken(self, parts, kind, voice)
         self.now.asked = asked
         return self.now

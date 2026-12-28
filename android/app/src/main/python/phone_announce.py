@@ -67,6 +67,8 @@ class Announcer:
     # ---------------------------------------------------------------- things in the way
     def _thing(self, now):
         self.things = [t for t in self.things if now - t[2] < AGAIN_S]
+        if self.home and self.home.leading and self.way is not None and self.way.works():
+            return WAIT                                  # on the way somewhere only close dangers count: phone_path.py
         near, coming = [], False
         for obj in self.p.coco_objects.visible(now):
             angle, where = self._where(obj.box)
