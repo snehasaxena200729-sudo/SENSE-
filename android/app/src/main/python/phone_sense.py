@@ -154,6 +154,7 @@ def run(phone, folder, focal_ratio=0.0):
                 status["error"] = repr(e)
                 traceback.print_exc()
             status["ready"] = False
+            _way.end()
             if not _stop.is_set():
                 bridge.say(RESTARTED, "en", 1.0)
                 _stop.wait(3.0)
@@ -277,6 +278,8 @@ class WayAhead:
         self.names = (0.0, [])       # what the object finder saw last: (time, [(name, score, box in parts of the picture)])
         self.reset()
 
+    thread = None
+
     def reset(self):
         self.eyes, self.watch = phone_path.Eyes(), phone_path.Watch()
         self.warning, self.looks, self.ms, self.seen_at, self.said_at = None, 0, 0.0, -1e9, -1e9
@@ -287,7 +290,16 @@ class WayAhead:
 
     def start(self):
         self.reset()
-        threading.Thread(target=self._run, args=(self.watch,), name="way", daemon=True).start()
+        self.thread = threading.Thread(target=self._run, args=(self.watch,), name="way", daemon=True)
+        self.thread.start()
+
+    def end(self):
+        """SENSE stops: the last look may finish first."""
+        self.watch = None
+        self._new.set()
+        if self.thread is not None:
+            self.thread.join(3)
+        self.thread = None
 
     def _run(self, mine):
         import cv2
@@ -309,13 +321,14 @@ class WayAhead:
                 focal = distance.focal_px(self.W, focal_ratio=_program().FOCAL_RATIO)
                 way = self.eyes.look(depth.reshape(self.H, self.W), focal, pose)
                 turned = 0.0 if turned != turned else turned
-                warning = self.watch.look(way, when, steps, turned, self._name(way))
+                warning = mine.look(way, when, steps, turned, self._name(way))
                 self.seen_at, self.looks = time.time(), self.looks + 1
                 self.ms = 1000 * (self.seen_at - began)
                 if warning:
                     bridge.buzz(warning[0] == 2)                 # felt at once; the words come with the next picture
                     self.warning = (self.seen_at, *warning)
-                time.sleep(min(0.3, self.REST * (self.seen_at - began)))
+                took = self.seen_at - began
+                time.sleep(self.REST * took if took < 0.3 else min(1.0, took))      # a slow phone: half of the time
         except Exception as e:  # noqa: BLE001  the other warnings go on
             traceback.print_exc()
             status["way_error"] = repr(e)
