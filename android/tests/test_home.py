@@ -81,6 +81,9 @@ class World:
             out.append((str(self.rng.choice(["couch", "tv", "bed"])), None, self.rng.uniform(-25, 25), self.rng.uniform(1, 4)))
         return out
 
+    def _free(self, x, y):
+        return self.home.me.off_the_way(np.array([[x, y]]))[0] < 2.2
+
     def tick(self, turn=0.0, walk=False):
         """A quarter of a second. Returns what SENSE says."""
         self.now += LOOK_S
@@ -90,11 +93,15 @@ class World:
             self.part += 1.7 * LOOK_S
             if self.part >= 1:
                 self.part -= 1
-                self.made += 1
                 r = math.radians(self.facing + self.rng.normal(0, 4))
                 x, y = self.x + self.stride * math.sin(r), self.y + self.stride * math.cos(r)
-                if self.home.me.off_the_way(np.array([[x, y]]))[0] < 2.2:           # else: a wall
+                if self._free(x, y):
+                    self.made += 1
                     self.x, self.y = x, y
+                else:                                                # a wall: SENSE says stop, and they turn along it
+                    side = next((a for a in (20, -20, 40, -40, 60, -60, 90, -90) if self._free(
+                        self.x + math.sin(math.radians(self.facing + a)), self.y + math.cos(math.radians(self.facing + a)))), 0)
+                    self.facing += side
         with self.clock():
             things = self.sees()
             self.home.seen_now = (self.now, [(n, o, 0, 0) for n, o, _, _ in things])

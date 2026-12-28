@@ -93,6 +93,13 @@ def _arrived(m, lang):
     return f"आप {p} पहुँच गए हैं" if _ix(lang) == 0 else f"Aap {p} pahunch gaye hain"
 
 
+def _you_are(m, lang):
+    p, near = place(m["place"], lang), m["near"] and place(m["near"], lang)
+    if _ix(lang) == 0:
+        return f"आप {p} में हैं" + (f", {near} के पास" if near else "")
+    return f"Aap {p} mein hain" + (f", {near} ke paas" if near else "")
+
+
 def _okay(m, lang):
     return ("ठीक है, " if _ix(lang) == 0 else "Theek hai, ") + place(m["place"], lang)
 
@@ -110,6 +117,7 @@ PATTERNS = (
     (r"^walk straight about (?P<n>\d+) steps?(?:, to the door of (?P<door>.+))?$", _walk),
     (r"^i take you to (?P<place>.+), about (?P<n>\d+) steps$", _take),
     (r"^you have arrived at (?P<place>.+)$", _arrived),
+    (r"^you are in (?P<place>(?:the|your) .+?)(?:, near (?P<near>.+))?$", _you_are),
     (r"^okay, (?P<place>(?:the|your) .+)$", _okay),
     (r"^first stand with your back to (?P<place>.+), and stand still$", _back),
 )

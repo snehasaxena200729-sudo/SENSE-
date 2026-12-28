@@ -22,6 +22,8 @@ import numpy as np
 STEP_M = 0.65
 GUESSES = 700
 SURE = 0.6                 # this share of the guesses close together = known
+START_SURE, START_MARKS, START_S = 0.85, 5, 3.0            # before leading somebody: this sure, from so many sightings, this long
+LOST = 0.5
 WALK_WIDTH = 1.7           # steps to each side of the map's walks where people walk
 # the object finder's word for the furniture on the map, by a word in its name there
 SEEN_AS = (("sofa", "couch"), ("bed", "bed"), ("tv", "tv"), ("fridge", "refrigerator"), ("washroom", "toilet"),
@@ -614,8 +616,11 @@ class Home:
             if self.wanted is None:
                 return None
             goal, since = self.wanted
-            if self.me.known():
-                self.wanted = None
+            if self.me.sure < START_SURE or self.me.marks < START_MARKS:
+                self.sure_since = None
+            self.sure_since = self.sure_since or (now if self.me.sure >= START_SURE and self.me.marks >= START_MARKS else None)
+            if self.sure_since and now - self.sure_since >= START_S:
+                self.wanted = self.sure_since = None
                 return self._start(goal, now, found=True)
             if now - since > 180:
                 self.wanted = None
@@ -628,7 +633,7 @@ class Home:
                 return "I still can't tell where we are. Turn slowly, or double tap and say where you are, for example: I am at the main gate."
             return None
         guide = self.guide
-        if self.me.sure < 0.35 and not guide.stand:
+        if self.me.sure < LOST and not guide.stand:
             self.guide, self.wanted, self.asked_at = None, (guide.goal, now), now
             return "I am not sure where we are any more. Please stand still and turn slowly, so that I can look around."
         words = guide.step(now, self.turned, made)
@@ -825,7 +830,7 @@ class Home:
         if self._just_told():
             self.guide.stand = self.told_at[1:]
         n = max(1, round(self.guide.left() * self.stride))
-        words = ("Now I know where we are. " if found else "") + f"I take you to {goal.words}, about {n} steps."
+        words = (f"Now I know where we are. {self._where_am_i()} " if found else "") + f"I take you to {goal.words}, about {n} steps."
         first = self.guide.step(now, self.turned, 0)
         return words + (" " + first if first and first not in ("arrived", "gave up") else "")
 
@@ -891,6 +896,7 @@ class Home:
 
     seen_now = (-1e9, [])
     said_room = ("", -1e9)
+    sure_since = None
     said_name = None                                                     # of two places side by side, the one the user named
 
     def now_seen(self):

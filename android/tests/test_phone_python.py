@@ -337,7 +337,7 @@ class SenseOnThePhone(unittest.TestCase):
         for words in ("Careful, something low on the floor 7 feet ahead, a little to the left.", "Stop. Wall right in front of you.",
                       "Stop. Something low at your feet.", "Careful, table corner 4 feet ahead.", "Turn halfway to your right.",
                       "I take you to the kitchen, about 12 steps. Walk straight about 4 steps, to the door of the kitchen.",
-                      "You have arrived at the kitchen."):
+                      "You have arrived at the kitchen.", "Now I know where we are. You are in the hall, near the sofa."):
             for language in ("hindi", "hinglish"):
                 self.assertIsNotNone(multilingual_tts.translate(words, language), words)
 
