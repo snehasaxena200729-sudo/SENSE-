@@ -17,11 +17,17 @@ concurrency:
 
 jobs:
   build:
-    name: build and test on Android ${{ matrix.android }}
+    name: ${{ matrix.phone }}, Android ${{ matrix.android }}
     strategy:
       fail-fast: false
       matrix:
-        include: [{android: 14, api: 34}, {android: 16, api: 36}]
+        # the screens of the phones SENSE is used on, with every Android version they can have
+        include:
+          - {phone: Galaxy S23 FE, android: 13, api: 33, screen: 1080x2340, density: 450}
+          - {phone: Galaxy S23 FE, android: 14, api: 34, screen: 1080x2340, density: 450}
+          - {phone: Galaxy S23 FE, android: 15, api: 35, screen: 1080x2340, density: 450}
+          - {phone: Galaxy S23 FE, android: 16, api: 36, screen: 1080x2340, density: 450}
+          - {phone: iQOO Z10, android: 16, api: 36, screen: 1080x2392, density: 440}
     runs-on: ubuntu-latest
     timeout-minutes: 100
     steps:
@@ -106,11 +112,11 @@ jobs:
           disk-size: 8000M
           working-directory: android
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back virtualscene
-          script: bash tests/on_emulator.sh ${{ matrix.api }}
+          script: bash tests/on_emulator.sh ${{ matrix.api }} ${{ matrix.screen }} ${{ matrix.density }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: test-report-android-${{ matrix.android }}
+          name: test-report-${{ matrix.phone }}-android-${{ matrix.android }}
           path: |
             android/logcat.txt
             android/app/build/reports/androidTests/

@@ -5,7 +5,7 @@ APP=app.sense.phone
 adb logcat -G 16M
 adb logcat -c
 failed=0
-adb shell wm size 1080x2392; adb shell wm density 440           # the screen of an iQOO Z10
+adb shell wm size "$2"; adb shell wm density "$3"           # the screen of the phone, see android.yml
 ./gradlew --no-daemon -Pabis=x86_64 :app:connectedDebugAndroidTest || failed=1
 log > logcat.txt
 tail -n 400 logcat.txt
@@ -74,7 +74,14 @@ if [ $bad = 0 ]; then echo "OK: 60 of 60 cold starts"; else echo "FAILED: $bad o
 
 echo "== the phone's file, installed over the app that is there"
 if ! adb shell getprop ro.product.cpu.abilist | grep -q arm64; then echo "this emulator takes no phone files"
-elif adb install -r "$RUNNER_TEMP/SENSE.apk"; then echo "OK: the phone's file installs over another build"
+elif adb install -r "$RUNNER_TEMP/SENSE.apk"; then
+  echo "OK: the phone's file installs over another build"
+  # The emulator translates the phone's processor code, which is slow and not the same as a phone: only told, no failure
+  adb shell am force-stop $APP; adb logcat -c
+  adb shell am start -W -n $APP/app.sense.HomeActivity > /dev/null
+  for _ in $(seq 1 60); do [ "$(seen "[1-9] pictures a second")" -gt 1 ] && break; sleep 3; done
+  if [ "$(seen "[1-9] pictures a second")" -gt 1 ]; then echo "OK: the phone's own file runs (translated)"
+  else echo "NOTE: the phone's own file did not run on the translated processor"; adb logcat -d -s Sense AndroidRuntime DEBUG | tail -n 25; fi
 else echo "FAILED: the phone's file does not install over another build"; failed=1; fi
 
 if [ "$1" = 36 ]; then
