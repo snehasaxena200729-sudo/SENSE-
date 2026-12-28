@@ -44,6 +44,7 @@ sleep 15
 need "pictures a second" $((before + 1)) "SENSE goes on with the screen off"
 [ "$(seen " 0.0 pictures a second")" -gt $((zero + 1)) ] && { echo "FAILED: no pictures with the screen off"; failed=1; }
 adb shell input keyevent KEYCODE_WAKEUP
+sleep 5                                                    # a slow machine needs a moment to show the app again
 old=$(adb shell pidof $APP)
 adb shell run-as $APP kill -9 "$old"
 sleep 40

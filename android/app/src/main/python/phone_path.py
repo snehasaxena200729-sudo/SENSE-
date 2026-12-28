@@ -213,7 +213,9 @@ FEET_M = 1.4               # the same for low things, which are soon out of sigh
 CAREFUL_M = 2.0            # "Careful" while walking...
 LOW_M = 2.7                # ...and earlier for low things: the camera looks over them once they are nearer
 STEP_M = 0.65
-LOWEST_M = 0.21            # what seems lower than this is too often only a mark on the floor or a carpet
+SMALL_M = 0.21             # what seems lower than this is often only a mark on the floor or a carpet, but can be a small
+                           # box: it must look as high each time, and SENSE says "maybe"
+LOWEST_M = 0.11
 AWAY_M = 0.5               # it must have been this much farther than the last warning before it is said again
 FREE_S = 1.5               # ...or the way was free this long
 STILL_S = 2.5              # no step for this long = the user stands
@@ -264,15 +266,19 @@ class Watch:
         if self.warned and metres > self.warned_m + AWAY_M:
             self.warned = 0
         is_low = way.floor and way.top < 0.5 and not way.wall
-        if is_low and not self._sure_of_low(way, now):
+        sure_low, small = self._low(way, now) if is_low else (True, False)
+        if not sure_low:
             return None
-        if is_low and metres < 3.2 and steps >= 0:
+        if is_low and not small and metres < 3.2 and steps >= 0:
             sure = metres
             if self.low and abs(turned - self.low[2]) < 25:      # only its far end is in the picture: it is no farther
                 sure = min(metres, max(0.3, self.low[0] - (steps - self.low[1]) * STEP_M) + 0.3)
                 name = name or self.low[3]
             self.low = (sure, steps, turned, name, now)
-        level = 2 if metres <= (FEET_M if is_low else STOP_M) else 1 if metres <= (LOW_M if is_low else CAREFUL_M) and walking else 0
+        if small:
+            level = 1 if metres <= LOW_M and walking else 0       # too unsure for "stop"
+        else:
+            level = 2 if metres <= (FEET_M if is_low else STOP_M) else 1 if metres <= (LOW_M if is_low else CAREFUL_M) and walking else 0
         again = level == 2 and self.warned == 2 and now - self.warned_at > AGAIN_S and self.walked_at > self.warned_at
         if level <= self.warned and not again:
             return None
@@ -281,7 +287,7 @@ class Watch:
         self.warned, self.warned_m, self.warned_at = level, metres, now
         if level == 2:
             self.stopped = (steps, turned)
-        return level, self._words(level, way, metres, name)
+        return level, self._words(level, way, metres, name, small)
 
     def between(self, now, steps=-1, turned=0.0):
         """Between two pictures only the steps are counted: a low thing can be at the feet before the next one is measured."""
@@ -291,16 +297,17 @@ class Watch:
         """What was warned about could not be said: it is new again."""
         self.warned, self.warned_at = 0, -1e9
 
-    def _sure_of_low(self, way, now):
-        """Low things are where the depth model errs most: it must have been in the same place of the room for
-        a few pictures, whatever the user walked in between."""
-        if way.top < LOWEST_M:
-            return False
+    def _low(self, way, now):
+        """(is it really there, is it a small one). Low things are where the depth model errs most: they must have been
+        in the same place of the room for a few pictures, whatever the user walked in between."""
         here = way.metres + max(0, self.steps) * STEP_M
-        looks = [(t, w.metres + s * STEP_M) for t, w, s in self.seen if w.metres is not None and w.floor and w.top < 0.6]
-        same = [t for t, at in looks if abs(at - here) < 0.55 and now - t < 3.5]
+        same = [w.top for t, w, s in self.seen if w.metres is not None and w.floor and w.top < 0.6
+                and abs(w.metres + s * STEP_M - here) < 0.55 and now - t < 4.0]
         slow = len(self.seen) > 1 and now - self.seen[-2][0] > 0.8          # each picture took a second
-        return len(same) >= (2 if slow or way.top >= 0.35 else 3)
+        top = float(np.median(same)) if same else way.top
+        if top < SMALL_M:                                                   # each time about as high
+            return top >= LOWEST_M and len(same) >= 3 and np.ptp(same) < 0.12, True
+        return len(same) >= (2 if slow or top >= 0.35 else 3), False
 
     def _gone(self, way, steps):
         """Is there free floor where the low thing should be? Then it was a mistake, or somebody took it away."""
@@ -333,7 +340,7 @@ class Watch:
         return 2, f"Stop. {(name or 'something low').capitalize()} at your feet"
 
     @staticmethod
-    def _words(level, way, metres, name):
+    def _words(level, way, metres, name, small=False):
         if way.wall and name not in ("door", "refrigerator", "person"):
             what = "wall"
         elif way.corner and (way.top > 0.55 or name in TABLES):
@@ -342,7 +349,7 @@ class Watch:
         elif name:
             what = name
         elif way.top < 0.5 and way.floor:
-            what = "something low on the floor"
+            what = "something low on the floor" if not small else "maybe something small on the floor"
         elif way.under > 0.9:
             what = "something at chest height" if way.under < 1.3 else "something at head height"
         else:

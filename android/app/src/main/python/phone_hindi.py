@@ -3,6 +3,7 @@ import re
 
 SIDE = {"right": ("दाईं", "daayin"), "left": ("बाईं", "baayin")}
 WHAT = {"wall": ("दीवार", "deewar", "f"), "something": ("कुछ", "kuch", "m"),
+        "maybe something small on the floor": ("फ़र्श पर शायद कोई छोटी चीज़", "farsh par shayad koi chhoti cheez", "f"),
         "something low on the floor": ("फ़र्श पर कोई नीची चीज़", "farsh par koi neechi cheez", "f"),
         "something low": ("कोई नीची चीज़", "koi neechi cheez", "f"),
         "something at chest height": ("छाती की ऊँचाई पर कुछ", "chhaati ki oonchai par kuch", "m"),

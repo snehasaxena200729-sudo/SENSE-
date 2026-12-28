@@ -304,6 +304,10 @@ class PhoneTest {
         }
         assertFalse("SENSE did not stop", run.isAlive)
 
+        // one reading test counts Python's threads: those of the SENSE that just stopped must be gone
+        val threads = Python.getInstance().getModule("threading")
+        until(10) { threads.callAttr("active_count").toInt() <= 1 }
+
         // SENSE's reading tests, now with this phone's Tesseract
         val report = Python.getInstance().getModule("sense_phone").run { callAttr("run_tests", get("READING_TESTS")) }.toString()
         Log.i(TAG, report)

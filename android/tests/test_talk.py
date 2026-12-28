@@ -108,10 +108,18 @@ class Low(unittest.TestCase):
 
     def test_one_or_two_mistakes_say_nothing(self):
         watch, said = phone_path.Watch(), []
-        for i, w in enumerate([self.way(1.3), self.way(1.3)] + [self.way(None)] * 5 + [self.way(1.2, 0.15)] * 6):
+        for i, w in enumerate([self.way(1.3), self.way(1.3)] + [self.way(None)] * 5):
             said.append(watch.look(w, i * 0.4, steps=i // 2))
         self.assertEqual([x for x in said if x], [])
         self.assertIsNone(watch.low)
+
+    def test_a_small_box_is_a_maybe(self):
+        """Lower than 20 cm: said when it is there each time, but never "stop"."""
+        watch, said = phone_path.Watch(), []
+        for i in range(8):
+            said.append(watch.look(self.way(2.6 - 0.16 * i, 0.16 + 0.02 * (i % 2)), i * 0.4, steps=i // 4 + 1))
+        self.assertEqual([x[0] for x in said if x], [1])
+        self.assertIn("maybe something small on the floor", [x for x in said if x][0][1])
 
     def test_taken_away(self):
         """Seen, but then there is only floor in its place: no "at your feet"."""
