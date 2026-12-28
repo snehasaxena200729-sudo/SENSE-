@@ -150,7 +150,7 @@ class Whereabouts:
 
     def set_ways(self, more):
         """more: learned ways {(a, b): ...} that the map does not have."""
-        pairs = {tuple(sorted((a, b))) for a in self.plan.adj for b, _, _ in self.plan.adj[a]} | set(more)
+        pairs = sorted({tuple(sorted((a, b))) for a in self.plan.adj for b, _, _ in self.plan.adj[a]} | set(more))
         p = self.plan.pos
         self.a = np.array([p[a] for a, b in pairs], float)
         self.b = np.array([p[b] for a, b in pairs], float)
@@ -198,7 +198,10 @@ class Whereabouts:
         off = self.off_the_way(self.xy)
         self._weigh(np.where(off < WALK_WIDTH, 1.0, np.exp(-((off - WALK_WIDTH) / 0.7) ** 2)) + 0.02)
 
+    compass = None                                           # what it said last
+
     def compass_says(self, turn, off=40.0):
+        self.compass = turn
         self._weigh(np.exp(-(wrap(self.turn - turn) / off) ** 2 / 2) + 0.15)
 
     def sees(self, places, bearing, steps, turned):
@@ -223,7 +226,11 @@ class Whereabouts:
             self.xy = self.xy[keep] + self.rng.normal(0, 0.15, (GUESSES, 2))
             self.turn = self.turn[keep] + self.rng.normal(0, 1.5, GUESSES)
             lost = self.rng.random(GUESSES) < 0.03           # a few look elsewhere, should all others be wrong
-            self.xy[lost], self.turn[lost] = self._spread(int(lost.sum())), self.rng.uniform(-180, 180, int(lost.sum()))
+            n = int(lost.sum())
+            self.xy[lost], self.turn[lost] = self._spread(n), self.rng.uniform(-180, 180, n)
+            if self.compass is not None:                     # most of them look the way the compass says
+                by = lost & (self.rng.random(GUESSES) < 0.7)
+                self.turn[by] = self.compass + self.rng.normal(0, 30, int(by.sum()))
             self.w = np.full(GUESSES, 1 / GUESSES)
         self._agree()
 
@@ -482,6 +489,7 @@ class Home:
         self.guide, self.wanted, self.asked_at, self.which = None, None, -1e9, None
         self.saved_at = self.compass_at = -1e9
         self.looks, self.trail, self.told_at = {}, None, None
+        self.fits = {}                                                # furniture: (when it was seen last, where the map has it?)
         self._learned_ways()
         at, x, y = (self.known.value(k) for k in ("at", "x", "y"))
         self.me.everywhere((x, y) if at and time.time() - at < 12 * 3600 else None, self._compass())
@@ -610,6 +618,20 @@ class Home:
             if places:
                 self.looks[key] = now
                 self.me.sees(places, bearing, metres / STEP_M, turned)
+                x, y, turn = self.me.best
+                r, far = math.radians(turn + turned + bearing), metres / STEP_M
+                at = x + far * math.sin(r), y + far * math.cos(r)
+                # does it stand where the map has it? What was learned doesn't count: that would confirm itself
+                on_map = [p[1:] for p in self.on_the_map(name)]
+                self.fits[name] = now, bool(on_map) and min(math.dist(at, p) for p in on_map) < 2.5 + 0.15 * far
+
+    def _others_fit(self, name, now):
+        """Furniture is only learned while other furniture stands where the map says. Otherwise SENSE itself may be at the
+        wrong place, would learn the thing there, and would then believe that it is right."""
+        lately = [fits for other, (at, fits) in self.fits.items() if other != name and now - at < self.LATELY_S]
+        return sum(lately) >= self.OTHERS and sum(lately) > 2 * (len(lately) - sum(lately))
+
+    LATELY_S, OTHERS = 40.0, 2
 
     def _learn(self, now, things, turned, made):
         x, y, turn = self.me.best
@@ -621,7 +643,9 @@ class Home:
                 continue
             r, far = math.radians(turn + turned + bearing), metres / STEP_M
             at = x + far * math.sin(r), y + far * math.cos(r)
-            self.known.seen(own or name, *at, now, fixed=name in FIXED and not own)
+            fixed = name in FIXED and not own
+            if not fixed or self._others_fit(name, now):
+                self.known.seen(own or name, *at, now, fixed=fixed)
         # something that should stand in the middle of the picture and doesn't was moved away
         if self.me.sure > 0.8 and self.way_ahead.works():
             for i, name, kind, sx, sy, *_ in self.known.spots(kind="thing", known=False):
