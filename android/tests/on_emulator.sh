@@ -46,7 +46,9 @@ need "pictures a second" $((before + 1)) "SENSE goes on with the screen off"
 adb shell input keyevent KEYCODE_WAKEUP
 sleep 5                                                    # a slow machine needs a moment to show the app again
 old=$(adb shell pidof $APP)
-adb shell run-as $APP kill -9 "$old"
+if ! adb shell run-as $APP kill -9 "$old"; then              # Android 13 does not let an app's own shell do it
+  adb root; adb wait-for-device; adb shell kill -9 "$old"; adb unroot; adb wait-for-device
+fi
 sleep 40
 new=$(adb shell pidof $APP)
 log | grep -v python.stdout | tail -n 60
@@ -76,12 +78,7 @@ echo "== the phone's file, installed over the app that is there"
 if ! adb shell getprop ro.product.cpu.abilist | grep -q arm64; then echo "this emulator takes no phone files"
 elif adb install -r "$RUNNER_TEMP/SENSE.apk"; then
   echo "OK: the phone's file installs over another build"
-  # The emulator translates the phone's processor code, which is slow and not the same as a phone: only told, no failure
-  adb shell am force-stop $APP; adb logcat -c
-  adb shell am start -W -n $APP/app.sense.HomeActivity > /dev/null
-  for _ in $(seq 1 60); do [ "$(seen "[1-9] pictures a second")" -gt 1 ] && break; sleep 3; done
-  if [ "$(seen "[1-9] pictures a second")" -gt 1 ]; then echo "OK: the phone's own file runs (translated)"
-  else echo "NOTE: the phone's own file did not run on the translated processor"; adb logcat -d -s Sense AndroidRuntime DEBUG | tail -n 25; fi
+  # it can't be started here: the emulator's translation of the phone's processor code stops in ONNX Runtime
 else echo "FAILED: the phone's file does not install over another build"; failed=1; fi
 
 if [ "$1" = 36 ]; then

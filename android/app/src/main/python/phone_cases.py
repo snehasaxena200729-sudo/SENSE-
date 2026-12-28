@@ -323,6 +323,10 @@ def questions(count, first=0, wait_s=1500):
                         answer(phone_sense.as_sense_knows_it(text))
                     except Exception as e:  # noqa: BLE001
                         said.append(f"CRASHED {e!r}")
+                    qa = getattr(program, "qa", None)
+                    if not said and qa is not None and qa.held is not None:      # said as soon as a warning is over
+                        said.append(qa.held[0])
+                        qa.held = None
                     if not re.search(right, " ".join(said).lower()) or "CRASHED" in " ".join(said):
                         wrong.append(f"question {n}: {text!r}. Said: {said}")
         finally:
