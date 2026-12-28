@@ -338,9 +338,9 @@ class PhoneTest {
         Thread.sleep(3000)
         val loops = service.state().getInt("loops")
         val pictures = service.bridge!!.pictures
-        Thread.sleep(5000)
-        assertTrue("stopped behind another app", service.state().getInt("loops") > loops + 5 &&
-            service.bridge!!.pictures > pictures + 5)
+        // a busy test machine looks at less than one picture a second
+        assertTrue("stopped behind another app", until(20) { service.state().getInt("loops") > loops + 5 &&
+            service.bridge!!.pictures > pictures + 5 })
 
         val guardian = tests.startActivitySync(Intent(app, GuardianActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as GuardianActivity
