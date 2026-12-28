@@ -328,7 +328,7 @@ class WayAhead:
                     bridge.buzz(warning[0] == 2)                 # felt at once; the words come with the next picture
                     self.warning = (self.seen_at, *warning)
                 took = self.seen_at - began
-                time.sleep(self.REST * took if took < 0.3 else min(1.0, took))      # a slow phone: half of the time
+                time.sleep(self.REST * took if took < 0.3 else min(2.0, 1.5 * took))      # a slow phone: the voice and the object model go on
         except Exception as e:  # noqa: BLE001  the other warnings go on
             traceback.print_exc()
             status["way_error"] = repr(e)
