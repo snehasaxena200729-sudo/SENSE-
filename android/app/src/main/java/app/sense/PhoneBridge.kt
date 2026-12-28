@@ -141,7 +141,7 @@ class PhoneBridge(private val context: Context, val voice: Voice, private val mo
         private set
 
     /** From the camera's thread, the only one that touches [filling] outside the lock. */
-    fun camera(rgba: ByteBuffer, width: Int, height: Int, rowStride: Int, rotation: Int) {
+    @Synchronized fun camera(rgba: ByteBuffer, width: Int, height: Int, rowStride: Int, rotation: Int) {
         val p = filling
         rgba.rewind()
         val size = rowStride * height
@@ -161,6 +161,9 @@ class PhoneBridge(private val context: Context, val voice: Voice, private val mo
             lock.notifyAll()
         }
     }
+
+    /** Set by the tests: only their pictures count, not the emulator's camera. */
+    @Volatile var testPictures = false
 
     private val aheadLock = Object()
     @Volatile private var ahead: Ahead? = null

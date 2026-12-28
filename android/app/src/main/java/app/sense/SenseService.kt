@@ -159,7 +159,7 @@ class SenseService : LifecycleService() {
                 pictures.setAnalyzer(camera) { image ->
                     image.use {
                         val plane = image.planes[0]
-                        bridge?.camera(plane.buffer, image.width, image.height, plane.rowStride,
+                        bridge?.takeUnless { it.testPictures }?.camera(plane.buffer, image.width, image.height, plane.rowStride,
                             image.imageInfo.rotationDegrees)
                     }
                 }

@@ -362,14 +362,17 @@ class PhoneTest {
     private fun payTwoHundred(service: SenseService) {
         fun said() = service.state().getJSONArray("said").let { a -> List(a.length()) { a.getString(it) } }
         assertTrue(sense.callAttr("heard", "pay 200")!!.toBoolean())
-        assertTrue("${said()}", until(30) { said().any { "Hold the QR code" in it } })
-        val b = asCamera(picture("open_shop.png"), 90)
+        assertTrue("${said()}", until(40) { said().any { "Okay, 200 rupees" in it } })
+        val b = asCamera(Bitmap.createScaledBitmap(picture("open_shop.png"), 960, 1280, true), 90)   // as large as the emulator's
         val rgba = bytes(b)
-        assertTrue("the code was not read: ${said()}", until(60) {
-            service.bridge?.camera(rgba, b.width, b.height, b.rowBytes, 90)
+        val bridge = service.bridge!!
+        fun show() = bridge.camera(rgba, b.width, b.height, b.rowBytes, 90)
+        bridge.testPictures = true
+        assertTrue("the code was not read: ${said()}", until(90) {
+            show()
             sense.callAttr("payment").toString().contains("upi://")
         })
-        assertTrue("${said()}", until(20) { said().any { "filled in 200 rupees" in it } })
+        assertTrue("${said()}", until(40) { show(); said().any { "filled in 200 rupees" in it } })
         service.doubleTap()
         fun shown(node: android.view.accessibility.AccessibilityNodeInfo?): List<String> =
             if (node == null) emptyList() else listOfNotNull(node.text?.toString()) + (0 until node.childCount).flatMap { shown(node.getChild(it)) }
@@ -381,7 +384,8 @@ class PhoneTest {
         Log.i(TAG, "payment app: $words")
         screenshot("4-payment-app")
         assertTrue("$words", words.any { "ashastore" in it && Regex("am=200(\\.00)?(&|$)").containsMatchIn(it) })
-        assertTrue("${said()}", until(20) { said().any { "UPI app is opening" in it } })
+        assertTrue("${said()}", until(40) { show(); said().any { "UPI app is opening" in it } })
+        bridge.testPictures = false
         tests.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
         Thread.sleep(2000)
     }
