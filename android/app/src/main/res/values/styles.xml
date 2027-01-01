@@ -4,6 +4,11 @@
         <item name="android:windowBackground">@color/paper</item>
         <item name="colorAccent">@color/clay</item>
     </style>
+    <!-- dark from the first moment, so the golden eye does not come after a white flash -->
+    <style name="Sense.Opening">
+        <item name="android:windowBackground">@color/night</item>
+    </style>
+    <color name="night">#140a07</color>
     <color name="paper">#fdf9f1</color>
     <color name="clay">#c8693f</color>
     <color name="marigold">#f3bd55</color>

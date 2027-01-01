@@ -4,11 +4,11 @@
     <string name="open_sense">Start SENSE</string>
     <string name="guardian">Guardian</string>
     <string name="phone_check">Check this phone</string>
-    <string name="starts_itself">SENSE starts by itself in a few seconds</string>
-    <string name="tap_to_start">Tap the big circle to start SENSE</string>
+    <string name="starts_itself">Or wait. It starts by itself in a few seconds.</string>
+    <string name="tap_to_start">Touch the eye to start</string>
     <string name="welcome">Welcome to SENSE. It starts by itself in a few seconds. The guardian button is at the bottom of the screen.</string>
     <string name="asks_permission">Your phone now asks if SENSE may use the camera, the microphone and count steps. Please allow each one, or ask someone to help you once.</string>
-    <string name="needs_camera">SENSE can not warn you without the camera. Tap the big circle in the middle and allow the camera.</string>
+    <string name="needs_camera">SENSE can not warn you without the camera. Tap the middle of the screen and allow the camera.</string>
     <string name="starting">Starting SENSE. One moment.</string>
     <string name="speech_ready">I can now understand your questions without the internet.</string>
     <string name="running">SENSE is watching the way for you</string>
