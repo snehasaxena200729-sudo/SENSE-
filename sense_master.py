@@ -24,9 +24,10 @@ from identity import EntityResolver
 from events import EventTracker
 from notifier import Notifier, P1, P2, P3
 from hazards import LoomingDetector, ApproachTracker, SceneHazardDetector
+import person_names
 from people import PersonIdentityGate, count_phrase
 from continuity import ObjectContinuity
-from face_id import FaceID, Enrolment, decide as face_decide
+from face_id import FaceID, Enrolment, MATCH_THRESHOLD, decide as face_decide, likeness
 from guidance import FindGuide
 import spatial_audio
 import whereabouts
@@ -638,6 +639,23 @@ def custom_item_for_track(tid, crop, category, center_x, now):
 
 STOPWORDS = {"now", "here", "there", "it", "this", "that", "me", "you", "them", "someone", "something", "anything", "please"}
 
+name_check = person_names.NameCheck()        # "Did you say Vansh?"
+
+def introduce_person(heard):
+    """'This is <heard>': speech recognition writes 'one' or 'bunch' for Vansh. A name that is not on
+    the list of names is asked about first, so that no wrong name is ever saved."""
+    if heard.lower().strip(" .,!?") in STOPWORDS or face_ident is None:
+        learn_person(heard)                    # says what is wrong
+        return
+    _learn_or_ask(name_check.introduce(heard, time.time(), known_people))
+
+def _learn_or_ask(result):
+    name, question = result
+    if name:
+        learn_person(name)
+    else:
+        speak(question)
+
 def learn_person(name):
     """'This is Sneha'. Audit fix 4: learns the FACE (several samples over a few
     seconds, collected by the main loop so nothing blocks). The old version saved
@@ -677,6 +695,13 @@ def finish_enrolment(now):
         return
     if not e.consistent():
         speak("The face changed while I was learning. Please try again with only one person in view.")
+        return
+    # a second "this is Mummy" adds to the face that is saved. Another woman's face among
+    # Mummy's would make SENSE call both of them Mummy.
+    saved = next((embs for n, embs in face_ident.profiles.items() if n.lower() == e.name.lower()), None)
+    if saved is not None and not any(max(likeness(s, k) for k in saved) >= MATCH_THRESHOLD for s in e.samples):
+        speak(f"This does not look like the {e.name} I know, so I did not save it. "
+              f"To learn {e.name} again, say forget {e.name}, then try again.")
         return
     others = {n: embs for n, embs in face_ident.profiles.items() if n.lower() != e.name.lower()}
     votes = [face_decide(emb, others)[0] for emb in e.samples] if others else []
@@ -838,6 +863,12 @@ def answer_voice_query(user_text):
     if ml.status == multilingual_commands.MODE:
         set_voice_language(ml.mode)
         return
+    # "Did you say Vansh?" is open: "yes", "no", or the name once more. Never before an SOS.
+    if not answers.is_sos_command(user_text) and not answers.is_sos_command(ml.text or ""):
+        named = name_check.answer(user_text, current_time, known_people)
+        if named:
+            _learn_or_ask(named)
+            return
     # "remind me ..." / "roz 8 baje dawai ki yaad dilana": read as said, before the
     # Hindi/Hinglish rewrite. Never before an SOS.
     if not answers.is_sos_command(user_text) and not answers.is_sos_command(ml.text or ""):
@@ -971,7 +1002,7 @@ def answer_voice_query(user_text):
     intro = answers.parse_introduction(user_text) if intent == "WHERE" else None
     if intro and intro not in object_words and active_people_crops:
         print(f"🧭 Read as an introduction: this is {intro}")
-        learn_person(intro.capitalize())
+        introduce_person(intro.capitalize())
         return
     if (intent == "WHERE" and lone and " " not in lone and lone not in object_words
             and active_people_crops):
@@ -988,12 +1019,13 @@ def answer_voice_query(user_text):
 
         # whole words only: "Catherine" contains "cat" but is a person's name
         words = extracted.split()
-        is_object_name = any(item in words for item in ALLOWED_ITEMS.values()) or (words[:1] == ["my"] and words[1:2] != ["name"])
+        is_object_name = any(item in words for item in ALLOWED_ITEMS.values()) or (
+            words[:1] == ["my"] and words[1:2] != ["name"] and not person_names.is_family(words[1:2]))
         
         if is_object_name:
             learn_custom_object(extracted)
         else:
-            learn_person(extracted.capitalize())
+            introduce_person(extracted.capitalize())
         return
 
     # Field test: "rename my bottle to medicine" keeps the learned look + history

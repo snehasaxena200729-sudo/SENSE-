@@ -35,6 +35,8 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+import person_names
+
 LANG_EN, LANG_HI, LANG_HINGLISH = "en", "hi", "hinglish"
 
 PASSTHROUGH, TRANSLATED, AMBIGUOUS, MODE = "passthrough", "translated", "ambiguous", "mode"
@@ -417,6 +419,14 @@ def _unknown_word(raw_tokens, known_names=None):
     return None
 
 
+def _new_name(raw_tokens):
+    """'यह वंश है' -> 'vansh': somebody SENSE doesn't know yet, when it is on the list of names."""
+    left = [t for t in raw_tokens if _key(t) not in _ALL_KNOWN]
+    if len(left) != 1 or not has_devanagari(left[0]):
+        return None
+    return person_names.from_hindi(transliterate(left[0]))
+
+
 def _rewrite(raw_tokens, known_names=None):
     """Hindi/Hinglish tokens -> English command, or None when unsure."""
     toks = [_key(t) for t in raw_tokens]
@@ -504,6 +514,9 @@ def _rewrite(raw_tokens, known_names=None):
             return f"this is my {obj}"
         if name and not obj:
             return f"this is {name}"
+        new = _new_name(raw_tokens) if not obj else None
+        if new:
+            return f"this is {new}"
     if has(REMEMBER):
         if obj and has_my:
             return f"this is my {obj}"

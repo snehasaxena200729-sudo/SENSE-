@@ -283,6 +283,17 @@ class SenseOnThePhone(unittest.TestCase):
                 self.assertIn("Asha", s.ask("what do you see", asha))
                 leave(s)
                 s.until(lambda: s.picture(other), 3)
+                # the app's ears write "bunch" for Vansh: asked first, and another face is never added to Asha
+                self.assertIn("Did you say Vansh?", s.ask("this is bunch", other))
+                self.assertIn("Vansh, please look at the camera", s.ask("yes", other))
+                self.assertTrue(s.until(lambda: s.picture(other) or any("recognise Vansh" in t for t in phone.texts()), 15),
+                                phone.texts())
+                s.ask("this is asha", other)
+                self.assertTrue(s.until(lambda: s.picture(other) or any("does not look like the Asha" in t
+                                                                        for t in phone.texts()), 15), phone.texts())
+                s.ask("forget vansh", other)
+                leave(s)
+                s.until(lambda: s.picture(other), 3)
                 self.assertNotIn("Asha", s.ask("what do you see", other))
             with stand_in.Session(phone, folder) as s:
                 self.assertIn("1 people", [t for t in phone.texts() if "Online" in t][-1])
