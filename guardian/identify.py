@@ -63,7 +63,7 @@ def _find_name(conn, name):
 def _similarity(a, b):
     if not len(a) or not len(b):
         return 0.0
-    return float(sum(max(face_id.cosine(x, y) for y in b) for x in a) / len(a))
+    return float(sum(max(face_id.likeness(x, y) for y in b) for x in a) / len(a))
 
 
 def _lookalikes(conn, embs, exclude=None):

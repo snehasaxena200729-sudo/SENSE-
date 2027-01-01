@@ -11,14 +11,19 @@ HOW IT WORKS (two small neural networks that ship with OpenCV's API)
 
    similarity = cosine(a, b) = a . b / (|a| |b|)      (1 = identical)
 
-   OpenCV's published threshold for SFace is 0.363: above it, same person.
-   (Measured on the LFW benchmark; on a webcam in a dim room it is less sure,
-   which is why SENSE also demands a margin and repeated agreement.)
+   OpenCV's published threshold for SFace is 0.363. It was measured on LFW,
+   mostly photos of Western men, and it is far too low for Indian families:
+   1 in 20 pairs of DIFFERENT Indian women over 40 pass it (FairFace photos), so
+   strangers were called "Mummy". Such faces share much of their embedding.
+   likeness() takes out what a whole group has in common (face_averages.py)
+   and counts only what is left. At 0.40, about 1 in 2,600 such pairs pass, and a
+   face saved on another day in better light still passes in 94 of 100 pictures.
+   tools/face_accuracy.py measures this again.
 
 WHAT SENSE DEMANDS BEFORE IT SAYS A NAME
 ----------------------------------------
 * face quality: detector score >= 0.9, eyes >= 28 px apart, roughly frontal
-* similarity >= 0.363 to that person AND at least MARGIN above anyone else
+* likeness >= 0.40 to that person AND at least MARGIN above anyone else
 * people.PersonIdentityGate: 3 of the last 5 checks on that track agree
 Anything less -> "a person". Being silent about a name is correct behaviour.
 
@@ -38,6 +43,7 @@ try:
 except ImportError:          # tests can run without OpenCV
     cv2 = None
 
+from face_averages import AVERAGES
 from people import NO_FACE, UNKNOWN
 
 MODEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
@@ -51,7 +57,7 @@ MODELS = {
                    "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"),
 }
 
-MATCH_THRESHOLD = 0.363   # OpenCV's cosine threshold for SFace
+MATCH_THRESHOLD = 0.40    # likeness() of two pictures of one person; see above
 MARGIN = 0.05             # best person must beat the next best by this much
 DETECT_MAX_PX = 480       # longest side of the picture the face detector looks at
 MIN_FACE_SCORE = 0.85    # measured: clear frontal faces score 0.90-0.95
@@ -98,6 +104,17 @@ def cosine(a, b):
     return float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9))
 
 
+def likeness(a, b):
+    """How much two faces are the same PERSON: 1 = identical, about 0 = two people of the same kind.
+
+    cosine() without what both faces share with a whole group of people of one origin, sex and age."""
+    a = np.asarray(a, np.float32).ravel()
+    b = np.asarray(b, np.float32).ravel()
+    a, b = a / (np.linalg.norm(a) + 1e-9), b / (np.linalg.norm(b) + 1e-9)
+    shared = min(max(float(((AVERAGES @ a) * (AVERAGES @ b)).max()), 0.0), 0.9)
+    return (float(a @ b) - shared) / (1.0 - shared)
+
+
 def face_quality_ok(face):
     """face: YuNet row [x, y, w, h, re_x, re_y, le_x, le_y, nose_x, nose_y, ..., score]."""
     if face[14] < MIN_FACE_SCORE:
@@ -119,7 +136,7 @@ def decide(embedding, profiles):
 
     profiles: {name: array (k, 128)}. Returns (name or UNKNOWN, best score, runner-up score).
     """
-    scores = sorted(((max(cosine(embedding, e) for e in embs), name)
+    scores = sorted(((max(likeness(embedding, e) for e in embs), name)
                      for name, embs in profiles.items()), reverse=True)
     if not scores:
         return UNKNOWN, 0.0, 0.0
@@ -262,5 +279,5 @@ class Enrolment:
         """All samples must look like one person (guards against the track
         jumping to someone else during enrolment)."""
         s = self.samples
-        return all(cosine(s[i], s[j]) >= MATCH_THRESHOLD
+        return all(likeness(s[i], s[j]) >= MATCH_THRESHOLD
                    for i in range(len(s)) for j in range(i + 1, len(s)))

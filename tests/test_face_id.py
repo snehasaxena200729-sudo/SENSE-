@@ -13,6 +13,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import face_id  # noqa: E402
+from face_averages import AVERAGES  # noqa: E402
 from people import UNKNOWN  # noqa: E402
 
 
@@ -53,6 +54,33 @@ class TestDecide(unittest.TestCase):
 
     def test_nobody_enrolled(self):
         self.assertEqual(face_id.decide(emb(1), {})[0], UNKNOWN)
+
+
+class TestStrangersOfOneKind(unittest.TestCase):
+    """Two older women share much of their embedding. That alone must not make one of them Mummy."""
+    def two(self, shared, own):
+        group = AVERAGES[8]
+        rng = np.random.default_rng(4)
+        faces = []
+        for _ in range(2):
+            v = rng.normal(size=128)
+            v -= (v @ group) * group
+            faces.append((shared * group + own * v / np.linalg.norm(v)).astype(np.float32))
+        return faces
+
+    def test_stranger_who_only_looks_alike_by_age_and_origin(self):
+        mummy, stranger = self.two(0.65, 0.76)
+        self.assertGreater(face_id.cosine(mummy, stranger), 0.363)         # the old rule said Mummy
+        self.assertEqual(face_id.decide(stranger, {"Mummy": mummy[None, :]})[0], UNKNOWN)
+
+    def test_mummy_herself(self):
+        mummy, _ = self.two(0.65, 0.76)
+        today = mummy + 0.05 * np.random.default_rng(1).normal(size=128)
+        self.assertEqual(face_id.decide(today, {"Mummy": mummy[None, :]})[0], "Mummy")
+
+    def test_same_picture_is_one(self):
+        self.assertAlmostEqual(face_id.likeness(emb(1), emb(1)), 1.0, places=4)
+        self.assertEqual(AVERAGES.shape, (42, 128))
 
 
 class TestQuality(unittest.TestCase):

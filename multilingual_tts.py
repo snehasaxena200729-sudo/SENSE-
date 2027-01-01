@@ -166,6 +166,15 @@ _DIR_RE = "|".join(sorted((re.escape(d) for d in DIRS), key=len, reverse=True))
 
 # Whole sentences (lower case, no final full stop) -> (Hindi, Hinglish)
 FIXED = {
+    # names of people (person_names.py)
+    "say yes or no": ("हाँ या नहीं बोलिए", "Haan ya nahi boliye"),
+    "okay. i did not save anyone": ("ठीक है। मैंने किसी को याद नहीं किया", "Theek hai. Maine kisi ko yaad nahi kiya"),
+    "i did not save anyone": ("मैंने किसी को याद नहीं किया", "Maine kisi ko yaad nahi kiya"),
+    "sorry, i did not get the name": ("माफ़ कीजिए, मुझे नाम समझ नहीं आया", "Maaf kijiye, mujhe naam samajh nahi aaya"),
+    "please say: this is, and then the name, slowly": ("कृपया बोलिए: यह, फिर नाम धीरे से, और फिर है",
+                                                       "Kripya boliye: yeh, phir naam dheere se, aur phir hai"),
+    "the name can also be typed on the guardian page": ("नाम गार्जियन पेज पर भी लिखा जा सकता है",
+                                                        "Naam guardian page par bhi likha ja sakta hai"),
     # money and medicine labels (ocr/money.py, ocr/medicine.py)
     "checking the note": ("मैं नोट देख रही हूँ", "Main note dekh rahi hoon"),
     "hold it flat and steady in front of the camera": ("इसे कैमरे के सामने सीधा और स्थिर पकड़िए",
@@ -919,6 +928,23 @@ def _note_looks(m, lang):       # "This looks like a 500 rupee note[, but ..., s
     return head + (", " + extra if extra else "")
 
 
+def _did_you_say(m, lang):     # person_names.py: "Did you say Vansh?"
+    n = m["name"].title()
+    return f"क्या आपने {n} कहा?" if lang == HINDI else f"Kya aapne {n} kaha?"
+
+
+def _another_face(m, lang):
+    n = m["name"].title()
+    return (f"यह चेहरा उस {n} जैसा नहीं है जिसे मैं जानती हूँ, इसलिए मैंने इसे याद नहीं किया" if lang == HINDI
+            else f"Yeh chehra us {n} jaisa nahi hai jise main jaanti hoon, isliye maine ise yaad nahi kiya")
+
+
+def _learn_again(m, lang):
+    n = m["name"].title()
+    return (f"{n} को फिर से सिखाने के लिए बोलिए: forget {n}, फिर दोबारा कोशिश कीजिए" if lang == HINDI
+            else f"{n} ko phir se sikhane ke liye boliye: forget {n}, phir dobara koshish kijiye")
+
+
 def _number_no_note(m, lang):   # "I can see the number 200, but this doesn't look like a rupee note"
     return (f"मुझे {m['v']} नंबर दिख रहा है, लेकिन यह रुपये का नोट नहीं लगता" if lang == HINDI
             else f"Mujhe {m['v']} number dikh raha hai, lekin yeh rupaye ka note nahin lagta")
@@ -997,6 +1023,9 @@ PATTERNS = [
     (re.compile(r"^(?P<when>[a-z0-9 ]+?), (?P<obj>(?:your|my) .+?) was (?P<place>.+)$"), _was_earlier),
     (re.compile(r"^a (?P<kind>[a-z ]+?) that looks like yours is now (?P<place>.+)$"), _looks_like_yours),
     (re.compile(r"^if it is yours, say: this is my (?P<kind>[a-z ]+)$"), _if_yours),
+    (re.compile(r"^did you say (?P<name>[^?]+)\??$"), _did_you_say),
+    (re.compile(r"^this does not look like the (?P<name>.+) i know, so i did not save it$"), _another_face),
+    (re.compile(r"^to learn (?P<name>.+) again, say forget .+, then try again$"), _learn_again),
     (re.compile(r"^(?P<careful>careful, )?(?P<obj>.+?) (?:has been|was) moved (?P<when>since [a-z ]+|in the last \d+ \w+)"
                 r"(?:: (?:it was (?P<old>.+?), now it is (?P<new>.+)|it is no longer (?P<gone>.+)))?$"), _moved),
     (re.compile(rf"^careful, (?P<obj>.+?) (?P<dir>{_DIR_RE}), (?P<dist>.+)$"), _careful),

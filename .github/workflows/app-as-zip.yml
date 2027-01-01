@@ -1,0 +1,27 @@
+name: The app file as a zip
+
+# A phone checks a zip for damage while it unpacks it. Set the number to the artifact of a published app file.
+on:
+  push:
+    branches: [mobile-app]
+    paths: [.github/workflows/app-as-zip.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  ARTIFACT: 17992926122
+  SHA256: aa56e96982c81702a41aa31b7c5d111c6f9331d8ff7d705411a0d3868b900f79
+  NAME: SENSE-1.2.24
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > "$NAME.apk"
+          echo "$SHA256  $NAME.apk" | sha256sum -c
+        env: {GH_TOKEN: "${{ github.token }}"}
+      - uses: actions/upload-artifact@v7
+        with: {name: "${{ env.NAME }}-zip", path: "${{ env.NAME }}.apk", compression-level: 0, if-no-files-found: error}
