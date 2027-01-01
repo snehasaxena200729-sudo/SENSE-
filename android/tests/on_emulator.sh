@@ -8,6 +8,7 @@ failed=0
 adb shell wm size "$2"; adb shell wm density "$3"           # the screen of the phone, see android.yml
 ./gradlew --no-daemon -Pabis=x86_64 :app:connectedDebugAndroidTest || failed=1
 log > logcat.txt
+grep -o "first page: .*" logcat.txt
 tail -n 400 logcat.txt
 
 echo "== crash on purpose"
