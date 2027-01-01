@@ -41,7 +41,7 @@ class UnknownPersonTracker:
     MAX_TRACK_SAMPLES = 8    # embeddings kept per track (best faces first)
     SAVED_SAMPLES = 5        # embeddings stored with a record
     CONTINUE_GAP_S = 5.0     # ByteTrack renumbering window
-    CONTINUE_SIM = 0.50      # cosine needed to treat a new track as the same person (> 0.363)
+    CONTINUE_SIM = 0.50      # likeness needed to treat a new track as the same person (> 0.40)
     PHOTO_BETTER = 1.3       # replace the photo only if the face is this much bigger
     TOUCH_EVERY_S = 1.0      # last_seen write throttle
     TRACK_MAX_AGE_S = 3.0    # forget tracks ByteTrack stopped reporting (people.py uses 3 s)
@@ -245,7 +245,7 @@ class UnknownPersonTracker:
 
 def _consistent(embs):
     """All samples look like one person (guards against a track jumping between people)."""
-    return all(face_id.cosine(embs[i], embs[j]) >= face_id.MATCH_THRESHOLD
+    return all(face_id.likeness(embs[i], embs[j]) >= face_id.MATCH_THRESHOLD
                for i in range(len(embs)) for j in range(i + 1, len(embs)))
 
 
@@ -253,4 +253,4 @@ def _similarity(a, b):
     """Mean of each sample's best match in the other set (0 if either is empty)."""
     if not len(a) or not len(b):
         return 0.0
-    return float(sum(max(face_id.cosine(x, y) for y in b) for x in a) / len(a))
+    return float(sum(max(face_id.likeness(x, y) for y in b) for x in a) / len(a))
