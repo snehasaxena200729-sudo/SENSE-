@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Rect
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
@@ -333,6 +334,9 @@ class PhoneTest {
     @Test fun firstPageLooksRight() {
         fun all(v: View): List<View> = listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { all(v.getChildAt(it)) } else listOf()
         fun place(v: View) = IntArray(2).let { v.getLocationOnScreen(it); Rect(it[0], it[1], it[0] + v.width, it[1] + v.height) }
+        fun animations(scale: Int) = tests.uiAutomation.executeShellCommand("settings put global animator_duration_scale $scale")
+            .let { ParcelFileDescriptor.AutoCloseInputStream(it).use { done -> done.readBytes() } }
+        animations(1)                                      // the test phones have them off, and then the eye rightly stands still
         val home = tests.startActivitySync(Intent(app, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
             lateinit var views: List<View>
@@ -375,6 +379,7 @@ class PhoneTest {
             assertTrue("SENSE is $off dots off the middle", abs(off) <= shot.width / 90)
         } finally {
             tests.runOnMainSync { home.finish() }            // before it starts SENSE by itself
+            animations(0)
         }
     }
 

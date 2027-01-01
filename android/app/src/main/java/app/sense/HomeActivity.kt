@@ -65,8 +65,7 @@ class HomeActivity : AppCompatActivity() {
         val title = opening(getString(R.string.app_name), 68f, CREAM, R.font.opening_title).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 68f)        // a picture more than a text: always one line
             letterSpacing = 0.12f
-            // before Android 15 the last letter's space pushes the name to the left
-            setPadding(if (Build.VERSION.SDK_INT < 35) dp(8) else 0, dp(28), 0, 0)
+            setPadding(0, dp(28), 0, 0)
         }
         eye = EyeView(this)
         val touch = Button(this).apply {
