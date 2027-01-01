@@ -343,7 +343,13 @@ class PhoneTest {
             tests.runOnMainSync { views = all(home.window.decorView) }
             val eye = views.filterIsInstance<EyeView>().single()
             val moves = until(5) { eye.moves }
-            val shot = tests.uiAutomation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
+            // a slow test phone can still be fading Android's start picture out: the page is there once its lowest line is
+            val version = views.filterIsInstance<TextView>().first { it.text.toString() == "SENSE ${BuildConfig.VERSION_NAME}" }
+            lateinit var shot: Bitmap
+            until(4) {
+                shot = tests.uiAutomation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
+                place(version).let { r -> (r.left until r.right).any { px -> (r.top until r.bottom).any { Color.green(shot.getPixel(px, it)) > 185 } } }
+            }
             val small = ByteArrayOutputStream()            // also into the log: a look at the page without downloading the report
             Bitmap.createScaledBitmap(shot, 360, 360 * shot.height / shot.width, true).compress(Bitmap.CompressFormat.JPEG, 70, small)
             Base64.encodeToString(small.toByteArray(), Base64.NO_WRAP).chunked(3000).forEach { Log.i(TAG, "first page: $it") }
