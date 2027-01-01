@@ -1,0 +1,16 @@
+### One line of the daily diary. Visitors and emergencies come from their own tables.
+class: DiaryEntry
+serverOnly: true
+table: diary_entry
+fields:
+  household: Household?, relation(onDelete=Cascade)
+  at: DateTime
+  ### done, no_answer, visit, paid, received or note
+  kind: String
+  ### The task, the person, who was paid, or the note.
+  text: String
+  amount: double?
+  byGuardian: bool, default=false
+indexes:
+  diary_entry_household_idx:
+    fields: householdId

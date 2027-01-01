@@ -1,0 +1,15 @@
+### One emergency.
+class: SosAlert
+serverOnly: true
+table: sos_alert
+fields:
+  household: Household?, relation(onDelete=Cascade)
+  at: DateTime
+  source: String
+  detail: String
+  room: String?
+  hasSnapshot: bool
+  dismissedAt: DateTime?
+indexes:
+  sos_alert_household_idx:
+    fields: householdId

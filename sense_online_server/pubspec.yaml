@@ -1,0 +1,23 @@
+name: sense_online_server
+description: The online demo of the SENSE guardian dashboard.
+
+environment:
+  sdk: '^3.12.2'
+
+resolution: workspace
+
+dependencies:
+  serverpod: 4.2.0
+  crypto: ^3.0.6
+  # Serverpod 4.2.0 cannot check its database with postgres 3.9, which reads lists differently.
+  postgres: '>=3.5.16 <3.9.0'
+
+dev_dependencies:
+  lints: '>=3.0.0 <7.0.0'
+  serverpod_test: 4.2.0
+  test: ^1.25.5
+
+serverpod:
+  # Show local development session alerts as desktop notifications.
+  enable_development_notifications: true
+

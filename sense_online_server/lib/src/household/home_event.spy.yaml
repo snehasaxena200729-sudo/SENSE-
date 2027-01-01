@@ -1,0 +1,14 @@
+### Something that changed at home.
+class: HomeEvent
+serverOnly: true
+table: home_event
+fields:
+  household: Household?, relation(onDelete=Cascade)
+  at: DateTime
+  name: String
+  event: String
+  zone: String?
+  detail: String?
+indexes:
+  home_event_household_idx:
+    fields: householdId

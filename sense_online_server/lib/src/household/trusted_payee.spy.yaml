@@ -1,0 +1,15 @@
+### Someone the person pays. SENSE warns about a payment code that only looks like theirs.
+class: TrustedPayee
+serverOnly: true
+table: trusted_payee
+fields:
+  household: Household?, relation(onDelete=Cascade)
+  label: String
+  vpa: String?
+  phone: String?
+  payeeName: String?
+  byVoice: bool, default=false
+  timesPaid: int, default=0
+indexes:
+  trusted_payee_household_idx:
+    fields: householdId

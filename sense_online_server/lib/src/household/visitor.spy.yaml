@@ -1,0 +1,22 @@
+### A face SENSE did not know, waiting for a name or already named.
+class: Visitor
+serverOnly: true
+table: visitor
+fields:
+  household: Household?, relation(onDelete=Cascade)
+  ### Counts from 1 in each household.
+  number: int
+  firstSeenAt: DateTime
+  lastSeenAt: DateTime
+  room: String
+  portrait: int
+  faceSamples: int
+  sightings: int
+  identifiedName: String?
+  ### Another visitor's number, or a person's name, whose face is alike.
+  looksLikeVisitor: int?
+  looksLikePerson: String?
+  likeness: double?
+indexes:
+  visitor_household_idx:
+    fields: householdId

@@ -1,0 +1,11 @@
+### An earlier home map, to go back to.
+class: LayoutVersion
+serverOnly: true
+table: layout_version
+fields:
+  household: Household?, relation(onDelete=Cascade)
+  savedAt: DateTime
+  layout: String
+indexes:
+  layout_version_household_idx:
+    fields: householdId

@@ -1,0 +1,27 @@
+### One visitor's own copy of the demo home. Nobody else can see or change it.
+class: Household
+serverOnly: true
+table: household
+fields:
+  ### SHA-256 of the secret in the visitor's cookie. The secret itself is never stored.
+  tokenHash: String
+  ### Must come back in a header with every change, so other websites cannot make changes.
+  csrf: String
+  createdAt: DateTime
+  lastSeenAt: DateTime
+  ### Minutes the visitor's clock is ahead of UTC, so the diary's day is their day.
+  offsetMinutes: int
+  speechMode: String, default='normal'
+  language: String, default='english'
+  liveView: bool, default=false
+  nightlyOn: bool, default=true
+  ### Minutes after midnight.
+  nightlyAt: int, default=1260
+  ### The saved home map as JSON. Null: worked out from the floor plan.
+  layout: String?
+indexes:
+  household_token_idx:
+    fields: tokenHash
+    unique: true
+  household_last_seen_idx:
+    fields: lastSeenAt

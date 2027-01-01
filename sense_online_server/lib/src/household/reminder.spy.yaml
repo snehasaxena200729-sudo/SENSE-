@@ -1,0 +1,15 @@
+### Something SENSE says out loud at a time.
+class: Reminder
+serverOnly: true
+table: reminder
+fields:
+  household: Household?, relation(onDelete=Cascade)
+  task: String
+  dueAt: DateTime
+  daily: bool
+  ### active, done or cancelled
+  state: String
+  source: String
+indexes:
+  reminder_household_idx:
+    fields: householdId

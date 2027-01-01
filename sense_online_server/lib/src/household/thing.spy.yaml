@@ -1,0 +1,17 @@
+### Something SENSE remembers, with the place it was last seen.
+class: Thing
+serverOnly: true
+table: thing
+fields:
+  household: Household?, relation(onDelete=Cascade)
+  name: String
+  zone: String
+  distFeet: double?
+  room: String
+  lastSeenAt: DateTime
+  moved: bool, default=false
+  ### What it is, for the person's own things ("bottle"). Null for the rest.
+  ownKind: String?
+indexes:
+  thing_household_idx:
+    fields: householdId

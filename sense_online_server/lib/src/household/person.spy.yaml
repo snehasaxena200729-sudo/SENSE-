@@ -1,0 +1,16 @@
+### Someone SENSE knows by face.
+class: Person
+serverOnly: true
+table: person
+fields:
+  household: Household?, relation(onDelete=Cascade)
+  name: String
+  relationship: String?
+  faceSamples: int
+  ### Which drawn portrait to show.
+  portrait: int
+  since: DateTime
+  lastSeenAt: DateTime?
+indexes:
+  person_household_idx:
+    fields: householdId
