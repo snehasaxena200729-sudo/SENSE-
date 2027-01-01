@@ -56,16 +56,10 @@ void main() {
     float in_p = 1. - smoothstep(p - .01, p + .012, r);
     vec3 deep = vec3(.012, .005, .004) + vec3(.42, .17, .05) * pow(r / p, 5.) * .30 * smoothstep(.3, -.3, u.y);
     col = mix(col, deep, in_p);
-    // the clear cornea over everything: a window above, its glow below, a wet rim
+    // the clear cornea over everything: a soft glow below and a wet rim
     float z = sqrt(1. - r * r);
-    vec2 w = (u - vec2(-.30, .36)) * mat2(.94, -.34, .34, .94);
-    vec2 q = abs(w) - vec2(.125, .155);
-    float win = 1. - smoothstep(-.012, .018, length(max(q, 0.)) + min(max(q.x, q.y), 0.) - .035);
-    float bars = smoothstep(.006, .014, abs(w.x)) * smoothstep(.006, .014, abs(w.y + .02));
-    col = mix(col, vec3(1., .97, .90), win * bars * (.60 + .32 * smoothstep(-.2, .2, w.y - w.x)));
     vec2 v = u - vec2(.36, -.44);
     col += vec3(1., .78, .46) * exp(-dot(v, v) * 26.) * .30;
-    col += vec3(1., .86, .66) * smoothstep(.55, .0, length(u - vec2(-.30, .36))) * .10;
     col += vec3(1., .52, .18) * pow(1. - z, 2.6) * .50;
     a = 1. - smoothstep(1. - 2. * px, 1., r);
     col *= a;
