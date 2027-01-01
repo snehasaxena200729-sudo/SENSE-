@@ -37,6 +37,7 @@ for word.
 You need the [Serverpod CLI](https://docs.serverpod.dev) 4.2.
 
     cd sense_online_server
+    cp config/passwords.example.yaml config/passwords.yaml
     dart pub get
     serverpod start
 
