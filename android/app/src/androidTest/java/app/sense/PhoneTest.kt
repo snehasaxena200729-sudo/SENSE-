@@ -5,9 +5,15 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.os.SystemClock
+import android.util.Base64
 import android.util.Log
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
@@ -24,6 +30,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -320,6 +327,55 @@ class PhoneTest {
                 it == "test_timeout_kills_process" && "NoneType" in report })
         bridge.close()
         voice.close()
+    }
+
+    // ------------------------------------------------------------------ how the first page looks
+    @Test fun firstPageLooksRight() {
+        fun all(v: View): List<View> = listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { all(v.getChildAt(it)) } else listOf()
+        fun place(v: View) = IntArray(2).let { v.getLocationOnScreen(it); Rect(it[0], it[1], it[0] + v.width, it[1] + v.height) }
+        val home = tests.startActivitySync(Intent(app, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            lateinit var views: List<View>
+            tests.runOnMainSync { views = all(home.window.decorView) }
+            val eye = views.filterIsInstance<EyeView>().single()
+            val moves = until(5) { eye.moves }
+            val shot = tests.uiAutomation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
+            val small = ByteArrayOutputStream()            // also into the log: a look at the page without downloading the report
+            Bitmap.createScaledBitmap(shot, 360, 360 * shot.height / shot.width, true).compress(Bitmap.CompressFormat.JPEG, 70, small)
+            Base64.encodeToString(small.toByteArray(), Base64.NO_WRAP).chunked(3000).forEach { Log.i(TAG, "first page: $it") }
+
+            assertTrue("the eye does not move", moves)
+            val (x, y) = place(eye).let { it.centerX() to it.centerY() }
+            val side = eye.height
+            fun light(dx: Double, dy: Double): Int {        // around a point, measured from the middle of the eye
+                var sum = 0
+                for (i in -10..10) for (j in -10..10) shot.getPixel(x + (dx * side).toInt() + i * side / 250, y + (dy * side).toInt() + j * side / 250)
+                    .let { sum += (Color.red(it) + Color.green(it) + Color.blue(it)) / 3 }
+                return sum / 441
+            }
+            assertTrue("no black pupil in the middle: ${light(0.0, 0.0)}", light(0.0, 0.0) < 25)
+            for ((dx, dy) in listOf(-1 to -1, 1 to -1, -1 to 1, 1 to 1)) {     // a second, smaller eye puts its black pupil here
+                val found = light(dx / 6.0, dy / 6.0)
+                assertTrue("no gold at $dx, $dy of the eye: $found", found > 50)
+            }
+
+            fun named(id: Int) = views.filterIsInstance<TextView>().first { it.text.toString() == app.getString(id) }
+            val guardian = named(R.string.guardian)
+            val check = named(R.string.phone_check)
+            assertEquals("the two buttons are not on one line", place(guardian).top, place(check).top)
+            assertEquals("the two buttons are not equally high", guardian.height, check.height)
+            for (b in listOf(guardian, check)) {
+                val seen = Rect()
+                assertTrue("${b.text} is cut off: $seen of ${place(b)}", b.getGlobalVisibleRect(seen) && seen.height() == b.height && seen.width() == b.width)
+            }
+
+            val name = place(named(R.string.app_name))
+            val letters = (name.left until name.right).filter { px -> (name.top until name.bottom step 3).any { Color.blue(shot.getPixel(px, it)) > 190 } }
+            val off = (letters.first() + letters.last()) / 2 - shot.width / 2
+            assertTrue("SENSE is $off dots off the middle", abs(off) <= shot.width / 90)
+        } finally {
+            tests.runOnMainSync { home.finish() }            // before it starts SENSE by itself
+        }
     }
 
     // ------------------------------------------------------------------ the app itself, with the emulator's camera

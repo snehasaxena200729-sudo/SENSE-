@@ -65,13 +65,15 @@ class HomeActivity : AppCompatActivity() {
         val title = opening(getString(R.string.app_name), 68f, CREAM, R.font.opening_title).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 68f)        // a picture more than a text: always one line
             letterSpacing = 0.12f
-            setPadding(dp(8), dp(28), 0, 0)      // the last letter's space would push the name to the left
+            // before Android 15 the last letter's space pushes the name to the left
+            setPadding(if (Build.VERSION.SDK_INT < 35) dp(8) else 0, dp(28), 0, 0)
         }
         eye = EyeView(this)
         val touch = Button(this).apply {
             contentDescription = getString(R.string.open_sense)
             stateListAnimator = null
-            background = RippleDrawable(ColorStateList.valueOf(GLOW), null, Look.shape(Look.PAPER, 9999f))
+            background = RippleDrawable(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+                intArrayOf(GLOW, Color.TRANSPARENT)), null, Look.shape(Look.PAPER, 9999f))   // no disc behind the eye at rest
             setOnClickListener { openSense() }
         }
         val middle = Square(this).apply {
@@ -84,6 +86,7 @@ class HomeActivity : AppCompatActivity() {
             minLines = 2                         // so that nothing moves when the words change
         }
         val small = LinearLayout(this).apply {
+            isBaselineAligned = false            // the buttons stand on one line, not their words of different size
             setPadding(dp(20), 0, dp(20), 0)
             addView(choice(R.string.guardian, GuardianActivity::class.java),
                 LinearLayout.LayoutParams(0, dp(56), 1f).apply { marginEnd = dp(12) })

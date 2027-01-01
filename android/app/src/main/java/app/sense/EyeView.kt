@@ -24,15 +24,15 @@ import kotlin.concurrent.thread
  */
 class EyeView(context: Context) : FrameLayout(context), TextureView.SurfaceTextureListener {
     private val moving = TextureView(context)
+    private val still = ImageView(context)
     private var surface: SurfaceTexture? = null
     private var painter: Painter? = null
     private var awake = false
 
     init {
-        addView(ImageView(context).apply {
-            setImageResource(R.drawable.opening_eye)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-        }, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        still.setImageResource(R.drawable.opening_eye)
+        still.scaleType = ImageView.ScaleType.FIT_CENTER
+        addView(still, LayoutParams(MATCH_PARENT, MATCH_PARENT))
         val animations = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         if (animations > 0f) {
             moving.isOpaque = false
@@ -40,6 +40,9 @@ class EyeView(context: Context) : FrameLayout(context), TextureView.SurfaceTextu
             addView(moving, LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
     }
+
+    /** The moving eye is on the screen, and the still one is gone: there must never be two. */
+    val moves get() = still.visibility != VISIBLE
 
     /** Only draws while the first screen is in front: behind it the chip belongs to SENSE's eyes. */
     fun wake() { awake = true; begin() }
@@ -57,10 +60,13 @@ class EyeView(context: Context) : FrameLayout(context), TextureView.SurfaceTextu
 
     override fun onSurfaceTextureAvailable(s: SurfaceTexture, width: Int, height: Int) { surface = s; begin() }
     override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, width: Int, height: Int) = Unit
-    override fun onSurfaceTextureUpdated(s: SurfaceTexture) = Unit
+    override fun onSurfaceTextureUpdated(s: SurfaceTexture) {
+        if (moving.visibility == VISIBLE) still.visibility = INVISIBLE
+    }
     override fun onSurfaceTextureDestroyed(s: SurfaceTexture): Boolean {
         end()
         surface = null
+        still.visibility = VISIBLE
         return true
     }
 
@@ -75,7 +81,7 @@ class EyeView(context: Context) : FrameLayout(context), TextureView.SurfaceTextu
                     draw()
                 } catch (e: Exception) {
                     Log.w("Sense", "opening eye: still picture", e)
-                    post { moving.visibility = INVISIBLE }
+                    post { moving.visibility = INVISIBLE; still.visibility = VISIBLE }
                 }
             }
         }
@@ -86,7 +92,6 @@ class EyeView(context: Context) : FrameLayout(context), TextureView.SurfaceTextu
         }
 
         private fun draw() {
-            to.setDefaultBufferSize(SIZE, SIZE)
             val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
             check(EGL14.eglInitialize(display, IntArray(1), 0, IntArray(1), 0)) { "no display" }
             val found = arrayOfNulls<EGLConfig>(1)
@@ -102,19 +107,30 @@ class EyeView(context: Context) : FrameLayout(context), TextureView.SurfaceTextu
                 check(context != EGL14.EGL_NO_CONTEXT) { "no context" }
                 window = EGL14.eglCreateWindowSurface(display, config, to, intArrayOf(EGL14.EGL_NONE), 0)
                 check(window != EGL14.EGL_NO_SURFACE && EGL14.eglMakeCurrent(display, window, window, context)) { "no surface" }
-                val time = prepare()
+                val program = prepare()
+                val time = GLES20.glGetUniformLocation(program, "t")
+                val middle = GLES20.glGetUniformLocation(program, "c")
+                val radius = GLES20.glGetUniformLocation(program, "s")
+                val width = IntArray(1)
+                val height = IntArray(1)
                 val started = SystemClock.elapsedRealtime()
                 var slow = 0
                 var first = true
                 while (going) {
                     val now = SystemClock.elapsedRealtime()
+                    // as large as the surface really is: Android sets that to the size of the view, whatever was asked for
+                    EGL14.eglQuerySurface(display, window, EGL14.EGL_WIDTH, width, 0)
+                    EGL14.eglQuerySurface(display, window, EGL14.EGL_HEIGHT, height, 0)
+                    GLES20.glViewport(0, 0, width[0], height[0])
+                    GLES20.glUniform2f(middle, width[0] / 2f, height[0] / 2f)
+                    GLES20.glUniform1f(radius, minOf(width[0], height[0]) * IRIS)
                     GLES20.glUniform1f(time, FIRST_PICTURE + (now - started) / 1000f)
                     GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 3)
                     GLES20.glFinish()
                     if (!going) break
                     check(EGL14.eglSwapBuffers(display, window)) { "picture not shown" }
                     val took = SystemClock.elapsedRealtime() - now
-                    if (first) { first = false; Log.i("Sense", "opening eye moves, first picture after $took ms") }
+                    if (first) { first = false; Log.i("Sense", "opening eye moves, first picture ${width[0]} x ${height[0]} after $took ms") }
                     slow = if (took > TOO_SLOW_MS) slow + 1 else 0
                     if (slow == 3) { Log.i("Sense", "opening eye: $took ms a picture, so it stands still"); break }
                     Thread.sleep(maxOf(EVERY_MS - took, took, 1))     // never more than half of the chip's time
@@ -127,7 +143,7 @@ class EyeView(context: Context) : FrameLayout(context), TextureView.SurfaceTextu
             }
         }
 
-        /** Loads the picture's code onto the chip. Returns where it wants the time. */
+        /** Loads the picture's code onto the chip. */
         private fun prepare(): Int {
             fun part(kind: Int, text: String) = GLES20.glCreateShader(kind).also {
                 GLES20.glShaderSource(it, text)
@@ -145,19 +161,15 @@ class EyeView(context: Context) : FrameLayout(context), TextureView.SurfaceTextu
             GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, good, 0)
             check(good[0] != 0) { GLES20.glGetProgramInfoLog(program) }
             GLES20.glUseProgram(program)
-            GLES20.glViewport(0, 0, SIZE, SIZE)
             val corners = ByteBuffer.allocateDirect(24).order(ByteOrder.nativeOrder()).asFloatBuffer()
             corners.put(floatArrayOf(-1f, -1f, 3f, -1f, -1f, 3f)).position(0)
             GLES20.glEnableVertexAttribArray(0)
             GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, corners)
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "c"), SIZE / 2f, SIZE / 2f)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "s"), SIZE * IRIS)
-            return GLES20.glGetUniformLocation(program, "t")
+            return program
         }
     }
 
     private companion object {
-        const val SIZE = 720                     // enough for a phone's width, and a third of the work of all its dots
         const val IRIS = 0.442f                  // radius of the eye in the picture, the rest is its glow
         const val FIRST_PICTURE = 4f             // the moment the still picture shows, so the change can't be seen
         const val EVERY_MS = 33L
